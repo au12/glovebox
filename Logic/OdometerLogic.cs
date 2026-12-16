@@ -39,8 +39,25 @@ namespace CarCareTracker.Logic
             {
                 return false;
             }
-            var lastReportedMileage = GetLastOdometerRecordMileage(odometer.VehicleId, new List<OdometerRecord>());
-            odometer.InitialMileage = lastReportedMileage != default ? lastReportedMileage : odometer.Mileage;
+            // Match AutoConvertOdometerRecord's chronological ordering, not the highest
+            // reading in the vehicle's history. Existing identical readings precede the new one.
+            var records = _odometerRecordDataAccess.GetOdometerRecordsByVehicleId(odometer.VehicleId)
+                .OrderBy(x => x.Date).ThenBy(x => x.Mileage).ThenBy(x => x.Id).ToList();
+            var successorIndex = records.FindIndex(x => x.Date > odometer.Date ||
+                (x.Date == odometer.Date && x.Mileage > odometer.Mileage));
+            if (successorIndex == -1)
+            {
+                successorIndex = records.Count;
+            }
+            var predecessor = successorIndex > 0 ? records[successorIndex - 1] : null;
+            var successor = successorIndex < records.Count ? records[successorIndex] : null;
+            odometer.InitialMileage = predecessor?.Mileage ?? odometer.Mileage;
+
+            // Split a contiguous interval only. A different initial reading may represent
+            // an intentional manual distance adjustment, which must not be overwritten.
+            var updateSuccessor = successor != null &&
+                successor.InitialMileage == (predecessor?.Mileage ?? successor.Mileage) &&
+                successor.InitialMileage != odometer.Mileage;
             //add equipment
             var equipmentRecords = _equipmentRecordDataAccess.GetEquipmentRecordsByVehicleId(odometer.VehicleId);
             var equippedEquipment = equipmentRecords.Where(x => x.IsEquipped);
@@ -48,8 +65,21 @@ namespace CarCareTracker.Logic
             {
                 odometer.EquipmentRecordId = equippedEquipment.Select(x => x.Id).ToList();
             }
-            var result = _odometerRecordDataAccess.SaveOdometerRecordToVehicle(odometer);
-            return result;
+            if (!_odometerRecordDataAccess.SaveOdometerRecordToVehicle(odometer))
+            {
+                return false;
+            }
+            if (updateSuccessor && successor != null)
+            {
+                successor.InitialMileage = odometer.Mileage;
+                if (!_odometerRecordDataAccess.SaveOdometerRecordToVehicle(successor))
+                {
+                    _logger.LogError("Unable to update the following odometer record {RecordId} after inserting record {InsertedId}.",
+                        successor.Id, odometer.Id);
+                    return false;
+                }
+            }
+            return true;
         }
         public List<OdometerRecord> AutoConvertOdometerRecord(List<OdometerRecord> odometerRecords)
         {
