@@ -319,9 +319,13 @@ namespace CarCareTracker.Helper
                 foreach (UploadedFiles file in reportModel.Files)
                 {
                     var fileToCopy = GetFullFilePath(file.Location);
-                    var destFileName = $"{tempPath}/{fileIndex}_{reportModel.DataType}_{reportModel.Date.ToString("yyyy-MM-dd")}_{file.Name}{Path.GetExtension(file.Location)}";
                     if (File.Exists(fileToCopy))
                     {
+                        var extension = Path.GetExtension(file.Location);
+                        var exportFileName = file.Name.EndsWith(extension, StringComparison.OrdinalIgnoreCase)
+                            ? file.Name
+                            : file.Name + extension;
+                        var destFileName = $"{tempPath}/{fileIndex}_{reportModel.DataType}_{reportModel.Date.ToString("yyyy-MM-dd")}_{exportFileName}";
                         File.Copy(fileToCopy, destFileName);
                         fileIndex++;
                     } else
