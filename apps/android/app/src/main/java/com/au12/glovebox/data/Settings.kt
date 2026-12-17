@@ -36,6 +36,8 @@ data class SettingsSnapshot(
     val accountName: String = "",
     /** Keep every document attached to records on the phone, not only the ones opened. */
     val offlineDocs: Boolean = true,
+    /** Run CANary's checks on the phone during drives, with the OBD dongle (an ELM327). */
+    val phoneCanary: Boolean = false,
 ) {
     val signedIn: Boolean get() = baseUrl.isNotBlank() && apiKey.isNotBlank()
 
@@ -95,6 +97,7 @@ class Settings private constructor(context: Context) {
         bmwVariableDlc = prefs.getBoolean("bmwVariableDlc", false),
         accountName = prefs.getString("accountName", "")!!,
         offlineDocs = prefs.getBoolean("offlineDocs", true),
+        phoneCanary = prefs.getBoolean("phoneCanary", false),
     )
 
     fun update(block: SharedPreferences.Editor.() -> Unit) {

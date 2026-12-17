@@ -34,7 +34,7 @@ sealed interface RpmResult {
  * All reads are UDS ReadDataByIdentifier in the default session: read-only, no security
  * access, nothing written to the car.
  */
-class CarReader(private val elm: Elm327) {
+class CarReader(val elm: Elm327) {
 
     /** Called when the BMW frame variant that works for this car has been found. */
     var onFrameVariantLearned: ((Boolean) -> Unit)? = null

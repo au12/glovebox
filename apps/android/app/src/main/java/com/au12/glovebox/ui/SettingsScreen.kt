@@ -162,6 +162,20 @@ private fun ServerSection(store: Settings, trips: TripStore) {
                 putString("vehicleName", v.name)
                 putString("uploadUnit", if (v.odometerUnit == "km") UploadUnit.KILOMETERS.name else UploadUnit.MILES.name)
             }
+            com.au12.glovebox.canary.PhoneCanary.configure(ctx)
+        }
+        if (data.canaryOnServer) {
+            HorizontalDivider()
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Run CANary's checks on the phone", modifier = Modifier.weight(1f))
+                Switch(s.phoneCanary, { v ->
+                    store.update { putBoolean("phoneCanary", v) }
+                    com.au12.glovebox.canary.PhoneCanary.configure(ctx)
+                }, enabled = s.vehicleId > 0)
+            }
+            Hint("During a drive the dongle also reads the engine for CANary's checks, records the drive and sends it to " +
+                "Glovebox afterwards, like a WiCAN Pro. It only reads from the car. A Bluetooth OBD dongle is much slower " +
+                "than a WiCAN Pro, so it covers fewer readings, less often. Untested on a car so far.")
         }
     }
     if (confirmSignOut) {

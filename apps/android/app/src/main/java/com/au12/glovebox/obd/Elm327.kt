@@ -20,6 +20,8 @@ class Elm327(private val serial: BleSerial) {
         data object Unknown : Mode
         data class Bmw(val ecu: Int) : Mode
         data object Std : Mode
+        /** Set up for one of CANary's requests: header, receive filter, extended address. */
+        data class Raw(val key: String) : Mode
     }
 
     private var mode: Mode = Mode.Unknown
@@ -107,6 +109,58 @@ class Elm327(private val serial: BleSerial) {
         mode = Mode.Std
         return true
     }
+
+    /**
+     * One request for CANary's engine on the phone: sets the adapter up for the address (only when it
+     * changed), sends the request and returns every complete reply as (responder id, payload). A
+     * "response pending" (7F xx 78) is waited out once. Null when the adapter didn't answer at all.
+     * 29-bit addressing isn't supported here (the engine then sees no reply).
+     */
+    suspend fun isotp(tx: Int, rx: Int, ext: Boolean, ea: Boolean, ta: Int, req: ByteArray, timeoutMs: Int): List<Pair<Int, IntArray>>? {
+        if (ext || tx > 0x7FF) return emptyList()
+        val functional = tx == 0x7DF
+        val key = "%03X/%03X/%s/%02X/%s".format(tx, rx, ea, ta, bmwVariableDlc)
+        if (mode != Mode.Raw(key)) {
+            val cmds = mutableListOf(if (ea && bmwVariableDlc) "ATSPB" else "ATSP6", "ATSH%03X".format(tx))
+            cmds += if (functional || rx == 0) "ATAR" else "ATCRA%03X".format(rx)
+            if (ea) {
+                val e = "%02X".format(ta)
+                cmds += listOf("ATCEA$e", "ATFCSH%03X".format(tx), "ATFCSD${e}300000", "ATFCSM1")
+            } else {
+                cmds += listOf("ATCEA", "ATFCSM0")
+            }
+            for (c in cmds) {
+                val r = send(c) ?: return null
+                if (!r.contains("OK")) {
+                    mode = Mode.Unknown
+                    EventLog.log("ELM: '$c' rejected ('${r.clean()}') for a CANary request")
+                    return emptyList()
+                }
+            }
+            mode = Mode.Raw(key)
+        }
+        val hex = req.joinToString("") { "%02X".format(it) }
+        val wait = (timeoutMs + 1500L).coerceAtMost(6000L)
+        repeat(2) { attempt ->
+            val resp = send(hex, wait) ?: return null
+            val frames = CanFrames.parse(resp)
+            val ids = if (functional || rx == 0) frames.map { it.id }.filter { it in 0x7E8..0x7EF }.distinct() else listOf(rx)
+            val out = ids.flatMap { id ->
+                CanFrames.reassemble(frames, id, extendedAddressing = ea)
+                    .filter { !(it.size >= 3 && it[0] == 0x7F && it[2] == 0x78) }
+                    .map { id to it }
+            }
+            val pendingOnly = out.isEmpty() && frames.isNotEmpty() && ids.any { id ->
+                CanFrames.reassemble(frames, id, ea).any { it.size >= 3 && it[0] == 0x7F && it[2] == 0x78 }
+            }
+            if (!pendingOnly || attempt == 1) return out
+            kotlinx.coroutines.delay(300)
+        }
+        return emptyList()
+    }
+
+    /** OdoSync's own requests set the adapter up again after CANary's. */
+    fun forgetSetup() { mode = Mode.Unknown }
 
     private fun String.clean() = replace("\r", " ").replace("\n", " ").trim()
 }

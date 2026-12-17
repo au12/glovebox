@@ -1,0 +1,16 @@
+# ninja log v6
+5	94	1797509073805960068	CMakeFiles/canary.dir/canary_core/src/config.c.o	7cde772afcedbc83
+0	127	1797509073797960067	CMakeFiles/canary.dir/canary_jni.c.o	69bd6b1e395e813b
+94	178	1797509073895959872	CMakeFiles/canary.dir/canary_core/src/diag.c.o	1a1eeb00a7c003fe
+127	210	1797509073928759635	CMakeFiles/canary.dir/canary_core/src/expr.c.o	83d4792187934406
+210	279	1797509074011652279	CMakeFiles/canary.dir/canary_core/src/isotp.c.o	50cec1e15fd3f4e
+280	336	1797509074080751971	CMakeFiles/canary.dir/canary_core/src/monitors.c.o	ed90cca16e703723
+1	362	1797509073801960068	CMakeFiles/canary.dir/canary_core/src/api.c.o	fcfd3817b5fd2494
+179	371	1797509073980005159	CMakeFiles/canary.dir/canary_core/src/extras.c.o	66a0b9a9d9e1c884
+336	557	1797509074137405893	CMakeFiles/canary.dir/canary_core/src/profile.c.o	c399458f99a64682
+362	573	1797509074163627254	CMakeFiles/canary.dir/canary_core/src/sync.c.o	dca388234df882f0
+371	592	1797509074172074577	CMakeFiles/canary.dir/canary_core/src/trips.c.o	94c1849e5950460c
+557	897	1797509074357960088	CMakeFiles/canary.dir/canary_core/src/util.c.o	ea92c372cd8ba695
+573	913	1797509074373960088	CMakeFiles/canary.dir/canary_core/src/vehicle.c.o	f13559f5c74fc4e3
+592	978	1797509074393445617	CMakeFiles/canary.dir/cJSON/cJSON.c.o	bf8d6442586365e9
+978	994	1797509074777960103	/home/claude/glovebox/apps/android/app/build/intermediates/cxx/RelWithDebInfo/1y4tm5g1/obj/armeabi-v7a/libcanary.so	4c06e1d06b65608b

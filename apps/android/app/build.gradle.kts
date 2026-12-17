@@ -20,10 +20,19 @@ val hasReleaseKey = keystorePath != null && file(keystorePath).exists()
 android {
     namespace = "com.au12.glovebox"
     compileSdk = 36
+    // CANary's engine (C, app/src/main/cpp) for running its checks on the phone.
+    ndkVersion = "29.0.14206865"
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.31.6"
+        }
+    }
 
     defaultConfig {
         applicationId = "com.au12.glovebox"
         minSdk = 31
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         targetSdk = 36
         versionCode = appVersionCode
         versionName = appVersion

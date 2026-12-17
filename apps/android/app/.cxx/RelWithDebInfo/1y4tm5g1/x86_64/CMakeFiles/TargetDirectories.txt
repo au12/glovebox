@@ -1,0 +1,3 @@
+/home/claude/glovebox/apps/android/app/.cxx/RelWithDebInfo/1y4tm5g1/x86_64/CMakeFiles/canary.dir
+/home/claude/glovebox/apps/android/app/.cxx/RelWithDebInfo/1y4tm5g1/x86_64/CMakeFiles/edit_cache.dir
+/home/claude/glovebox/apps/android/app/.cxx/RelWithDebInfo/1y4tm5g1/x86_64/CMakeFiles/rebuild_cache.dir

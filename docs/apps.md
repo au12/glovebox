@@ -18,9 +18,20 @@ On top of that it has a **Garage** tab (every car, what's due, notes, documents 
 add for fuel, odometer and service, the CANary report) and opens any other page of the web app,
 signed in. Records added offline wait on the phone and go at the next sync.
 
-Not in it yet: scanning the link code with the camera (paste the link instead, or open it on the
-phone), the CANary dongle's Bluetooth link, and running CANary's checks on the phone with an ELM327.
-It has only been tested in CI and on a computer, never on a phone in a car.
+**CANary on the phone.** With **Run CANary's checks on the phone** switched on (Settings, under
+This phone's car; shown when CANary is on in Glovebox), the app runs CANary's own engine, the same C
+code as the WiCAN Pro firmware, with the Bluetooth OBD dongle doing the talking. During a drive the
+dongle reads the engine between the odometer reads; the drive is recorded on the phone and sent to
+Glovebox afterwards like a WiCAN Pro's. It only reads from the car: the engine's read-only check runs
+before any request reaches the dongle. An ELM327 over Bluetooth is far slower than a WiCAN Pro, so it
+covers fewer readings, less often, and 29-bit addressed cars aren't supported this way.
+
+The engine is copied in from au12/CANary by `apps/android/tools/sync-canary.sh` (sources in
+`app/src/main/cpp/canary_core`, profiles and device pages in `app/src/main/assets/canary`). CANary is
+GPL-3.0, so an APK that contains it is GPL-3.0 as a whole.
+
+Not in it yet: the CANary dongle's own Bluetooth link (phase 4). Nothing here has been tried on a
+phone in a car; it has been built and tested in CI and on a computer only.
 
 Tests: `./gradlew :app:testDebugUnitTest :app:lintDebug` in `apps/android`. The screen tests use
 Robolectric, which downloads an Android runtime on first use.

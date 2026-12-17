@@ -19,6 +19,7 @@ import androidx.lifecycle.lifecycleScope
 import com.au12.glovebox.GloveboxApp
 import com.au12.glovebox.R
 import com.au12.glovebox.ble.BleSerial
+import com.au12.glovebox.canary.PhoneCanary
 import com.au12.glovebox.data.DongleState
 import com.au12.glovebox.data.EventLog
 import com.au12.glovebox.data.LiveStatus
@@ -235,6 +236,7 @@ class TripService : LifecycleService() {
                 onFrameVariantLearned = { v -> settings.update { putBoolean("bmwVariableDlc", v) } }
             }
             val idleExit = session(link, reader)
+            PhoneCanary.dongleGone()
             link.close()
             if (tripActive) endTrip("dongle link lost")
             lastActivityAt = System.currentTimeMillis()
@@ -342,10 +344,19 @@ class TripService : LifecycleService() {
                 return true
             }
             updateNotification()
-            withTimeoutOrNull(TICK_MS) { wake.receive() }
+            if (tripActive && PhoneCanary.enabled(this)) {
+                // CANary's checks get the dongle until the next tick, or until something wakes us.
+                var woken = false
+                PhoneCanary.driveFor(this, elmOf(reader), TICK_MS) { woken || !link.connected.value || stopping ||
+                    (wake.tryReceive().isSuccess.also { if (it) woken = true }) }
+            } else {
+                withTimeoutOrNull(TICK_MS) { wake.receive() }
+            }
         }
         return false
     }
+
+    private fun elmOf(reader: CarReader): Elm327 = reader.elm
 
     // ---------------------------------------------------------------- trip helpers
 
@@ -382,6 +393,7 @@ class TripService : LifecycleService() {
         val driven = if (tripStartKm > 0 && st.lastKm > 0) st.lastKm - tripStartKm else 0
         EventLog.log("Trip ended ($reason): ${st.lastKm} km = ${s.toUploadValue(st.lastKm)} ${s.uploadUnit.label}, +$driven km")
         LiveStatus.update { it.copy(phase = TripPhase.IDLE, tripSince = 0, tripStartKm = -1, engineRpm = null) }
+        PhoneCanary.driveEnded(this, "phone: $reason")
         var outcome = UploadOutcome.ALREADY_THERE
         if (st.pendingKm > 0) {
             val value = s.toUploadValue(st.pendingKm)
