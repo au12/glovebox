@@ -66,6 +66,34 @@ Robolectric, which downloads an Android runtime on first use.
 The screenshots are taken by the app's screen tests against made-up data (`-PrecordScreenshots`; CI
 keeps them in the Android artifact).
 
+## The iPhone app so far
+
+`apps/ios` is a native SwiftUI app (iOS 17 and later, iPhone and iPad), `com.au12.glovebox`, built from
+an XcodeGen `project.yml`. It has the same native core as the Android app:
+
+- **Garage**: every car with what's due first, notes and the documents on records kept offline
+  (opened with Quick Look), the car's CANary week, and any other page of the web app, signed in.
+- **Quick add** for fuel, odometer and service. Records go through an outbox, so nothing is lost
+  offline, and are sent at the next sync. Syncs on opening the app and in the background when iOS
+  allows.
+- **Sign-in** with a password, the QR code from **Link a phone** (camera), a tapped `glovebox://link`
+  code, or an API key. The token is kept in the Keychain.
+- **CANary in the car over Bluetooth**, the same protocol and rules as on Android: pair from Settings
+  (the code comes from Glovebox, or is typed in), CANary's own pages in the **CANary** tab, its drives
+  carried to Glovebox through the phone when it has no Wi-Fi (only to the server the phone is signed in
+  to), and clearing trouble codes with the engine off after a confirmation, noted in the car's history.
+  iOS keeps a pending connection to the paired CANary and makes it when CANary starts advertising,
+  which it only does while the car is on or just after, so the phone connects in the car without
+  scanning, also with the app closed (Bluetooth state restoration).
+
+Not on the iPhone: the odometer and CANary's checks through an ELM327 dongle (the Android app's
+OdoSync side). The iPhone is meant for a car with a WiCAN Pro on CANary, which reads the odometer
+itself.
+
+CI builds it on every release and every run started by hand: the unit tests run on a simulator, an
+unsigned `Glovebox-X.Y.Z-unsigned.ipa` goes on the release, and a signed build goes to TestFlight when
+the `APPLE_*` secrets are set (the same as Tidepool's). Nothing here has been run on an iPhone yet.
+
 ## Signing a phone in
 
 - **With a user name and password:** enter the server's address and your sign-in in the app. On a
