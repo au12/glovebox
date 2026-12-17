@@ -43,6 +43,8 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             if (text != null) garage.store(text) else garage.touched()
             if (garage.current.canaryOnServer) refreshGuide(applicationContext, client)
             if (settings.offlineDocs) fetchDocuments(applicationContext, client, garage.current)
+            // Drives CANary recorded on the phone that haven't gone up yet.
+            com.au12.glovebox.canary.PhoneCanary.start(applicationContext)
             Result.success()
         } catch (e: GloveboxClient.HttpError) {
             garage.lastError.value = e.message

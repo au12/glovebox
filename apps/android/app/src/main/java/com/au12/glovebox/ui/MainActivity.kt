@@ -11,6 +11,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.MonitorHeart
 import androidx.compose.runtime.LaunchedEffect
 import com.au12.glovebox.data.Garage
 import com.au12.glovebox.sync.SyncWorker
@@ -146,17 +147,18 @@ private fun Root(activity: MainActivity) {
     var tab by rememberSaveable { mutableStateOf(Tab.GARAGE) }
     var vehicleId by rememberSaveable { mutableStateOf<Int?>(null) }
     var webPage by rememberSaveable { mutableStateOf<String?>(null) }
+    var canaryOpen by rememberSaveable { mutableStateOf(false) }
     val garage by Garage.get(ctx).flow.collectAsStateWithLifecycle()
     val open = vehicleId?.let { garage.vehicle(it) }
     BackHandler(enabled = webPage == null && tab == Tab.GARAGE && vehicleId != null) { vehicleId = null }
-    BackHandler(enabled = webPage == null && tab != Tab.GARAGE) { tab = Tab.GARAGE }
+    BackHandler(enabled = webPage == null && !canaryOpen && tab != Tab.GARAGE) { tab = Tab.GARAGE }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    if (webPage != null || (tab == Tab.GARAGE && vehicleId != null)) {
-                        IconButton(onClick = { if (webPage != null) webPage = null else vehicleId = null }) {
+                    if (webPage != null || canaryOpen || (tab == Tab.GARAGE && vehicleId != null)) {
+                        IconButton(onClick = { if (webPage != null) webPage = null else if (canaryOpen) canaryOpen = false else vehicleId = null }) {
                             Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back")
                         }
                     }
@@ -164,6 +166,7 @@ private fun Root(activity: MainActivity) {
                 title = {
                     when {
                         webPage != null -> Text("Glovebox")
+                        canaryOpen -> Text("CANary on this phone")
                         tab == Tab.GARAGE && open != null -> Column {
                             Text(open.name, style = MaterialTheme.typography.titleLarge, maxLines = 1,
                                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
@@ -185,6 +188,9 @@ private fun Root(activity: MainActivity) {
                         IconButton(onClick = { shareLog(ctx) }) { Icon(Icons.Outlined.Share, "Share log") }
                         IconButton(onClick = { EventLog.clear() }) { Icon(Icons.Outlined.DeleteSweep, "Clear log") }
                     }
+                    if (tab == Tab.CAR && !canaryOpen && settings.phoneCanary) {
+                        IconButton(onClick = { canaryOpen = true }) { Icon(Icons.Outlined.MonitorHeart, "CANary on this phone") }
+                    }
                     if (tab == Tab.GARAGE && webPage == null) {
                         IconButton(onClick = { webPage = if (open != null) "/Vehicle/Index?vehicleId=${open.id}" else "/" }) {
                             Icon(Icons.Outlined.Language, "Open the full page")
@@ -195,7 +201,7 @@ private fun Root(activity: MainActivity) {
             )
         },
         bottomBar = {
-            if (webPage == null) NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+            if (webPage == null && !canaryOpen) NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
                 Tab.entries.forEach { t ->
                     NavigationBarItem(
                         selected = tab == t, onClick = { if (tab == t && t == Tab.GARAGE) vehicleId = null; tab = t },
@@ -209,6 +215,7 @@ private fun Root(activity: MainActivity) {
             val page = webPage
             when {
                 page != null -> WebScreen(page) { webPage = null }
+                canaryOpen -> CanaryDeviceScreen { canaryOpen = false }
                 tab == Tab.GARAGE && vehicleId != null -> VehicleScreen(vehicleId!!)
                 tab == Tab.GARAGE -> GarageScreen { vehicleId = it.id }
                 tab == Tab.CAR -> DashboardScreen(activity, onOpenSettings = { tab = Tab.SETTINGS })

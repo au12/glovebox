@@ -67,9 +67,10 @@ object PhoneCanary {
     }
 
     @Synchronized
-    private fun ensure(context: Context, elm: Elm327): Boolean {
-        transport.elm = elm
+    private fun ensure(context: Context, elm: Elm327?): Boolean {
+        if (elm != null) transport.elm = elm
         if (handle != 0L) return true
+        if (!CanaryNative.loaded) return false
         val d = dir(context).apply { mkdirs() }
         val id = "phone-" + (Secure.getString(context.contentResolver, Secure.ANDROID_ID) ?: "android").takeLast(8)
         handle = CanaryNative.create(d.path, profiles(context).path, id, transport)
@@ -81,6 +82,9 @@ object PhoneCanary {
         configure(context)
         return true
     }
+
+    /** Starts the engine without a dongle, to show its pages and upload what it recorded. */
+    fun start(context: Context): Boolean = enabled(context) && ensure(context, null).also { if (it) uploadSoon(context) }
 
     /** The dongle connection closed; the engine sees no replies until the next one. */
     fun dongleGone() { transport.elm = null }
@@ -132,12 +136,22 @@ object PhoneCanary {
     fun uploadSoon(context: Context) {
         if (handle == 0L || syncJob?.isActive == true) return
         syncJob = scope.launch {
-            val until = System.currentTimeMillis() + 5 * 60_000L
+            val until = System.currentTimeMillis() + 30 * 60_000L
             while (isActive && System.currentTimeMillis() < until) {
-                if (LiveStatus.current.phase != TripPhase.ACTIVE && handle != 0L) CanaryNative.syncStep(handle)
+                // Like the odometer upload: never mid-drive, and only on Wi-Fi when the phone is set that way.
+                val wifiOnly = Settings.get(context).current.wifiOnly
+                if (LiveStatus.current.phase != TripPhase.ACTIVE && handle != 0L && (!wifiOnly || unmetered(context))) {
+                    CanaryNative.syncStep(handle)
+                }
                 delay(2_000)
             }
         }
+    }
+
+    private fun unmetered(context: Context): Boolean {
+        val cm = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return false
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
     }
 
     /** The engine's own API (status, live readings, codes): the same one the WiCAN Pro's pages use. */
