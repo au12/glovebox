@@ -1,0 +1,44 @@
+# Glovebox: notes for agents
+
+**Goal:** a redesigned LubeLogger that puts what's due next first, for a family's cars and for strangers who self-host it. It grows into one platform: the server, an optional CANary section fed from the car, and iPhone and Android apps (being built). It must stay a drop-in replacement for LubeLogger: the same data, so anyone can switch images either way without migrating.
+
+The plan for the phone apps and everything around them, with every decision Adam made on 2026-12-16, is in the Claude project doc `claude/glovebox-platform-plan.md`. [ROADMAP.md](ROADMAP.md) is the public version.
+
+## Settled
+
+- **Same data as LubeLogger.** Glovebox reads and writes what upstream does. Anything Glovebox adds is an extra field LubeLogger ignores, or a file outside the database. `StaticHelper.VersionNumber` names the upstream version this is based on. Upstream security fixes are merged as their own release.
+- **Deliberate differences from the playbook's container rules,** all so that an existing LubeLogger install keeps working when only the image name changes: the container runs as root like upstream, listens on 8080, has two volumes (`/App/data` and the sign-in keys) and keeps upstream's `LUBELOGGER_*` variables. Don't "fix" these.
+- **Old addresses stay.** `glovebox-icon.png` and `templates/glovebox.xml` are copies of `icon.png` and `unraid/glovebox.xml`, kept because installed Unraid templates point at them. Edit the `unraid/` file and copy it over; the smoke test fails if they differ.
+- **Settings save on their own.** No Save button. Use `gbShowSaved()` after a setting is stored.
+- **No search.** It was removed on purpose; tag filters remain.
+- **Text goes through the translator:** `translator.Translate(userLanguage, "...")`.
+- **CANary is off until an admin switches it on** (Settings > Server). The switch is `CanaryStore.Enabled`, stored in `data/canary/server.json`. Off means no trace: no tab, no scripts or styles, 404 from `/api/canary` and `/Canary`, nothing written under `data/canary`, an idle worker. It is checked in `CanaryController.OnActionExecuting`, `CanaryLogic.HousekeepingAsync` and three views (`Shared/_Layout`, `Vehicle/Index`, `Home/_Settings`). Anything new that belongs to CANary must check it too. A server that already holds CANary data starts with it on, once.
+- **CANary's data is files under `data/canary`,** not the database, so it works the same with LiteDB and PostgreSQL. It is part of the built-in backup and restore.
+- **`Logic/Canary` is a port of the firmware's analysis** (`canary_core` in au12/CANary). A change to check evaluation, the log format or expressions has to be made on both sides, and the fixtures in `tools/CanarySelfTest` refreshed. Unit conversion and the limit gauge also exist twice (the device's `app.js`, `CanaryFormat.cs` here).
+- **Anything that saves a drive starts from the full summary on disk,** never the trimmed copy held in memory.
+- **CANary only reads from the car.** One exception is approved and not built yet: clearing trouble codes, from the phone app only, engine off, after a confirmation. Nothing else may ever write.
+- **Server-sent alerts use ntfy.** The phone apps will add their own notifications for what they see; there is no push relay.
+- **Phone apps:** `apps/ios` and `apps/android`, ID `com.au12.glovebox`, the repo's one version, packages attached to the one release. Native core (garage, what's due, reminders, quick add, notes and documents offline, CANary, the dongle link); the rest opens the web page inside the app until later releases. They replace OdoSync and must cover everything it does.
+
+## Releases
+
+The version is the `VERSION` file; the build turns it into `StaticHelper.GloveboxVersion`.
+A release is one commit on `main` titled `vX.Y.Z: summary` that changes `VERSION`, adds a `## vX.Y.Z — YYYY-MM-DD` section to `CHANGELOG.md`, updates the docs and the Unraid template's `<Date>` and `<Changes>` (both copies).
+`build.yml` sees the untagged version, runs the tests, publishes `ghcr.io/au12/glovebox` as `latest`, `X.Y.Z` and `X.Y`, then creates the tag and the GitHub release with the changelog section as notes. A chat can't push tags, so never plan a release around one.
+CI runs only for releases: no workflow runs on pull requests or ordinary pushes, and `latest` moves only with a release. To check or build in between, start `build.yml` by hand (it tests, and publishes only a `sha-` tag).
+
+## Dev
+
+Before every push:
+
+```
+dotnet run --project tools/CanarySelfTest
+dotnet publish -c Release -o out && python3 tools/smoke/smoke.py out
+```
+
+`python3 tools/screens/screens.py <address> docs/screenshots` retakes the screenshots against made-up data (see [docs/development.md](docs/development.md)). For CANary work, the simulator in au12/CANary uploads realistic weeks of driving: `canary-sim --scenario worn --days 14 --wear 2.5 --profiles profiles --web firmware/web --glovebox http://localhost:8080 --vehicle 1`.
+
+## Open, and Adam's call
+
+- The public store name for the apps. "Glovebox Reminder" is an existing vehicle-records app on both stores, which is fine for TestFlight and an APK but needs settling before a public or paid listing.
+- Whether a vehicle can hide its CANary section once the server switch is on.

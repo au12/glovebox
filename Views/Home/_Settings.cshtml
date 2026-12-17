@@ -3,6 +3,7 @@
 @inject ITranslationHelper translator
 @inject IConfigHelper config
 @inject CarCareTracker.Logic.INtfyNotificationLogic ntfyLogic
+@inject CarCareTracker.Canary.CanaryStore canaryStore
 @{
     var userLanguage = Model.UserConfig.UserLanguage;
     var cfg = Model.UserConfig;
@@ -433,6 +434,10 @@
                         <div class="gb-row">
                             <div class="gb-row-text"><label for="enableAuth">@translator.Translate(userLanguage, "Require sign-in")</label><p>@translator.Translate(userLanguage, "Protects Glovebox with a username and password.")</p></div>
                             <div class="gb-row-control form-switch"><input class="form-check-input" onchange="enableAuthCheckChanged()" type="checkbox" role="switch" id="enableAuth" checked="@cfg.EnableAuth"></div>
+                        </div>
+                        <div class="gb-row">
+                            <div class="gb-row-text"><label for="enableCanary">@translator.Translate(userLanguage, "CANary diagnostics")</label><p>@translator.Translate(userLanguage, "Adds a CANary section to every vehicle: engine-health checks, trouble codes and a weekly report from a CANary device in the car. Leave it off if you don't have one.") <a href="https://github.com/au12/glovebox/blob/main/docs/canary.md" target="_blank" rel="noopener">@translator.Translate(userLanguage, "How it works")</a></p></div>
+                            <div class="gb-row-control form-switch"><input class="form-check-input" onchange="setCanaryEnabled(this)" type="checkbox" role="switch" id="enableCanary" checked="@canaryStore.Enabled"></div>
                         </div>
                         <div class="gb-row">
                             <div class="gb-row-text"><strong>@translator.Translate(userLanguage, "Backups")</strong><p>@translator.Translate(userLanguage, "A backup contains your database, photos, attachments and settings.")</p></div>

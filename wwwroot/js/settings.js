@@ -593,3 +593,22 @@ function renderSettingsSubTab() {
     }
     gbSyncNtfyForm();
 }
+
+//Glovebox: the server-wide CANary switch (Settings > Server). Saved on its own, like every other setting.
+function setCanaryEnabled(input) {
+    var wanted = input.checked;
+    input.disabled = true;
+    $.post('/Canary/SetEnabled', { enabled: wanted }, function (data) {
+        input.disabled = false;
+        if (data && data.success) {
+            gbShowSaved();
+        } else {
+            input.checked = !wanted;
+            errorToast(data && data.message ? data.message : genericErrorMessage());
+        }
+    }).fail(function () {
+        input.disabled = false;
+        input.checked = !wanted;
+        errorToast(genericErrorMessage());
+    });
+}

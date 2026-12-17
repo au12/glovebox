@@ -1,0 +1,13 @@
+# Keeps the image build's context to what the web application is built from.
+.git
+.github
+.vs
+bin
+obj
+data
+apps
+docs
+tools
+unraid
+templates
+*.md

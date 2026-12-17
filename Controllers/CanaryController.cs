@@ -6,6 +6,7 @@ using CarCareTracker.Logic;
 using CarCareTracker.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Filters;
 using System.Globalization;
 using System.Security.Claims;
 using System.Text.Json;
@@ -55,6 +56,43 @@ namespace CarCareTracker.Controllers
         {
             var vehicle = _vehicles.GetVehicleById(vehicleId);
             return vehicle != null && vehicle.Id != default;
+        }
+
+        /* ───────────── the server-wide switch ───────────── */
+
+        /// <summary>
+        /// With CANary switched off for the server, every CANary address answers "not found". A device
+        /// then takes the server for a plain LubeLogger and keeps only the odometer up to date through
+        /// the standard API, and nothing is written under data/canary.
+        /// </summary>
+        public override void OnActionExecuting(ActionExecutingContext context)
+        {
+            string action = context.ActionDescriptor.RouteValues.TryGetValue("action", out var name) ? name ?? string.Empty : string.Empty;
+            if (!_store.Enabled && action != nameof(SetEnabled))
+            {
+                context.Result = context.HttpContext.Request.Path.StartsWithSegments("/api/canary")
+                    ? Refuse("CANary is switched off on this server", 404)
+                    : NotFound();
+                return;
+            }
+            base.OnActionExecuting(context);
+        }
+
+        /// <summary>Settings > Server > CANary. Turning it off hides the section and keeps every file.</summary>
+        [Authorize(Roles = nameof(UserData.IsRootUser))]
+        [HttpPost]
+        public IActionResult SetEnabled(bool enabled)
+        {
+            try
+            {
+                _store.SetEnabled(enabled);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogError($"CANary: the server switch could not be saved: {ex.Message}");
+                return Json(OperationResponse.Failed("The setting could not be saved. Is the data folder writable?"));
+            }
+            return Json(OperationResponse.Succeed(enabled ? "CANary is on" : "CANary is off"));
         }
 
         /* ───────────── device API ───────────── */

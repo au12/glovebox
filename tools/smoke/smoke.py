@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""Smoke test for a built Glovebox: starts the published app on an empty data folder and checks the
+things a release must never break.
+
+    dotnet publish -c Release -o out
+    python3 tools/smoke/smoke.py out
+
+What it checks:
+  - the app starts and reports the version from the VERSION file
+  - CANary is off on a new server: no tab, no scripts, /api/canary answers 404, nothing on disk
+  - the switch turns it on; a device can check in, the odometer is recorded, and a recorded drive
+    (the self-test fixture) uploads in pieces and is analysed into a report
+  - switching it off hides everything again and keeps the files
+  - a backup carries CANary's files and a restore brings them back
+  - a server that already holds CANary data starts with the switch on (the upgrade path)
+  - the Unraid template's two copies are identical
+
+Needs Python 3.9+ and nothing else. Exit code 0 means every check passed.
+"""
+import gzip
+import json
+import os
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import zipfile
+import zlib
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+FIXTURES = REPO / "tools" / "CanarySelfTest" / "fixtures"
+failures = []
+
+
+def check(name, ok, detail=""):
+    print(("  ok    " if ok else "  FAIL  ") + name + (f"  ({detail})" if detail and not ok else ""))
+    if not ok:
+        failures.append(name)
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class Server:
+    def __init__(self, app_dir):
+        self.app_dir = Path(app_dir)
+        self.port = free_port()
+        self.base = f"http://127.0.0.1:{self.port}"
+        self.proc = None
+
+    def start(self):
+        env = dict(os.environ, ASPNETCORE_URLS=self.base, DOTNET_NOLOGO="1")
+        exe = self.app_dir / "CarCareTracker"
+        cmd = [str(exe)] if exe.exists() and os.access(exe, os.X_OK) and env.get("DOTNET_ROOT") else ["dotnet", str(self.app_dir / "CarCareTracker.dll")]
+        self.log = open(self.app_dir / "smoke.log", "ab")
+        self.proc = subprocess.Popen(cmd, cwd=self.app_dir, env=env, stdout=self.log, stderr=subprocess.STDOUT)
+        for _ in range(120):
+            try:
+                if self.get("/health")[0] == 200:
+                    return
+            except OSError:
+                pass
+            if self.proc.poll() is not None:
+                break
+            time.sleep(0.5)
+        raise SystemExit("Glovebox did not start; see " + str(self.app_dir / "smoke.log"))
+
+    def stop(self):
+        if self.proc and self.proc.poll() is None:
+            self.proc.send_signal(signal.SIGTERM)
+            try:
+                self.proc.wait(20)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+        self.proc = None
+
+    def request(self, method, path, body=None, headers=None, form=None):
+        if form is not None:
+            body = urllib.parse.urlencode(form).encode()
+            headers = dict(headers or {}, **{"Content-Type": "application/x-www-form-urlencoded"})
+        req = urllib.request.Request(self.base + path, data=body, method=method, headers=headers or {})
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+
+    def get(self, path):
+        return self.request("GET", path)
+
+    def json(self, method, path, **kw):
+        status, body = self.request(method, path, **kw)
+        try:
+            return status, json.loads(body or b"null")
+        except ValueError:
+            return status, None
+
+
+def fnv1a32(data):
+    h = 0x811C9DC5
+    for b in data:
+        h = ((h ^ b) * 0x01000193) & 0xFFFFFFFF
+    return f"{h:08x}"
+
+
+def main():
+    if len(sys.argv) != 2:
+        raise SystemExit(__doc__)
+    published = Path(sys.argv[1]).resolve()
+    if not (published / "CarCareTracker.dll").exists():
+        raise SystemExit(f"{published} is not a published Glovebox (no CarCareTracker.dll)")
+    version = (REPO / "VERSION").read_text().strip()
+
+    work = Path(tempfile.mkdtemp(prefix="glovebox-smoke-"))
+    app = work / "app"
+    shutil.copytree(published, app, ignore=shutil.ignore_patterns("data", "smoke.log"))
+    data = app / "data"
+    srv = Server(app)
+    try:
+        print("New server")
+        srv.start()
+        status, hello = srv.json("GET", "/api/canary/hello")
+        check("CANary is off by default: /api/canary/hello answers 404", status == 404 and hello and hello.get("ok") is False, f"{status} {hello}")
+        check("nothing is written under data/canary while it is off", not (data / "canary").exists())
+        status, added = srv.json("POST", "/api/vehicles/add", body=json.dumps({
+            "year": "2018", "make": "Volkswagen", "model": "Tiguan", "identifier": "LicensePlate",
+            "licensePlate": "SMOKE-1", "fuelType": "Gasoline"}).encode(), headers={"Content-Type": "application/json"})
+        vehicle = (added or {}).get("additionalData", {}).get("vehicleId")
+        check("a vehicle can be added through the API", status == 200 and vehicle, f"{status} {added}")
+        page = srv.get(f"/Vehicle/Index?vehicleId={vehicle}")[1].decode("utf-8", "replace")
+        check("the vehicle page has no trace of CANary while it is off", "canary" not in page.lower())
+        check("its pages answer 404 while it is off", srv.get(f"/Canary/Report?vehicleId={vehicle}")[0] == 404)
+        settings = srv.get("/Home/Settings")[1].decode("utf-8", "replace")
+        check("Settings shows the switch, unchecked", 'id="enableCanary"' in settings and 'id="enableCanary" checked' not in settings)
+
+        print("Switched on")
+        status, reply = srv.json("POST", "/Canary/SetEnabled", form={"enabled": "true"})
+        check("the switch turns CANary on", status == 200 and reply and reply.get("success"), f"{status} {reply}")
+        status, hello = srv.json("GET", "/api/canary/hello")
+        check("/api/canary/hello now names a CANary server with this version", status == 200 and hello and hello.get("canary_api") == 1 and hello.get("version") == version, f"{status} {hello} want {version}")
+        check("the switch is saved in data/canary/server.json", json.loads((data / "canary" / "server.json").read_text()).get("enabled") is True)
+        page = srv.get(f"/Vehicle/Index?vehicleId={vehicle}")[1].decode("utf-8", "replace")
+        check("the vehicle page shows the CANary tab", 'id="canary-tab"' in page and "canary.js" in page)
+
+        profile = (FIXTURES / "profile.json").read_bytes()
+        raw = gzip.decompress((FIXTURES / "trip.cnl.gz").read_bytes())
+        phash = fnv1a32(profile)
+        now = int(time.time())
+        checkin = {"device": "canary-smoke", "name": "", "fw": "0.0.0", "board": "smoke-test", "vin": "3VV2B7AX5JM012345",
+                   "profile": {"id": "smoke", "name": "Smoke test", "hash": phash},
+                   "odometer_km": 165766.4, "odometer_time": now, "battery_v": 12.6, "state": "off", "time": now,
+                   "tz_offset_min": -300, "pending_trips": 1}
+        status, reply = srv.json("POST", f"/api/canary/checkin?vehicleId={vehicle}", body=json.dumps(checkin).encode(), headers={"Content-Type": "application/json"})
+        check("a device can check in", status == 200 and reply and reply.get("ok") and reply.get("have_profile") is False, f"{status} {reply}")
+        check("the check-in records the odometer", bool(reply and reply.get("odometer", {}).get("recorded")), str(reply))
+        status, records = srv.json("GET", f"/api/vehicle/odometerrecords?vehicleId={vehicle}")
+        check("the odometer record is tagged canary", status == 200 and any("canary" in (r.get("tags") or "") for r in records or []), str(records)[:200])
+        status, reply = srv.json("PUT", f"/api/canary/profile?hash={phash}", body=profile, headers={"Content-Type": "application/json"})
+        check("the vehicle profile uploads", status == 200 and reply and reply.get("ok"), f"{status} {reply}")
+
+        trip = "20261216T170406Z-smoke"
+        offset, reply = 0, None
+        while offset < len(raw):
+            piece = raw[offset:offset + 65536]
+            crc = f"{zlib.crc32(piece) & 0xFFFFFFFF:08x}"
+            status, reply = srv.json("POST", f"/api/canary/trips/{trip}/chunk?vehicleId={vehicle}&offset={offset}&total={len(raw)}&crc={crc}&device=canary-smoke&start={now - 3600}",
+                                     body=piece, headers={"Content-Type": "application/octet-stream"})
+            if status != 200 or not reply or not reply.get("ok"):
+                break
+            offset = reply["received"]
+        check("a recorded drive uploads in 64 KB pieces", bool(reply and reply.get("complete")), f"{status} {reply}")
+        trips = data / "canary" / f"v{vehicle}" / "trips"
+        check("the drive is stored compressed with its analysis beside it", (trips / f"{trip}.cnl.gz").exists() and (trips / f"{trip}.json").exists())
+        summary = json.loads((trips / f"{trip}.json").read_text()) if (trips / f"{trip}.json").exists() else {}
+        checks = summary.get("checks") or summary.get("Checks") or []
+        check("the analysis reached verdicts for the drive", len(checks) > 5, f"{len(checks)} checks")
+        status, body = srv.get(f"/Canary/Report?vehicleId={vehicle}")
+        check("the weekly report page renders", status == 200 and b"cn-" in body, str(status))
+        status, reply = srv.json("GET", f"/api/canary/trips/{trip}/status?vehicleId={vehicle}")
+        check("uploading the same drive again is recognised as complete", status == 200 and reply and reply.get("complete") is True, f"{status} {reply}")
+
+        print("Backup and restore")
+        status, name = srv.json("GET", "/Files/MakeBackup")
+        backup = data / str(name).lstrip("/") if name else None
+        inside = zipfile.ZipFile(backup).namelist() if backup and backup.exists() else []
+        check("a backup includes CANary's files", f"canary/v{vehicle}/trips/{trip}.cnl.gz" in inside and "canary/server.json" in inside, f"{name}: {len(inside)} entries")
+        shutil.rmtree(data / "canary")
+        srv.request("POST", "/Canary/SetEnabled", form={"enabled": "false"})
+        status, ok = srv.json("POST", "/Files/RestoreBackup", form={"fileName": name})
+        check("a restore brings them back, switch included", ok is True and (trips / f"{trip}.json").exists() and srv.get("/api/canary/hello")[0] == 200, f"{status} {ok}")
+
+        print("Switched off again")
+        srv.request("POST", "/Canary/SetEnabled", form={"enabled": "false"})
+        check("/api/canary answers 404 again", srv.get("/api/canary/hello")[0] == 404)
+        page = srv.get(f"/Vehicle/Index?vehicleId={vehicle}")[1].decode("utf-8", "replace")
+        check("the tab is gone again", "canary" not in page.lower())
+        check("every file is kept", (trips / f"{trip}.cnl.gz").exists())
+
+        print("Upgrade from a server that already has CANary data")
+        srv.stop()
+        (data / "canary" / "server.json").unlink()
+        srv.start()
+        check("it starts with the switch on", srv.get("/api/canary/hello")[0] == 200)
+        check("and writes the switch down", json.loads((data / "canary" / "server.json").read_text()).get("enabled") is True)
+    finally:
+        srv.stop()
+
+    print("Repository")
+    unraid, legacy = REPO / "unraid" / "glovebox.xml", REPO / "templates" / "glovebox.xml"
+    check("unraid/glovebox.xml and templates/glovebox.xml are identical", unraid.exists() and legacy.exists() and unraid.read_bytes() == legacy.read_bytes())
+    check("icon.png and glovebox-icon.png are identical", (REPO / "icon.png").exists() and (REPO / "icon.png").read_bytes() == (REPO / "glovebox-icon.png").read_bytes())
+    changelog = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
+    check(f"CHANGELOG.md has a section for v{version}", f"\n## v{version} " in changelog)
+
+    if failures:
+        print(f"\n{len(failures)} check(s) failed. Server log: {app / 'smoke.log'}")
+        return 1
+    shutil.rmtree(work, ignore_errors=True)
+    print("\nAll checks passed.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

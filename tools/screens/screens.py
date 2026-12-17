@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Retakes Glovebox's screenshots against made-up data.
+
+    cd out && ./CarCareTracker &                      # a Glovebox with an EMPTY data folder
+    python3 tools/screens/screens.py http://127.0.0.1:8080 docs/screenshots
+
+It fills the server with three invented vehicles and their records, turns CANary on, uploads the
+recorded test drive from tools/CanarySelfTest/fixtures, and saves desktop-*.jpg and mobile-*.jpg.
+Needs `pip install playwright` and a Chromium (`playwright install chromium`, or set CHROME to a
+Chrome or Chromium program).
+"""
+import datetime as dt
+import gzip
+import json
+import os
+import sys
+import time
+import urllib.parse
+import urllib.request
+import zlib
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+REPO = Path(__file__).resolve().parents[2]
+FIXTURES = REPO / "tools" / "CanarySelfTest" / "fixtures"
+TODAY = dt.date.today()
+
+
+def call(base, method, path, body=None, form=None, ctype="application/json"):
+    headers = {}
+    if form is not None:
+        body, ctype = urllib.parse.urlencode(form).encode(), "application/x-www-form-urlencoded"
+    elif body is not None and not isinstance(body, bytes):
+        body = json.dumps(body).encode()
+    if body is not None:
+        headers["Content-Type"] = ctype
+    req = urllib.request.Request(base + path, data=body, method=method, headers=headers)
+    with urllib.request.urlopen(req, timeout=60) as r:
+        text = r.read()
+    try:
+        return json.loads(text)
+    except ValueError:
+        return text
+
+
+def day(offset):
+    return (TODAY + dt.timedelta(days=offset)).strftime("%m/%d/%Y")
+
+
+def seed(base):
+    if call(base, "GET", "/api/vehicles"):
+        raise SystemExit("This Glovebox already has vehicles. Start one with an empty data folder.")
+    garage = [
+        ("2018", "Volkswagen", "Tiguan", "KLM-4821", 103000),
+        ("2016", "BMW", "435i xDrive", "RVT-2260", 86400),
+        ("2009", "Toyota", "Tacoma", "HAUL-09", 187300),
+    ]
+    ids = []
+    for year, make, model, plate, odo in garage:
+        reply = call(base, "POST", "/api/vehicles/add", {"year": year, "make": make, "model": model, "identifier": "LicensePlate",
+                                                         "licensePlate": plate, "fuelType": "Gasoline"})
+        vid = reply["additionalData"]["vehicleId"]
+        ids.append(vid)
+        q = f"?vehicleId={vid}"
+        for back, miles in ((-200, 6100), (-120, 3900), (-45, 1500), (-2, 60)):
+            call(base, "POST", "/api/vehicle/odometerrecords/add" + q, {"date": day(back), "odometer": str(odo - miles), "notes": ""})
+        call(base, "POST", "/api/vehicle/servicerecords/add" + q, {"date": day(-120), "odometer": str(odo - 3900), "description": "Oil and filter change",
+                                                                    "cost": "89.40", "notes": "5W-40, OEM filter"})
+        call(base, "POST", "/api/vehicle/servicerecords/add" + q, {"date": day(-200), "odometer": str(odo - 6100), "description": "Tire rotation", "cost": "30"})
+        for back, miles, gal in ((-30, 900, "13.2"), (-16, 480, "12.7"), (-3, 90, "13.9")):
+            call(base, "POST", "/api/vehicle/gasrecords/add" + q, {"date": day(back), "odometer": str(odo - miles), "fuelConsumed": gal,
+                                                                    "cost": "44.10", "isFillToFull": "true", "missedFuelUp": "false"})
+        call(base, "POST", "/api/vehicle/reminders/add" + q, {"description": "Oil and filter change", "dueDate": day(40), "dueOdometer": str(odo + 900), "metric": "Both"})
+        call(base, "POST", "/api/vehicle/reminders/add" + q, {"description": "Registration renewal", "dueDate": day(12), "metric": "Date"})
+        call(base, "POST", "/api/vehicle/reminders/add" + q, {"description": "Brake fluid", "dueDate": day(-6), "metric": "Date"})
+        call(base, "POST", "/api/vehicle/notes/add" + q, {"description": "Tire sizes and pressures", "noteText": "**Front and rear:** 235/55 R18, 35 psi cold.\n\nTorque the wheel bolts to 103 lb ft."})
+
+    # CANary: switch it on and give the first vehicle a device, a profile and one recorded drive.
+    call(base, "POST", "/Canary/SetEnabled", form={"enabled": "true"})
+    profile = (FIXTURES / "profile.json").read_bytes()
+    raw = gzip.decompress((FIXTURES / "trip.cnl.gz").read_bytes())
+    h = 0x811C9DC5
+    for b in profile:
+        h = ((h ^ b) * 0x01000193) & 0xFFFFFFFF
+    phash, now, v = f"{h:08x}", int(time.time()), ids[0]
+    call(base, "POST", f"/api/canary/checkin?vehicleId={v}", {"device": "canary-demo01", "fw": "0.1.3", "board": "wican-pro", "vin": "3VV2B7AX5JM012345",
+                                                               "profile": {"id": "vw-tiguan-mk2", "name": "Volkswagen Tiguan (2018+, 2.0 TSI)", "hash": phash},
+                                                               "odometer_km": 165766.4, "odometer_time": now, "battery_v": 12.6, "state": "off", "time": now, "tz_offset_min": -300})
+    call(base, "PUT", f"/api/canary/profile?hash={phash}", profile)
+    offset = 0
+    while offset < len(raw):
+        piece = raw[offset:offset + 65536]
+        reply = call(base, "POST", f"/api/canary/trips/{TODAY:%Y%m%d}T120000Z-demo/chunk?vehicleId={v}&offset={offset}&total={len(raw)}"
+                                   f"&crc={zlib.crc32(piece) & 0xFFFFFFFF:08x}&device=canary-demo01&start={now - 5400}", piece, ctype="application/octet-stream")
+        offset = reply["received"]
+    return ids
+
+
+def shoot(base, out, ids):
+    out.mkdir(parents=True, exist_ok=True)
+    sizes = {"desktop": (1440, 900, False), "mobile": (390, 844, True)}
+    pages = [
+        ("garage", "/Home/Index", None),
+        ("overview", f"/Vehicle/Index?vehicleId={ids[0]}", None),
+        ("canary", f"/Vehicle/Index?vehicleId={ids[0]}", "canary"),
+        ("canary-switch", "/Home/Index?tab=settings", "server"),
+    ]
+    with sync_playwright() as p:
+        chrome = os.environ.get("CHROME")
+        browser = p.chromium.launch(executable_path=chrome) if chrome else p.chromium.launch()
+        for size, (w, h, mobile) in sizes.items():
+            ctx = browser.new_context(viewport={"width": w, "height": h}, device_scale_factor=2, is_mobile=mobile, has_touch=mobile)
+            pg = ctx.new_page()
+            for name, path, then in pages:
+                pg.goto(base + path, wait_until="networkidle")
+                pg.wait_for_timeout(700)
+                if then == "canary":
+                    pg.evaluate("document.getElementById('canary-tab').click()")
+                    pg.wait_for_selector("#canary-tab-pane .cn-verdict, #canary-tab-pane h3", timeout=15000)
+                elif then == "server":
+                    pg.evaluate("[...document.querySelectorAll('.gb-settings-nav button')].find(b => b.textContent.trim() === 'Server').click()")
+                pg.wait_for_timeout(900)
+                pg.screenshot(path=str(out / f"{size}-{name}.jpg"), type="jpeg", quality=88)
+                print("saved", f"{size}-{name}.jpg")
+            ctx.close()
+        browser.close()
+
+
+def main():
+    if len(sys.argv) != 3:
+        raise SystemExit(__doc__)
+    base, out = sys.argv[1].rstrip("/"), Path(sys.argv[2])
+    shoot(base, out, seed(base))
+
+
+if __name__ == "__main__":
+    main()

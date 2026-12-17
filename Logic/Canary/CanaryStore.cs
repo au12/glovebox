@@ -35,6 +35,86 @@ namespace CarCareTracker.Canary
             _root = root;
         }
 
+        /* ───── the server-wide switch ───── */
+
+        private readonly object _switchLock = new();
+        private bool? _enabled;
+        private string SwitchPath => Path.Combine(_root, "server.json");
+
+        /// <summary>
+        /// Whether CANary is switched on for this server. It is off until an admin turns it on, so a server
+        /// that never sees a device shows no trace of it and nothing is written under data/canary. The one
+        /// exception: a server that already holds CANary data from before the switch existed starts
+        /// switched on, once, so an upgrade changes nothing for it.
+        /// </summary>
+        public bool Enabled
+        {
+            get
+            {
+                if (_enabled is bool known)
+                {
+                    return known;
+                }
+                lock (_switchLock)
+                {
+                    if (_enabled is bool settled)
+                    {
+                        return settled;
+                    }
+                    bool value = false;
+                    try
+                    {
+                        var saved = ReadJson<CanaryServerSwitch>(SwitchPath);
+                        if (saved != null)
+                        {
+                            value = saved.Enabled;
+                        }
+                        else if (Vehicles().Count > 0)
+                        {
+                            value = true;
+                            WriteSwitch(true);
+                        }
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        value = false;
+                    }
+                    _enabled = value;
+                    return value;
+                }
+            }
+        }
+
+        /// <summary>Turns CANary on or off for the whole server. Turning it off keeps every file; nothing is deleted.</summary>
+        public void SetEnabled(bool enabled)
+        {
+            lock (_switchLock)
+            {
+                // Off on a server that never had CANary on leaves the disk untouched.
+                if (enabled || Directory.Exists(_root))
+                {
+                    WriteSwitch(enabled);
+                }
+                _enabled = enabled;
+            }
+        }
+
+        /// <summary>Forgets everything held in memory, after the files were replaced by restoring a backup.</summary>
+        public void Reload()
+        {
+            lock (_switchLock)
+            {
+                _enabled = null;
+            }
+            _trips.Clear();
+            _profiles.Clear();
+        }
+
+        private void WriteSwitch(bool enabled)
+        {
+            WriteAtomic(SwitchPath, JsonSerializer.Serialize(new CanaryServerSwitch { Enabled = enabled }, CanaryJson.Options));
+        }
+
         public static bool ValidTripId(string? id) => id != null && TripIdPattern.IsMatch(id);
         public static bool ValidHash(string? hash) => hash != null && HashPattern.IsMatch(hash);
 

@@ -460,6 +460,12 @@ namespace CarCareTracker.Canary
         public string? Tpl { get; set; }
     }
 
+    /// <summary>data/canary/server.json: the server-wide switch.</summary>
+    public sealed class CanaryServerSwitch
+    {
+        public bool Enabled { get; set; }
+    }
+
     /// <summary>Per-vehicle choices for CANary.</summary>
     public sealed class CanarySettings
     {

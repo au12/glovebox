@@ -355,6 +355,10 @@ namespace CarCareTracker.Logic
 
         public async Task HousekeepingAsync()
         {
+            if (!_store.Enabled)
+            {
+                return; // switched off for this server: nothing to tend, nothing to send
+            }
             /* Data of a vehicle that was deleted goes with it. Only when the garage can be read and still
                holds other vehicles, so a database hiccup can never look like "everything was deleted". */
             var garage = new HashSet<int>();

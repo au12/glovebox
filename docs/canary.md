@@ -4,6 +4,21 @@ How the CANary section works behind the page: what a device sends, what Glovebox
 week of drives becomes a report. The device side is documented in the
 [CANary repository](https://github.com/au12/CANary).
 
+## Switching it on
+
+CANary is off on every server until an admin turns it on under **Settings > Server > CANary diagnostics**. Reload the page afterwards; every vehicle then has a **CANary** section under **Diagnostics**.
+
+![The CANary switch in Settings, Server](screenshots/desktop-canary-switch.jpg)
+
+While it is off:
+
+- there is no CANary section, and its scripts and styles are not loaded
+- every address under `/api/canary` and `/Canary` answers 404
+- nothing is read from or written to `data/canary`, and the hourly housekeeping does nothing
+- a CANary device pointed at the server treats it as a plain LubeLogger: it keeps the odometer up to date through the standard API and uploads no drives
+
+Switching it off again hides everything and keeps every file. The choice is stored in `data/canary/server.json`. One exception to "off by default": a server that already holds CANary data from the earlier `canary` image starts with the switch on, so updating changes nothing for it.
+
 ## What happens when the car comes home
 
 1. The device joins Wi-Fi and asks `GET /api/canary/hello`. A reply that contains `canary_api`
@@ -82,7 +97,7 @@ data** in the settings removes logs older than the chosen number of months; the 
 stay, so reports and trends are unaffected, but those drives can no longer be charted or analysed
 again. Deleting a vehicle removes its folder at the next hourly housekeeping run.
 
-The built-in **Download backup** does not include `data/canary`. Back up the data folder itself.
+The built-in **Download backup** includes `data/canary` (the switch, settings, analyses and raw logs; uploads still in progress are left out and the device sends them again), and **Restore** puts it back. Raw logs make up nearly all of it, so **Keep raw data** also decides how large a backup gets.
 
 ## From drives to a weekly report
 
@@ -133,8 +148,8 @@ see the vehicle.
 
 `Logic/Canary` is a port of the firmware's analysis. `tools/CanarySelfTest` checks it three ways:
 the expression test vectors shared with the firmware, a recorded drive whose verdicts the device
-computed itself, and the rule that merging one drive changes nothing. It runs before every image
-build:
+computed itself, and the rule that merging one drive changes nothing. It runs before every release is
+built:
 
 ```
 dotnet run --project tools/CanarySelfTest

@@ -1713,6 +1713,8 @@ textarea.form-control { line-height: 1.5; }
     .gb-row { flex-wrap: wrap; }
     .gb-row-control .form-select, .gb-row-control .form-control { min-width: 0; width: 100%; }
     .gb-row-control:has(.form-select), .gb-row-control:has(.form-control), .gb-row-control:has(.gb-segmented) { width: 100%; }
+    /* two buttons side by side leave no room for the text on a phone: give them their own line */
+    .gb-row-control:has(.btn ~ .btn) { width: 100%; flex-wrap: wrap; }
     .gb-segmented { width: 100%; }
     .gb-segmented label { flex: 1; justify-content: center; }
 }

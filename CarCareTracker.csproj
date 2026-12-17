@@ -7,11 +7,27 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- tools/ holds stand-alone helper projects; they are not part of the web application -->
-    <Compile Remove="tools/**" />
-    <Content Remove="tools/**" />
-    <None Remove="tools/**" />
+    <!-- tools/ holds stand-alone helper projects and apps/ the phone apps; neither is part of the web application -->
+    <Compile Remove="tools/**;apps/**" />
+    <Content Remove="tools/**;apps/**" />
+    <None Remove="tools/**;apps/**" />
   </ItemGroup>
+
+  <!-- Glovebox's version lives in one place, the VERSION file. This writes it into the build as
+       StaticHelper.GloveboxVersion, so the app, the image and the release always agree. -->
+  <Target Name="GloveboxVersion" BeforeTargets="CoreCompile">
+    <ReadLinesFromFile File="$(MSBuildProjectDirectory)/VERSION">
+      <Output TaskParameter="Lines" ItemName="GloveboxVersionLine" />
+    </ReadLinesFromFile>
+    <PropertyGroup>
+      <GloveboxVersionText>@(GloveboxVersionLine)</GloveboxVersionText>
+    </PropertyGroup>
+    <Error Condition="'$(GloveboxVersionText.Trim())' == ''" Text="The VERSION file is empty." />
+    <WriteLinesToFile File="$(IntermediateOutputPath)GloveboxVersion.g.cs" Overwrite="true" WriteOnlyWhenDifferent="true" Lines="namespace CarCareTracker.Helper { public static partial class StaticHelper { /// &lt;summary&gt;Glovebox release version, from the VERSION file.&lt;/summary&gt;%0A public const string GloveboxVersion = &quot;$(GloveboxVersionText.Trim())&quot;%3B } }" />
+    <ItemGroup>
+      <Compile Include="$(IntermediateOutputPath)GloveboxVersion.g.cs" />
+    </ItemGroup>
+  </Target>
 
   <ItemGroup>
     <PackageReference Include="CsvHelper" Version="33.1.0" />

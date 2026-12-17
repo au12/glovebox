@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="glovebox-icon.png" width="112" alt="Glovebox icon">
+  <img src="icon.png" width="112" alt="Glovebox icon">
 </p>
 
 <h1 align="center">Glovebox</h1>
@@ -41,7 +41,7 @@ Glovebox runs on the same code base and reads and writes exactly the same data, 
 - **Hide cost tracking.** One switch in Settings hides every cost field, column, total and chart. Amounts you've already entered are kept.
 - **Settings that make sense.** Grouped into Appearance, Vehicles, Notifications, Units, Costs, Records, Automation, Server and About, and every change saves on its own.
 - **No search.** The global search, garage search and per-table search are gone. Tag filters remain.
-- **Engine health straight from the car** (on the `CANary` branch). A [CANary](https://github.com/au12/CANary) device in the diagnostic port keeps the odometer current and uploads every drive; Glovebox turns them into a weekly report. See [CANary diagnostics](#canary-diagnostics).
+- **Engine health straight from the car** (optional, off until you switch it on). A [CANary](https://github.com/au12/CANary) device in the diagnostic port keeps the odometer current and uploads every drive; Glovebox turns them into a weekly report. See [CANary diagnostics](#canary-diagnostics).
 
 Smaller fixes along the way:
 
@@ -60,7 +60,7 @@ The image is published to GitHub Container Registry for `linux/amd64` and `linux
 ghcr.io/au12/glovebox:latest
 ```
 
-`latest` follows the `main` branch. To stay on a release, use its version instead, for example `ghcr.io/au12/glovebox:0.2.0`. Releases are listed on the [releases page](https://github.com/au12/glovebox/releases).
+`latest` is always the newest release; it never moves in between. To stay on one release, use its version instead, for example `ghcr.io/au12/glovebox:0.3.0`. Releases are listed on the [releases page](https://github.com/au12/glovebox/releases).
 
 ### Switching an existing LubeLogger container on Unraid
 
@@ -74,10 +74,10 @@ If you want a safety net, make a backup from LubeLogger's Settings page before y
 
 ### New install on Unraid
 
-Once Glovebox is listed in Community Apps, search for it on the **Apps** tab and click **Install**. Until then, save [`templates/glovebox.xml`](templates/glovebox.xml) to `/boot/config/plugins/dockerMan/templates-user/my-Glovebox.xml` on your flash drive, then pick **Glovebox** from the template list under **Docker > Add Container**:
+Once Glovebox is listed in Community Apps, search for it on the **Apps** tab and click **Install**. Until then, save [`unraid/glovebox.xml`](unraid/glovebox.xml) to `/boot/config/plugins/dockerMan/templates-user/my-Glovebox.xml` on your flash drive, then pick **Glovebox** from the template list under **Docker > Add Container**:
 
 ```
-wget -O /boot/config/plugins/dockerMan/templates-user/my-Glovebox.xml https://raw.githubusercontent.com/au12/glovebox/main/templates/glovebox.xml
+wget -O /boot/config/plugins/dockerMan/templates-user/my-Glovebox.xml https://raw.githubusercontent.com/au12/glovebox/main/unraid/glovebox.xml
 ```
 
 New installs keep their data in `/mnt/user/appdata/glovebox`. Set **Disable account registration** to `true` (under Show more settings) if the server is reachable from the internet and you don't want a Create account page at all.
@@ -121,7 +121,7 @@ Every account sets up its own notifications. Tokens and passwords are stored on 
 
 ## CANary diagnostics
 
-> This section lives on the [`CANary` branch](https://github.com/au12/glovebox/tree/CANary) and is published as `ghcr.io/au12/glovebox:canary` until it is merged into `main`. It reads and writes the same data as `latest`, so switching the tag back and forth is safe.
+> CANary is optional and **off by default**. Until an admin turns it on under **Settings > Server > CANary diagnostics**, Glovebox shows no trace of it: no tab, no extra scripts, nothing in the data folder. If you ran the earlier `ghcr.io/au12/glovebox:canary` image, switch the container to `latest`; your data is picked up and the switch is already on.
 
 [CANary](https://github.com/au12/CANary) is open firmware for the MeatPi WiCAN Pro, a small device that stays plugged into the car's OBD-II port. It watches the engine on every drive and, each time the car is back on your Wi-Fi, checks in with Glovebox. Every vehicle gets a **CANary** section under **Diagnostics**:
 
@@ -155,7 +155,7 @@ Every account sets up its own notifications. Tokens and passwords are stored on 
 
 ### Connecting a device
 
-1. Run the `canary` image: change the container's repository to `ghcr.io/au12/glovebox:canary`. Nothing else changes.
+1. Turn on **Settings > Server > CANary diagnostics** (admin only) and reload the page.
 2. Open the vehicle, choose **CANary** and note the three values shown: the address of your Glovebox, the vehicle number and, if your Glovebox has a login, an API key (the page creates one for you).
 3. Enter them on the device's own page under **Device > Glovebox**. The first check-in appears within a minute.
 
@@ -165,7 +165,7 @@ The device needs to reach Glovebox over your home Wi-Fi; nothing is sent anywher
 
 The device uploads its raw recording of each drive. Glovebox runs the vehicle profile's health checks over that recording itself, so the report does not depend on what the device concluded at the time: when a profile improves, **Settings > Analyse every drive again** re-reads the history with the new rules. A week's verdict pools the week's drives, so a check that needs two minutes of hard acceleration can be judged from many short bursts. The analysis is a port of the firmware's own and is tested against it on every build (`dotnet run --project tools/CanarySelfTest`).
 
-Everything is kept in `data/canary` inside the data folder, next to the database: one compressed log and one small summary per drive. Raw logs can be removed automatically after a number of months (the summaries, and with them the reports, stay). The built-in **Download backup** does not include this folder yet; a backup of the data folder itself does. Details, including the device API, are in [docs/canary.md](docs/canary.md).
+Everything is kept in `data/canary` inside the data folder, next to the database: one compressed log and one small summary per drive. Raw logs can be removed automatically after a number of months (the summaries, and with them the reports, stay). The built-in **Download backup** includes this folder, raw logs and all, so a server with years of drives makes a large backup. Details, including the device API, are in [docs/canary.md](docs/canary.md).
 
 ## Building it yourself
 
@@ -174,13 +174,16 @@ dotnet publish -c Release -o out
 cd out && ./CarCareTracker
 ```
 
-or `docker build -t glovebox .`. Every push to `main` builds and publishes `latest` and a `sha-` tag through GitHub Actions. Tags named `v1.2.3` also publish `1.2.3` and `1.2`. Pushes to the `CANary` branch publish `canary` and a `canary-<sha>` tag.
+or `docker build -t glovebox .`. Tests, the release steps and how the image is published are in [docs/development.md](docs/development.md).
 
 If the package page on GitHub shows the image as private after the first build, open **Package settings** and change its visibility to public so Unraid can pull it without signing in.
 
-## Releases
+## More
 
-Releases are published automatically. When `GloveboxVersion` in `Helper/StaticHelper.cs` changes on `main` and that version has no release yet, the Release workflow creates the `v<version>` tag and release, using the matching section of `CHANGELOG.md` as the notes, then builds and pushes the `<version>` and `<major>.<minor>` images. Add the changelog section before bumping the version; the workflow fails without it.
+- [CANary in Glovebox](docs/canary.md): the switch, the device API, what is kept and how a week of drives becomes a report
+- [Development](docs/development.md): building, tests, releases and continuous integration
+- [Roadmap](ROADMAP.md): what shipped, what is planned (the iPhone and Android apps among it) and what was decided against
+- [Changelog](CHANGELOG.md)
 
 ## Credits
 

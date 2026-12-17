@@ -1,0 +1,165 @@
+name: Build and publish
+
+# CI runs for releases only, not for pull requests or ordinary pushes. A release always changes
+# VERSION (the version bump), so other pushes to main don't start this workflow at all; one that
+# changes VERSION or CHANGELOG.md without a new version stops after the Version job.
+# Run it by hand (Actions, Build and publish, Run workflow) to check and build the image in between.
+on:
+  push:
+    branches: [main]
+    paths: ['VERSION', 'CHANGELOG.md']
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Never cancel a run on main: a later push there must not cut a release short.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/glovebox
+
+jobs:
+  # A push to main whose VERSION has no tag yet is a release:
+  # the image gets version tags, then the tag and GitHub release are made.
+  # A run started by hand on main with an untagged version is a release too.
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      release: ${{ steps.v.outputs.release }}
+      # Whether the rest runs: every release, and every run started by hand.
+      build: ${{ steps.v.outputs.build }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="$(tr -d '[:space:]' < VERSION)"
+          if ! printf '%s' "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::VERSION must hold a version like 1.2.3, found '$v'."; exit 1
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          release=false
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            if ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$v" >/dev/null 2>&1; then release=true; fi
+          fi
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          build=$release
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then build=true; fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "Version $v, release: $release"
+          if [ "$release" = true ] && ! grep -q "^## v$v " CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no '## v$v' section."; exit 1
+          fi
+
+  check:
+    name: Build and test
+    needs: version
+    if: needs.version.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+      # The CANary analysis is a port of the device firmware's own. This replays a drive the
+      # device recorded and fails if the server would reach different verdicts.
+      - name: CANary self-test
+        run: dotnet run --project tools/CanarySelfTest
+      - name: Build
+        run: dotnet publish -c Release -o out
+      # Starts the built app on an empty data folder and checks what a release must never break.
+      - name: Smoke test
+        run: python3 tools/smoke/smoke.py out
+      - name: Server log
+        if: failure()
+        run: find /tmp -name smoke.log -path '*glovebox-smoke-*' -exec tail -n 80 {} \; 2>/dev/null || true
+
+  image:
+    name: Docker image
+    needs: [check, version]
+    if: needs.version.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Image name (lowercase)
+        run: echo "IMAGE=${IMAGE,,}" >> "$GITHUB_ENV"
+
+      # No emulation needed: the Dockerfile compiles on the runner's own architecture for each
+      # target and the final stage only copies files.
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE }}
+          # latest is what Unraid pulls, so it moves only with a release. Runs started by hand get only the sha tag.
+          tags: |
+            type=raw,value=latest,enable=${{ needs.version.outputs.release == 'true' }}
+            type=semver,pattern={{version}},value=v${{ needs.version.outputs.version }},enable=${{ needs.version.outputs.release == 'true' }}
+            type=semver,pattern={{major}}.{{minor}},value=v${{ needs.version.outputs.version }},enable=${{ needs.version.outputs.release == 'true' }}
+            type=semver,pattern={{major}},value=v${{ needs.version.outputs.version }},enable=${{ needs.version.outputs.release == 'true' && !startsWith(needs.version.outputs.version, '0.') }}
+            type=sha,format=short
+          labels: |
+            org.opencontainers.image.title=Glovebox
+            org.opencontainers.image.description=Self-hosted vehicle maintenance: what's due next, reminders with ntfy push notifications, records, and CANary engine-health reports.
+            org.opencontainers.image.licenses=MIT
+
+      - id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Attest
+        uses: actions/attest-build-provenance@v3
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+  release:
+    name: GitHub release
+    needs: [version, image]
+    if: needs.version.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Create tag and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          # Notes: this version's section of CHANGELOG.md, without its heading.
+          awk -v h="## v$V " 'index($0, h) == 1 { on = 1; next } on && /^## v/ { exit } on' CHANGELOG.md > notes.md
+          [ -s notes.md ] || { echo "::error::Empty changelog section for v$V"; exit 1; }
+          gh release create "v$V" --target "$GITHUB_SHA" --title "v$V" --notes-file notes.md
+          gh release view "v$V" --json tagName,assets --jq '.tagName, (.assets[].name)'

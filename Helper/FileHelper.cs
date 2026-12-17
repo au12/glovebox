@@ -34,11 +34,13 @@ namespace CarCareTracker.Helper
         private readonly IWebHostEnvironment _webEnv;
         private readonly ILogger<IFileHelper> _logger;
         private ILiteDBHelper _liteDB;
-        public FileHelper(IWebHostEnvironment webEnv, ILogger<IFileHelper> logger, ILiteDBHelper liteDB)
+        private readonly CarCareTracker.Canary.CanaryStore _canaryStore;
+        public FileHelper(IWebHostEnvironment webEnv, ILogger<IFileHelper> logger, ILiteDBHelper liteDB, CarCareTracker.Canary.CanaryStore canaryStore)
         {
             _webEnv = webEnv;
             _logger = logger;
             _liteDB = liteDB;
+            _canaryStore = canaryStore;
         }
         public List<string> GetLanguages()
         {
@@ -269,6 +271,19 @@ namespace CarCareTracker.Helper
                         File.Copy(file, $"{existingPath}/{Path.GetFileName(file)}", true);
                     }
                 }
+                //Glovebox: CANary's files (data/canary), when the backup has them
+                var canaryPath = Path.Combine(tempPath, "canary");
+                if (Directory.Exists(canaryPath))
+                {
+                    var existingPath = Path.Combine(_webEnv.ContentRootPath, "data", "canary");
+                    if (clearExisting && Directory.Exists(existingPath))
+                    {
+                        Directory.Delete(existingPath, true);
+                    }
+                    CopyFolder(canaryPath, existingPath, true);
+                    //what was read before the restore no longer matches the files
+                    _canaryStore.Reload();
+                }
                 if (File.Exists(dataPath))
                 {
                     //Relinquish current DB file lock
@@ -357,6 +372,23 @@ namespace CarCareTracker.Helper
             var zipFileName = $"/temp/{folderName}.zip";
             return zipFileName;
         }
+        /// <summary>Glovebox: copies a folder and everything under it, skipping half-written files.</summary>
+        private static void CopyFolder(string from, string to, bool overwrite)
+        {
+            Directory.CreateDirectory(to);
+            foreach (var file in Directory.GetFiles(from))
+            {
+                if (file.EndsWith(".part") || file.EndsWith(".tmp"))
+                {
+                    continue;
+                }
+                File.Copy(file, Path.Combine(to, Path.GetFileName(file)), overwrite);
+            }
+            foreach (var folder in Directory.GetDirectories(from))
+            {
+                CopyFolder(folder, Path.Combine(to, Path.GetFileName(folder)), overwrite);
+            }
+        }
         public string MakeBackup()
         {
             var folderName = $"db_backup_{DateTime.Now.ToString("yyyy-MM-dd-HH-mm-ss")}";
@@ -434,6 +466,13 @@ namespace CarCareTracker.Helper
                 var newPath = Path.Combine(tempPath, "config");
                 Directory.CreateDirectory(newPath);
                 File.Copy(serverConfigPath, $"{newPath}/{Path.GetFileName(serverConfigPath)}");
+            }
+            //Glovebox: CANary's files (data/canary): settings, drive analyses and raw logs. Uploads still
+            //in progress are left out; the device sends them again.
+            var canaryPath = Path.Combine(_webEnv.ContentRootPath, "data", "canary");
+            if (Directory.Exists(canaryPath))
+            {
+                CopyFolder(canaryPath, Path.Combine(tempPath, "canary"), false);
             }
             var destFilePath = $"{tempPath}.zip";
             ZipFile.CreateFromDirectory(tempPath, destFilePath);

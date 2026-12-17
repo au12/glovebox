@@ -12,13 +12,13 @@ namespace CarCareTracker.Helper
     /// <summary>
     /// helper method for static vars
     /// </summary>
-    public static class StaticHelper
+    public static partial class StaticHelper
     {
         public const string VersionNumber = "1.7.5";
-        /// <summary>
-        /// Glovebox release version (VersionNumber remains the upstream LubeLogger version it's based on).
-        /// </summary>
-        public const string GloveboxVersion = "0.2.1";
+        // Glovebox's own release version, StaticHelper.GloveboxVersion, is not written here: it lives in
+        // the VERSION file at the top of the repository, and the build turns that file into the constant
+        // (see the GloveboxVersion target in CarCareTracker.csproj). VersionNumber stays the upstream
+        // LubeLogger version this release is based on.
         private static string? _assetVersion;
         /// <summary>
         /// Glovebox: cache-busting token for static files. VersionNumber stays the upstream

@@ -1,23 +1,33 @@
 # Changelog
 
-## Unreleased: CANary diagnostics
+## v0.3.0 — 2026-12-16
 
-A new section for every vehicle, fed by a [CANary](https://github.com/au12/CANary) device in the car's diagnostic port.
+CANary joins the main release. It is an optional section, off until you switch it on, that turns the data from a [CANary](https://github.com/au12/CANary) device in the car into engine-health findings and a weekly report. If you don't use one, nothing changes for you. The device has shown live readings and trouble codes in a real car but has not yet uploaded a recorded drive from one, so treat the report as new.
 
 ```
-ghcr.io/au12/glovebox:canary
+ghcr.io/au12/glovebox:0.3.0
 ```
 
-- **Odometer records from the car.** Each check-in records the reading: one record a day, tagged `canary`, only ever upward.
-- **A weekly report** built by Glovebox from the raw data the device uploads: a plain-language verdict, findings ordered by severity with limit gauges, week-over-week trends and explanations, trouble codes with their meaning, and what changed since the week before.
+### Added
+- **CANary diagnostics, behind one switch.** **Settings > Server > CANary diagnostics** turns it on for the whole server. While it is off (the default) there is no CANary section, no extra scripts load, `/api/canary` answers 404 and nothing is written to the data folder. A server that already holds CANary data from the `canary` image starts with it on.
+- **Odometer records from the car.** Each check-in records the reading: one record a day, tagged `canary`, only ever upward. Readings that can't be right are refused.
+- **A weekly report** built by Glovebox from the raw data the device uploads: a plain-language verdict, findings ordered by severity with limit gauges, week-over-week trends and explanations, trouble codes with their meaning, and what changed since the week before. It prints as a report, explanations included.
 - **Drives and raw data.** Every drive listed by day; open one to chart any logged reading or download its log.
-- **Prints as a report,** explanations included.
 - **ntfy notifications** when a warning, a critical finding or a stored code first appears, and a short weekly summary.
 - **Settings per vehicle:** odometer unit and correction, first day of the week, how long raw data is kept, notifications, muting a check, analysing history again.
-- Data lives in `data/canary`; it works with LiteDB and PostgreSQL alike and does not touch the database schema.
-- The image workflow publishes this branch as `canary` and runs the analysis self-test first.
+- **CANary's data in backups.** **Download backup** now includes `data/canary` (the switch, settings, analyses and raw drive logs) and **Restore** puts it back. Raw logs can make a backup large; **Keep raw data** in a vehicle's CANary settings limits how much is kept.
+- **A time zone setting in the Unraid template** (`TZ`), used for reminder dates, quiet hours and the days of a CANary report.
 
-## 0.2.1 (2026-11-25)
+### Changed
+- **`latest` moves only with a release.** Before, every push to `main` republished `latest`. Now it is always the newest released version, so an update never lands half-finished work.
+- **`ghcr.io/au12/glovebox:canary` is no longer updated.** Switch a container that uses it to `latest`. Your CANary data is picked up and the switch is already on.
+- **A device pointed at a server with CANary off** is treated as plain LubeLogger would treat it: it keeps the odometer up to date through the standard API and uploads no drives.
+- **The Unraid template and the icon have new addresses** (`unraid/glovebox.xml`, `icon.png`). The old ones stay in place, so installed templates keep working.
+
+### Fixed
+- **The Backups row in Settings on a phone.** Its description was squeezed into a column one word wide beside the two buttons.
+
+## v0.2.1 — 2026-11-25
 
 Security fixes. Now based on LubeLogger 1.7.5, which reads and writes the same data, so updating needs no migration.
 
@@ -35,7 +45,7 @@ ghcr.io/au12/glovebox:0.2.1
 - **The API's server info lists the allowed attachment types.**
 - **Updated dependencies,** including MailKit 5.
 
-## 0.2.0 (2026-11-15)
+## v0.2.0 — 2026-11-15
 
 A rebuilt maintenance report.
 
@@ -49,7 +59,7 @@ ghcr.io/au12/glovebox:0.2.0
 - **Hide cost tracking applies to the report.** With it on, every amount, total and cost column is left out.
 - Column choices, extra fields, tag filters, date ranges and individual record printing still work as before.
 
-## 0.1.0 (2026-11-15)
+## v0.1.0 — 2026-11-15
 
 The first Glovebox release: a redesigned [LubeLogger](https://github.com/hargata/lubelog) that puts what's due next front and center. It reads and writes the same data as LubeLogger 1.7.4, so an existing install can switch images (and back) without migrating anything.
 
