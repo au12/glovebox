@@ -1,3 +1,0 @@
-/home/claude/glovebox/apps/android/app/.cxx/Debug/ik3n2t2o/armeabi-v7a/CMakeFiles/canary.dir
-/home/claude/glovebox/apps/android/app/.cxx/Debug/ik3n2t2o/armeabi-v7a/CMakeFiles/edit_cache.dir
-/home/claude/glovebox/apps/android/app/.cxx/Debug/ik3n2t2o/armeabi-v7a/CMakeFiles/rebuild_cache.dir

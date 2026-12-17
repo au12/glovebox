@@ -1,1 +1,0 @@
-/home/claude/glovebox/apps/android/app/build/intermediates/cxx/RelWithDebInfo/1y4tm5g1/obj/x86_64
