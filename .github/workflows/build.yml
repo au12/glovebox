@@ -315,6 +315,7 @@ jobs:
           echo "::error::If the app record can't be found, create Glovebox in App Store Connect (bundle ID com.au12.glovebox). If no certificate or profile can be made, the API key needs the Admin role. If it finds no profiles, register an iPhone under Devices."
       - name: No signing secrets
         if: env.APPLE_API_KEY_P8 == ''
+        working-directory: ${{ runner.temp }} # nothing is checked out without the secrets
         run: echo "No APPLE_* secrets, so nothing goes to TestFlight."
 
   release:
