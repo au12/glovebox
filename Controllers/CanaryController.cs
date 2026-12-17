@@ -418,7 +418,7 @@ namespace CarCareTracker.Controllers
 
         [TypeFilter(typeof(CollaboratorFilter), Arguments = new object[] { false, true, HouseholdPermission.Edit })]
         [HttpPost]
-        public IActionResult SaveSettings(int vehicleId, bool recordOdometer, string odometerUnit, int odometerOffset, bool weekStartsSunday, int rawRetentionMonths, bool notify, bool weeklyDigest)
+        public IActionResult SaveSettings(int vehicleId, bool recordOdometer, string odometerUnit, int odometerOffset, bool weekStartsSunday, int rawRetentionMonths, bool notify, bool weeklyDigest, bool serviceReminders = false)
         {
             var settings = _store.GetSettings(vehicleId);
             string unit = odometerUnit == "km" ? "km" : "mi";
@@ -437,6 +437,11 @@ namespace CarCareTracker.Controllers
             settings.RawRetentionMonths = Math.Clamp(rawRetentionMonths, 0, 120);
             settings.Notify = notify;
             settings.WeeklyDigest = weeklyDigest;
+            if (serviceReminders && !settings.ServiceReminders)
+            {
+                settings.ServiceReminderIds.Clear(); /* switching it on again brings back reminders deleted before */
+            }
+            settings.ServiceReminders = serviceReminders;
             _store.SaveSettings(vehicleId, settings);
             _store.ApplyRetention(vehicleId);
             return Json(OperationResponse.Succeed("CANary settings saved"));

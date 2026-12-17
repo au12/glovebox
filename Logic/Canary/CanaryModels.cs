@@ -151,6 +151,8 @@ namespace CarCareTracker.Canary
         public string Group { get; set; } = string.Empty;
         public string Rate { get; set; } = "medium";
         public int Dec { get; set; } = 1;
+        /// <summary>One of the readings imported by the hundred ("tier": "extended"): recorded, used by no check.</summary>
+        public bool Extended { get; set; }
     }
 
     /// <summary>The parts of a vehicle profile the server needs: signal names and the health checks.</summary>
@@ -163,6 +165,8 @@ namespace CarCareTracker.Canary
         public List<CanaryCheck> Checks { get; set; } = new();
         /// <summary>Control units by their short id: "abs" is "Brakes / ABS".</summary>
         public Dictionary<string, string> Modules { get; set; } = new();
+        /// <summary>Resolved with a tuned engine's limits.</summary>
+        public bool Tuned { get; set; }
 
         /// <summary>The name of a control unit, for codes that only carry its id.</summary>
         public string? ModuleName(string? id)
@@ -183,7 +187,8 @@ namespace CarCareTracker.Canary
             {
                 throw new JsonException("a profile is a JSON object");
             }
-            var profile = new CanaryProfile { Id = Str(root, "id") ?? string.Empty, Name = Str(root, "name") ?? string.Empty, Hash = hash };
+            var profile = new CanaryProfile { Id = Str(root, "id") ?? string.Empty, Name = Str(root, "name") ?? string.Empty, Hash = hash,
+                Tuned = root.TryGetProperty("tuned", out var tuned) && tuned.ValueKind == JsonValueKind.True };
             if (root.TryGetProperty("ecus", out var ecus) && ecus.ValueKind == JsonValueKind.Object)
             {
                 foreach (var ecu in ecus.EnumerateObject())
@@ -211,7 +216,8 @@ namespace CarCareTracker.Canary
                         Unit = Str(s, "unit") ?? string.Empty,
                         Group = Str(s, "group") ?? string.Empty,
                         Rate = Str(s, "rate") ?? "medium",
-                        Dec = Decimals(Num(s, "dec", 1))
+                        Dec = Decimals(Num(s, "dec", 1)),
+                        Extended = Str(s, "tier") == "extended"
                     });
                 }
             }
@@ -351,6 +357,32 @@ namespace CarCareTracker.Canary
         public string? Module { get; set; }
         public int Ftb { get; set; }
         public int Status { get; set; }
+        /// <summary>The conditions saved with the code (OBD freeze frame), by reading id: "rpm", "coolant_temp"...</summary>
+        public Dictionary<string, double>? Frame { get; set; }
+    }
+
+    /// <summary>One result of the car's own self-tests (OBD service 06): the value and the limits it must stay between.</summary>
+    public sealed class CanarySelfTest
+    {
+        public int Mid { get; set; }
+        public int Tid { get; set; }
+        public string Name { get; set; } = string.Empty;
+        public double Value { get; set; }
+        public double Min { get; set; }
+        public double Max { get; set; }
+        public string Unit { get; set; } = string.Empty;
+        public bool Passed { get; set; } = true;
+        /// <summary>Passing, but within a tenth of the allowed range from a limit: often the first sign of wear.</summary>
+        public bool Close => Passed && Max > Min && Math.Min(Value - Min, Max - Value) / (Max - Min) < 0.1;
+    }
+
+    /// <summary>A service counter the car keeps itself (BMW's oil and spark plug countdowns).</summary>
+    public sealed class CanaryServiceCounter
+    {
+        public string Item { get; set; } = string.Empty;
+        public string Name { get; set; } = string.Empty;
+        public double? Km { get; set; }
+        public double? Days { get; set; }
     }
 
     /// <summary>One drive, as analysed by the server from its raw log.</summary>
@@ -383,6 +415,10 @@ namespace CarCareTracker.Canary
         public long Bytes { get; set; }
         public long ReceivedAt { get; set; }
         public string? EndReason { get; set; }
+        /// <summary>The car's own self-test results, when they were read on this drive.</summary>
+        public List<CanarySelfTest> SelfTests { get; set; } = new();
+        /// <summary>The drive was judged with a tuned engine's limits (the device's "The engine has a tune").</summary>
+        public bool Tuned { get; set; }
         public bool RawDeleted { get; set; }
         public CanarySeverity Worst { get; set; } = CanarySeverity.NoData;
         public Dictionary<string, CanarySignalStats> Signals { get; set; } = new();
@@ -434,6 +470,14 @@ namespace CarCareTracker.Canary
         public bool Mil { get; set; }
         public List<CanaryDeviceFinding> Findings { get; set; } = new();
         public List<CanaryCode> Codes { get; set; } = new();
+        public List<CanarySelfTest> SelfTests { get; set; } = new();
+        public long SelfTestsTime { get; set; }
+        /// <summary>Battery before the last start, after standing four hours or more.</summary>
+        public double? BatteryRestV { get; set; }
+        /// <summary>Lowest voltage while the starter turned at the last start.</summary>
+        public double? BatteryCrankV { get; set; }
+        public double? BatteryOffH { get; set; }
+        public List<CanaryServiceCounter> Service { get; set; } = new();
         /// <summary>Server time of the check-in.</summary>
         public long SeenAt { get; set; }
         public long FirstSeenAt { get; set; }
@@ -485,5 +529,9 @@ namespace CarCareTracker.Canary
         public bool WeeklyDigest { get; set; } = true;
         /// <summary>Check ids the owner chose to stop hearing about.</summary>
         public List<string> Muted { get; set; } = new();
+        /// <summary>Keep a reminder in step with each service counter the car keeps itself (oil, spark plugs). Off until switched on.</summary>
+        public bool ServiceReminders { get; set; }
+        /// <summary>The reminder kept for each counter, by item. -1: the owner deleted it, so it is not made again.</summary>
+        public Dictionary<string, int> ServiceReminderIds { get; set; } = new();
     }
 }

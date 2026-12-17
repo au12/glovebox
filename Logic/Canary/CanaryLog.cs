@@ -290,6 +290,7 @@ namespace CarCareTracker.Canary
             trip.Vin = header.Vin;
             trip.Profile = header.ProfileId;
             trip.ProfileHash = header.ProfileHash;
+            trip.Tuned = profile?.Tuned == true && profile.Hash == header.ProfileHash;
             trip.Start = header.Start > 0 ? header.Start : startIfUnknown;
             trip.DurationS = Math.Round(duration, 1);
             trip.DistanceKm = Math.Round(trip.DistanceKm, 3);
@@ -365,6 +366,10 @@ namespace CarCareTracker.Canary
                         }
                     }
                 }
+                else if (kind == "selftests" && root.TryGetProperty("tests", out var tests))
+                {
+                    trip.SelfTests = ReadSelfTests(tests);
+                }
                 else if (kind == "end" && root.TryGetProperty("reason", out var reason) && reason.ValueKind == JsonValueKind.String)
                 {
                     trip.EndReason = CanaryJson.Str(reason);
@@ -377,6 +382,44 @@ namespace CarCareTracker.Canary
         }
 
         private static int KindRank(string kind) => kind switch { "stored" => 3, "permanent" => 2, _ => 1 };
+
+        public static List<CanarySelfTest> ReadSelfTests(JsonElement list)
+        {
+            var result = new List<CanarySelfTest>();
+            if (list.ValueKind != JsonValueKind.Array)
+            {
+                return result;
+            }
+            foreach (var t in list.EnumerateArray())
+            {
+                if (t.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+                double Number(string name) => t.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && double.IsFinite(v.GetDouble()) ? v.GetDouble() : double.NaN;
+                double value = Number("value"), min = Number("min"), max = Number("max");
+                if (double.IsNaN(value) || double.IsNaN(min) || double.IsNaN(max))
+                {
+                    continue;
+                }
+                result.Add(new CanarySelfTest
+                {
+                    Mid = (int)Number("mid"),
+                    Tid = double.IsNaN(Number("tid")) ? 0 : (int)Number("tid"),
+                    Name = t.TryGetProperty("name", out var n) ? CanaryJson.Str(n) ?? string.Empty : string.Empty,
+                    Value = value,
+                    Min = min,
+                    Max = max,
+                    Unit = t.TryGetProperty("unit", out var u) ? CanaryJson.Str(u) ?? string.Empty : string.Empty,
+                    Passed = !(t.TryGetProperty("passed", out var p) && p.ValueKind == JsonValueKind.False)
+                });
+                if (result.Count >= 200)
+                {
+                    break; /* the device keeps at most 96 */
+                }
+            }
+            return result;
+        }
 
         public static CanaryCode? ReadCode(JsonElement c)
         {
@@ -395,8 +438,26 @@ namespace CarCareTracker.Canary
                 Ecu = Text("ecu"),
                 Module = Text("module"),
                 Ftb = Number("ftb"),
-                Status = Number("status")
+                Status = Number("status"),
+                Frame = ReadFrame(c)
             };
+        }
+
+        private static Dictionary<string, double>? ReadFrame(JsonElement c)
+        {
+            if (!c.TryGetProperty("frame", out var f) || f.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+            var frame = new Dictionary<string, double>();
+            foreach (var p in f.EnumerateObject())
+            {
+                if (p.Value.ValueKind == JsonValueKind.Number && double.IsFinite(p.Value.GetDouble()) && p.Name.Length <= 40 && frame.Count < 24)
+                {
+                    frame[p.Name] = p.Value.GetDouble();
+                }
+            }
+            return frame.Count > 0 ? frame : null;
         }
 
         private sealed class SignalAccumulator

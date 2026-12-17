@@ -122,6 +122,11 @@ namespace CarCareTracker.Canary
         public CanaryProfile? Profile { get; set; }
         public List<CanaryWeekCheck> Checks { get; set; } = new();
         public List<CanaryWeekCode> Codes { get; set; } = new();
+        /// <summary>The newest self-test results read during the week, and when.</summary>
+        public List<CanarySelfTest> SelfTests { get; set; } = new();
+        public DateTime? SelfTestsAt { get; set; }
+        /// <summary>Some of the week's drives were judged with a tuned engine's limits.</summary>
+        public bool Tuned { get; set; }
         public CanarySeverity Worst { get; set; } = CanarySeverity.NoData;
         public string Headline { get; set; } = string.Empty;
         public string Summary { get; set; } = string.Empty;
@@ -247,6 +252,13 @@ namespace CarCareTracker.Canary
                 });
             }
             report.Codes = report.Codes.OrderByDescending(x => x.Severity).ThenBy(x => x.Code.Code).ToList();
+            var tested = trips.LastOrDefault(t => t.SelfTests.Count > 0);
+            if (tested != null)
+            {
+                report.SelfTests = tested.SelfTests.OrderBy(x => x.Passed).ThenByDescending(x => x.Close).ThenBy(x => x.Mid).ToList();
+                report.SelfTestsAt = clock.TripTime(tested);
+            }
+            report.Tuned = trips.Any(t => t.Tuned);
 
             Verdict(report);
             return report;

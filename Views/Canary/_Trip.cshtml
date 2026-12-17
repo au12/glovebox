@@ -10,8 +10,8 @@
     var checks = trip.Checks.Select(r => (Result: r, Check: Model.Profile?.Checks.FirstOrDefault(c => c.Id == r.Id))).Where(x => x.Check != null).Select(x => (x.Result, Check: x.Check!)).ToList();
     var bad = checks.Where(x => x.Result.Status.IsFinding()).OrderByDescending(x => x.Result.Status).ToList();
     var ok = checks.Where(x => x.Result.Status == CanarySeverity.Ok).ToList();
-    var groups = Model.Profile?.Signals.ToDictionary(x => x.Id, x => x.Group) ?? new Dictionary<string, string>();
-    var signals = trip.Signals.Where(x => x.Value.N > 1).Select(x => new { id = x.Key, name = x.Value.Name, group = groups.GetValueOrDefault(x.Key, "") }).ToList();
+    var defs = (Model.Profile?.Signals ?? new List<CanarySignalDef>()).GroupBy(x => x.Id).ToDictionary(x => x.Key, x => x.First());
+    var signals = trip.Signals.Where(x => x.Value.N > 1).Select(x => new { id = x.Key, name = x.Value.Name, group = defs.GetValueOrDefault(x.Key)?.Group ?? "", extended = defs.GetValueOrDefault(x.Key)?.Extended == true }).ToList();
 }
 <div class="modal-header">
     <h5 class="modal-title">@(Model.TimeKnown ? Model.When.ToString("dddd, MMM d") + " at " + Model.When.ToString("t") : "Drive uploaded " + Model.When.ToString("ddd, MMM d"))</h5>

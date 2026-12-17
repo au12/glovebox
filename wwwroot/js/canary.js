@@ -113,7 +113,8 @@ function canarySaveSettings() {
         weekStartsSunday: $('#cnWeekStart').val() === 'true',
         rawRetentionMonths: parseInt($('#cnRetention').val(), 10) || 0,
         notify: $('#cnNotify').is(':checked'),
-        weeklyDigest: $('#cnDigest').is(':checked')
+        weeklyDigest: $('#cnDigest').is(':checked'),
+        serviceReminders: $('#cnServiceReminders').is(':checked')
     }, function (data) {
         if (data.success) {
             successToast(data.message);
@@ -233,12 +234,13 @@ function canaryChips() {
     var labels = {};
     CANARY_GROUPS.forEach(function (g) { labels[g[0]] = g[1]; });
     var groups = {};
-    rest.forEach(function (s) { (groups[s.group || 'other'] = groups[s.group || 'other'] || []).push(s); });
+    /* readings imported by the hundred go last, in one group of their own, sorted by name */
+    var more = rest.filter(function (s) { return s.extended; }).sort(function (a, b) { return a.name.localeCompare(b.name); });
+    rest.filter(function (s) { return !s.extended; }).forEach(function (s) { (groups[s.group || 'other'] = groups[s.group || 'other'] || []).push(s); });
+    var option = function (s) { return '<option value="' + canaryEscape(s.id) + '">' + canaryEscape(s.name) + '</option>'; };
     var options = Object.keys(groups).map(function (g) {
-        return '<optgroup label="' + canaryEscape(labels[g] || 'Other') + '">' + groups[g].map(function (s) {
-            return '<option value="' + canaryEscape(s.id) + '">' + canaryEscape(s.name) + '</option>';
-        }).join('') + '</optgroup>';
-    }).join('');
+        return '<optgroup label="' + canaryEscape(labels[g] || 'Other') + '">' + groups[g].map(option).join('') + '</optgroup>';
+    }).join('') + (more.length ? '<optgroup label="' + more.length + ' more readings">' + more.map(option).join('') + '</optgroup>' : '');
     box.innerHTML = shown.map(function (s) {
         return '<button type="button" class="cn-chip" data-sig="' + canaryEscape(s.id) + '" aria-label="Remove ' + canaryEscape(s.name) + ' from the charts">'
             + canaryEscape(s.name) + '<span aria-hidden="true">×</span></button>';

@@ -26,6 +26,8 @@
     /* a check that only some drives could judge says so, or "all 11 drives" reads oddly in a week of 16 */
     string Where(int judged) => judged < week.Stats.Drives ? "where this could be checked" : span;
     string heroClass = week.Stats.Drives == 0 ? "wait" : CanaryFormat.SeverityClass(week.Worst);
+    var signalDefs = (week.Profile?.Signals ?? new List<CanarySignalDef>()).GroupBy(x => x.Id).ToDictionary(x => x.Key, x => x.First());
+    string Sig3(double v) => (Math.Abs(v) >= 1000 ? v.ToString("0", System.Globalization.CultureInfo.InvariantCulture) : v.ToString("G3", System.Globalization.CultureInfo.InvariantCulture));
 }
 <div class="cn" id="canaryRoot" data-vehicle="@Model.Vehicle.Id" data-week="@week.Start.ToString("yyyy-MM-dd")">
 @if (!connected)
@@ -101,6 +103,10 @@ else
             </div>
         }
     </section>
+    @if (week.Tuned)
+    {
+        <p class="cn-note">@T("Judged as a tuned engine: checks on boost, ignition timing and knock allow for the tune, as set on the device.")</p>
+    }
 
     @if (week.Changed.Any())
     {
@@ -217,11 +223,65 @@ else
                         {
                             <span>@codeSteps.Fallback</span>
                         }
+                        @if (code.Code.Frame is { Count: > 0 } frame)
+                        {
+                            <details class="cn-why">
+                                <summary><i class="bi bi-chevron-right"></i>Conditions when it was stored</summary>
+                                <dl class="cn-frame">
+                                    @foreach (var (id, value) in frame)
+                                    {
+                                        var def = signalDefs.GetValueOrDefault(id);
+                                        <dt>@(def?.Name ?? id)</dt><dd>@f.Value(value, def?.Unit ?? string.Empty, def?.Dec ?? 1)</dd>
+                                    }
+                                </dl>
+                            </details>
+                        }
                     </div>
                     <span class="cn-pill cn-@(code.Code.Kind == "pending" ? "adv" : "warn")">@(code.Code.Kind == "pending" ? "Pending" : code.Code.Kind == "permanent" ? "Permanent" : "Stored")</span>
                 </div>
             }
         </div>
+    }
+
+    @if (device != null && device.Service.Count > 0)
+    {
+        <h3 class="cn-group">@T("Service, as the car counts it")</h3>
+        <div class="cn-sheet">
+            @foreach (var s in device.Service)
+            {
+                var parts = new List<string>();
+                if (s.Km != null) parts.Add(s.Km < 0 ? $"{f.Distance(-s.Km.Value)} overdue" : $"due in {f.Distance(s.Km.Value)}");
+                if (s.Days != null) parts.Add(s.Days < 0 ? $"{-s.Days:0} days overdue" : $"due in {s.Days:0} days");
+                bool late = s.Km < 0 || s.Days < 0, soon = !late && (s.Km < 1600 || s.Days < 30);
+                <div class="cn-code cn-wide">
+                    @CanaryHtml.Lamp(late ? CanarySeverity.Warning : soon ? CanarySeverity.Advisory : CanarySeverity.Ok)
+                    <div class="cn-code-id">@s.Name</div>
+                    <div class="cn-code-what">@string.Join(", ", parts)<span>The car's own count since it was last reset, @Day(DateTimeOffset.FromUnixTimeSeconds(device.SeenAt).ToOffset(TimeSpan.FromMinutes(device.TzOffsetMin)).DateTime).</span></div>
+                </div>
+            }
+        </div>
+    }
+
+    @if (week.SelfTests.Count > 0)
+    {
+        var failedTests = week.SelfTests.Count(x => !x.Passed);
+        var closeTests = week.SelfTests.Count(x => x.Close);
+        <details class="cn-fold" @(failedTests > 0 ? "open" : "")>
+            <summary><i class="bi bi-chevron-right"></i>@T("The car's own tests") <small>@week.SelfTests.Count results@(failedTests > 0 ? $", {failedTests} failed" : closeTests > 0 ? $", {closeTests} close to the limit" : ", all passed"), read @Day(week.SelfTestsAt ?? now)</small></summary>
+            <p class="cn-note">The engine computer tests parts such as the catalytic converter and oxygen sensors while the car is driven. A result close to its limit is often the first sign of wear, well before a warning light.</p>
+            <div class="cn-sheet">
+                @foreach (var t in week.SelfTests)
+                {
+                    double span2 = t.Max - t.Min, pos = span2 > 0 ? Math.Clamp(100 * (t.Value - t.Min) / span2, 0, 100) : 50;
+                    <div class="cn-code cn-wide">
+                        @CanaryHtml.Lamp(!t.Passed ? CanarySeverity.Warning : t.Close ? CanarySeverity.Advisory : CanarySeverity.Ok)
+                        <div class="cn-code-id">@t.Name</div>
+                        <div class="cn-code-what">@Sig3(t.Value)@(t.Unit.Length > 0 ? " " + t.Unit : ""), allowed @Sig3(t.Min) to @Sig3(t.Max)@(!t.Passed ? ". Failed." : t.Close ? ". Passing, but close to the limit." : "")
+                            <span class="cn-st-bar" aria-hidden="true"><i style="left:@pos.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)%"></i></span></div>
+                    </div>
+                }
+            </div>
+        </details>
     }
 
     @if (passed.Count > 0)

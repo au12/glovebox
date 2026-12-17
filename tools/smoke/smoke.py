@@ -194,6 +194,43 @@ def main():
         check("an unknown reading gets the guide's general answer", status == 200 and "cn-explain" in body.decode("utf-8", "replace"))
         report = srv.get(f"/Canary/Report?vehicleId={vehicle}")[1].decode("utf-8", "replace")
         check("findings in the report say what to check first", "What to check first" in report)
+        print("What the car says about itself")
+        tests = [{"mid": 33, "tid": 128, "name": "Catalytic converter, bank 1", "value": 0.71, "min": 0, "max": 0.75, "unit": "", "passed": True},
+                 {"mid": 1, "tid": 1, "name": "Oxygen sensor, bank 1 sensor 1", "value": 0.45, "min": 0.4, "max": 0.5, "unit": "V", "passed": True}]
+        frame = {"coolant_temp": 88.0, "rpm": 2150.0, "speed": 72.0}
+        lines = []
+        for line in raw.decode().splitlines():
+            if line.startswith("!0 dtc "):
+                line = "!0 dtc " + json.dumps({"codes": [{"code": "P0301", "kind": "stored", "module": "Engine (OBD-II)", "frame": frame}]})
+                lines.append("!0 selftests " + json.dumps({"tests": tests}))
+            lines.append(line)
+        raw2 = ("\n".join(lines) + "\n").encode()
+        trip2 = "20261216T190406Z-smoke"
+        status, reply = srv.json("POST", f"/api/canary/trips/{trip2}/chunk?vehicleId={vehicle}&offset=0&total={len(raw2)}&crc={zlib.crc32(raw2) & 0xFFFFFFFF:08x}&device=canary-smoke&start={now - 1800}",
+                                 body=raw2, headers={"Content-Type": "application/octet-stream"})
+        check("a drive with self-test results and a freeze frame uploads", bool(reply and reply.get("complete")), f"{status} {reply}")
+        status, reply = srv.json("POST", "/Canary/SaveSettings", form={"vehicleId": str(vehicle), "recordOdometer": "true", "odometerUnit": "mi", "odometerOffset": "0",
+                                                                       "weekStartsSunday": "false", "rawRetentionMonths": "0", "notify": "false", "weeklyDigest": "false", "serviceReminders": "true"})
+        check("service reminders can be switched on", status == 200 and reply and reply.get("success"), f"{status} {reply}")
+        checkin2 = dict(checkin, odometer_km=165790.0, odometer_time=now + 60, time=now + 60, selftests=tests, selftests_time=now,
+                        battery={"rest_v": 12.18, "crank_v": 9.4, "off_h": 9.5}, service=[{"item": "oil", "name": "Oil service", "km": 3200}])
+        status, reply = srv.json("POST", f"/api/canary/checkin?vehicleId={vehicle}", body=json.dumps(checkin2).encode(), headers={"Content-Type": "application/json"})
+        check("a check-in with self-tests, battery and service counters is accepted", status == 200 and reply and reply.get("ok"), f"{status} {reply}")
+        device_file = json.loads((data / "canary" / f"v{vehicle}" / "device.json").read_text()) if (data / "canary" / f"v{vehicle}" / "device.json").exists() else {}
+        lower = {k.lower(): v for k, v in device_file.items()}
+        check("the device record keeps them", lower.get("batterycrankv") == 9.4 and len(lower.get("selftests") or []) == 2 and len(lower.get("service") or []) == 1, str(device_file)[:200])
+        status, reminders = srv.json("GET", f"/api/vehicle/reminders?vehicleId={vehicle}")
+        oil = [r for r in reminders or [] if "Oil service" in (r.get("description") or "")]
+        due = int(float(oil[0].get("dueOdometer") or oil[0].get("mileage") or 0)) if oil else 0
+        check("a reminder follows the car's oil service count, tagged canary", len(oil) == 1 and "canary" in (oil[0].get("tags") or "") and abs(due - (103016 + 1988)) <= 3, str(oil)[:300])
+        srv.json("POST", f"/api/canary/checkin?vehicleId={vehicle}", body=json.dumps(dict(checkin2, time=now + 120)).encode(), headers={"Content-Type": "application/json"})
+        status, reminders = srv.json("GET", f"/api/vehicle/reminders?vehicleId={vehicle}")
+        check("checking in again does not make a second one", len([r for r in reminders or [] if "Oil service" in (r.get("description") or "")]) == 1)
+        report = srv.get(f"/Canary/Report?vehicleId={vehicle}")[1].decode("utf-8", "replace")
+        check("the report shows the car's own tests, the close one marked", "The car&#x27;s own tests" in report and "close to the limit" in report, "")
+        check("the report shows the conditions saved with a code", "Conditions when it was stored" in report and "P0301" in report)
+        check("the report shows the car's service count", "Service, as the car counts it" in report and "Oil service" in report)
+        check("the report shows the battery checks' guide", srv.get(f"/Canary/Explain?vehicleId={vehicle}&tripId={trip}&signal=battery_crank")[0] == 200)
         status, reply = srv.json("GET", f"/api/canary/trips/{trip}/status?vehicleId={vehicle}")
         check("uploading the same drive again is recognised as complete", status == 200 and reply and reply.get("complete") is True, f"{status} {reply}")
 

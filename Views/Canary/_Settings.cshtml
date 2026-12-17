@@ -63,6 +63,13 @@
             <label class="form-check-label" for="cnDigest">Send a short summary when a week has ended</label>
         </div>
         <p class="cn-help">Sent through ntfy, to everyone who has turned notifications on in their Glovebox settings and can see this vehicle.</p>
+
+        <h3>Reminders</h3>
+        <div class="form-check form-switch">
+            <input class="form-check-input" type="checkbox" role="switch" id="cnServiceReminders" @(s.ServiceReminders ? "checked" : "")>
+            <label class="form-check-label" for="cnServiceReminders">Keep a reminder in step with the car's own service counters</label>
+        </div>
+        <p class="cn-help">For cars that count down to their next service themselves, such as a BMW's oil and spark plug service. CANary makes one reminder for each, tagged canary, and moves its due point when the car's count moves. Your own changes to its wording and alerts stay. @(Model.Device?.Service.Count > 0 ? $"This car reports: {string.Join(", ", Model.Device.Service.Select(x => x.Name))}." : "This car has not reported a service counter yet.")</p>
     </form>
 
     <partial name="_Connect" model="Model" />

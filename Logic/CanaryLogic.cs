@@ -39,12 +39,15 @@ namespace CarCareTracker.Logic
         private readonly IVehicleLogic _vehicleLogic;
         private readonly IConfigHelper _config;
         private readonly IEventLogic _events;
+        private readonly IReminderRecordDataAccess _reminders;
         private readonly INtfyNotificationLogic _ntfy;
         private readonly ILogger<CanaryLogic> _logger;
 
         public CanaryLogic(CanaryStore store, CanaryReportBuilder reports, IVehicleDataAccess vehicles, IOdometerRecordDataAccess odometerRecords,
-            IVehicleLogic vehicleLogic, IConfigHelper config, IEventLogic events, INtfyNotificationLogic ntfy, ILogger<CanaryLogic> logger)
+            IVehicleLogic vehicleLogic, IConfigHelper config, IEventLogic events, INtfyNotificationLogic ntfy, ILogger<CanaryLogic> logger,
+            IReminderRecordDataAccess reminders)
         {
+            _reminders = reminders;
             _store = store;
             _reports = reports;
             _vehicles = vehicles;
@@ -107,7 +110,91 @@ namespace CarCareTracker.Logic
                 _logger.LogError($"CANary: odometer for vehicle {vehicleId} could not be recorded: {ex.Message}");
             }
             _store.SaveDevice(vehicleId, device);
+            if (settings.ServiceReminders && device.Service.Count > 0)
+            {
+                try
+                {
+                    SyncServiceReminders(vehicleId, device, settings);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError($"CANary: service reminders for vehicle {vehicleId} could not be updated: {ex.Message}");
+                }
+            }
             return result;
+        }
+
+        /// <summary>
+        /// Keeps one reminder per service counter the car keeps itself, due where the car says. The owner's own
+        /// edits to its wording, notes and alerts are left alone; only the due point moves, and only when the
+        /// car's figure has moved enough to matter. A reminder the owner deleted is not made again.
+        /// </summary>
+        private void SyncServiceReminders(int vehicleId, CanaryDevice device, CanarySettings settings)
+        {
+            int odometer = Math.Max(device.LastOdometerRecorded, _vehicleLogic.GetMaxMileage(vehicleId));
+            bool changed = false;
+            foreach (var counter in device.Service)
+            {
+                if (counter.Km == null && counter.Days == null)
+                {
+                    continue;
+                }
+                int known = settings.ServiceReminderIds.GetValueOrDefault(counter.Item);
+                if (known < 0)
+                {
+                    continue;
+                }
+                var reminder = known > 0 ? _reminders.GetReminderRecordById(known) : null;
+                if (known > 0 && (reminder == null || reminder.Id == 0 || reminder.VehicleId != vehicleId))
+                {
+                    settings.ServiceReminderIds[counter.Item] = -1; /* deleted by the owner */
+                    changed = true;
+                    continue;
+                }
+                int? dueMileage = counter.Km != null && odometer > 0
+                    ? odometer + (int)Math.Round(settings.OdometerUnit == "mi" ? counter.Km.Value * KmToMiles : counter.Km.Value) : null;
+                DateTime? dueDate = counter.Days != null ? DateTime.Today.AddDays(Math.Round(counter.Days.Value)) : null;
+                if (dueMileage == null && dueDate == null)
+                {
+                    continue;
+                }
+                var metric = dueMileage != null && dueDate != null ? ReminderMetric.Both : dueMileage != null ? ReminderMetric.Odometer : ReminderMetric.Date;
+                if (reminder == null)
+                {
+                    reminder = new ReminderRecord
+                    {
+                        VehicleId = vehicleId,
+                        Description = $"{counter.Name} (counted by the car)",
+                        Notes = "Kept in step with the car's own service counter by CANary. Reset the counter in the car after the service and this reminder follows.",
+                        Tags = new List<string> { "canary" },
+                        Metric = metric,
+                        Mileage = dueMileage ?? 0,
+                        Date = dueDate ?? DateTime.Today
+                    };
+                }
+                else
+                {
+                    /* the car's own estimate wanders a little from one day to the next: follow it only when it has moved */
+                    bool moveMiles = dueMileage != null && Math.Abs(reminder.Mileage - dueMileage.Value) >= 100;
+                    bool moveDate = dueDate != null && Math.Abs((reminder.Date - dueDate.Value).TotalDays) >= 3;
+                    if (!moveMiles && !moveDate && reminder.Metric == metric)
+                    {
+                        continue;
+                    }
+                    if (moveMiles) reminder.Mileage = dueMileage!.Value;
+                    if (moveDate) reminder.Date = dueDate!.Value;
+                    reminder.Metric = metric;
+                }
+                if (_reminders.SaveReminderRecordToVehicle(reminder) && reminder.Id > 0)
+                {
+                    settings.ServiceReminderIds[counter.Item] = reminder.Id;
+                    changed = true;
+                }
+            }
+            if (changed)
+            {
+                _store.SaveSettings(vehicleId, settings);
+            }
         }
 
         private static int ToVehicleUnit(double km, CanarySettings settings)
@@ -226,6 +313,28 @@ namespace CarCareTracker.Logic
                         Text = Text(f, "text"),
                         Tpl = Text(f, "tpl") is { Length: > 0 } tpl ? tpl : null
                     });
+                }
+            }
+            if (p.TryGetProperty("selftests", out var tests))
+            {
+                device.SelfTests = CanaryLog.ReadSelfTests(tests);
+                device.SelfTestsTime = (long)(Number(p, "selftests_time") ?? 0);
+            }
+            if (p.TryGetProperty("battery", out var battery))
+            {
+                device.BatteryRestV = Number(battery, "rest_v");
+                device.BatteryCrankV = Number(battery, "crank_v");
+                device.BatteryOffH = Number(battery, "off_h");
+            }
+            if (p.TryGetProperty("service", out var service) && service.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var s in service.EnumerateArray().Take(12))
+                {
+                    var item = Text(s, "item");
+                    if (item.Length is > 0 and <= 24)
+                    {
+                        device.Service.Add(new CanaryServiceCounter { Item = item, Name = Text(s, "name") is { Length: > 0 } n ? n : item, Km = Number(s, "km"), Days = Number(s, "days") });
+                    }
                 }
             }
             if (p.TryGetProperty("dtcs", out var codes) && codes.ValueKind == JsonValueKind.Array)
