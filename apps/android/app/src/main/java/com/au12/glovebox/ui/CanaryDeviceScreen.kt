@@ -1,39 +1,114 @@
 package com.au12.glovebox.ui
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.au12.glovebox.canary.LinkState
 import com.au12.glovebox.canary.PhoneCanary
+import com.au12.glovebox.data.EventLog
+import com.au12.glovebox.data.Outbox
+import com.au12.glovebox.data.Settings
+import com.au12.glovebox.service.CanaryLinkService
+import com.au12.glovebox.sync.SyncWorker
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import java.io.ByteArrayInputStream
+import java.text.DateFormat
+import java.util.Date
 
 private const val ORIGIN = "https://canary.phone"
 
+/** Where the pages' /api calls go: the car's CANary device over Bluetooth, or the engine on this phone. */
+private fun interface CanaryApi {
+    fun call(method: String, path: String, query: String?, body: String?): Triple<Int, String, ByteArray>
+}
+
 /**
- * CANary's own pages (the ones a WiCAN Pro serves), for the engine running on this phone: live
- * readings, checks, codes, the car's own tests. The pages come from the app; their calls to /api go
- * straight to the engine through a bridge instead of the network. Nothing else loads in this view.
+ * CANary's own pages (the ones a WiCAN Pro serves): live readings, checks, codes, the car's own
+ * tests. The pages come from the app; their calls to /api go to the car's CANary device over the
+ * Bluetooth link when this phone has one paired, otherwise to the engine running on the phone with
+ * the OBD dongle. Nothing else loads in this view.
  */
-@SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
 @Composable
 fun CanaryDeviceScreen(onExit: () -> Unit) {
     val ctx = LocalContext.current
-    val running = remember { PhoneCanary.start(ctx) }
-    if (!running) {
-        Hint("CANary isn't running on this phone. Switch on \"Run CANary's checks on the phone\" in Settings.", Modifier.padding(16.dp))
+    val settings by Settings.get(ctx).flow.collectAsState()
+    if (settings.canaryMac == null) {
+        val running = remember { PhoneCanary.start(ctx) }
+        if (!running) {
+            Hint("CANary isn't running on this phone. Pair the car's CANary in Settings, or switch on \"Run CANary's checks on the phone\".", Modifier.padding(16.dp))
+            return
+        }
+        CanaryPages(onExit) { m, p, q, b -> PhoneCanary.api(m, p, q, b).let { (s, t) -> Triple(s, "application/json", t.toByteArray()) } }
         return
     }
+    // Hold the link open while the pages are showing, even outside the car.
+    DisposableEffect(Unit) {
+        CanaryLinkService.send(ctx, CanaryLinkService.ACTION_VIEW) { putExtra(CanaryLinkService.EXTRA_ON, true) }
+        onDispose { CanaryLinkService.send(ctx, CanaryLinkService.ACTION_VIEW) { putExtra(CanaryLinkService.EXTRA_ON, false) } }
+    }
+    val state by CanaryLinkService.state.collectAsState()
+    when (val st = state) {
+        is LinkState.Ready -> CanaryPages(onExit) { m, p, q, b ->
+            val r = runBlocking { CanaryLinkService.api(m, p, q, b) }
+            if (r == null) Triple(503, "application/json", "{\"ok\":false,\"error\":\"CANary isn't connected\"}".toByteArray())
+            else Triple(r.status, r.contentType.ifBlank { "application/json" }, r.body)
+        }
+        is LinkState.Refused -> CodeEntry(st.reason) { code -> CanaryPairing.retry(ctx, code) }
+        is LinkState.Failed -> Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Hint(st.reason)
+            Button(onClick = { CanaryPairing.retry(ctx, null) }) { Text("Try again") }
+        }
+        else -> Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            CircularProgressIndicator()
+            Hint(if (st == LinkState.Pairing) "Signing in to ${settings.canaryName ?: "CANary"}…"
+                else "Connecting to ${settings.canaryName ?: "CANary"} over Bluetooth. The car's ignition needs to be on, or CANary still awake after a drive.")
+        }
+    }
+}
+
+@Composable
+private fun CodeEntry(reason: String, onCode: (String) -> Unit) {
+    var code by remember { mutableStateOf("") }
+    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Hint("$reason. Enter the 6-digit code from CANary's Device page (Phone app). Glovebox fills it in by itself once CANary has checked in over Wi-Fi.")
+        OutlinedTextField(code, { v -> code = v.filter(Char::isDigit).take(6) }, label = { Text("Pairing code") },
+            singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), modifier = Modifier.fillMaxWidth())
+        Button(onClick = { onCode(code) }, enabled = code.length == 6) { Text("Pair") }
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
+@Composable
+private fun CanaryPages(onExit: () -> Unit, api: CanaryApi) {
+    val ctx = LocalContext.current
     var view: WebView? = null
     BackHandler { val w = view; if (w != null && w.canGoBack()) w.goBack() else onExit() }
     AndroidView(modifier = Modifier.fillMaxSize(), factory = { c ->
@@ -42,7 +117,7 @@ fun CanaryDeviceScreen(onExit: () -> Unit) {
             settings.domStorageEnabled = true
             settings.allowFileAccess = false
             settings.allowContentAccess = false
-            addJavascriptInterface(Bridge(), "CanaryBridge")
+            addJavascriptInterface(Bridge(ctx.applicationContext, api), "CanaryBridge")
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest) = !r.url.toString().startsWith(ORIGIN)
                 override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest): WebResourceResponse? {
@@ -50,9 +125,9 @@ fun CanaryDeviceScreen(onExit: () -> Unit) {
                     if (!url.toString().startsWith(ORIGIN)) return WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", null, ByteArrayInputStream(ByteArray(0)))
                     val path = url.path.orEmpty().trimStart('/').ifBlank { "index.html" }
                     if (path.startsWith("api/")) {
-                        val (status, body) = PhoneCanary.api("GET", "/" + path, url.query, null)
-                        return WebResourceResponse("application/json", "utf-8", status, if (status in 200..299) "OK" else "Error",
-                            mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(body.toByteArray()))
+                        val (status, type, body) = api.call("GET", "/$path", url.query, null)
+                        return WebResourceResponse(type.substringBefore(';'), "utf-8", status, if (status in 200..299) "OK" else "Error",
+                            mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(body))
                     }
                     if (path.contains("..")) return null
                     val bytes = runCatching { c.assets.open("canary/web/$path").use { it.readBytes() } }.getOrNull()
@@ -72,20 +147,37 @@ fun CanaryDeviceScreen(onExit: () -> Unit) {
     })
 }
 
-/** Sends the pages' changes (POST and the like) to the engine; GETs come through shouldInterceptRequest. */
-private class Bridge {
+/** Sends the pages' changes (POST and the like); GETs come through shouldInterceptRequest. */
+private class Bridge(private val context: Context, private val api: CanaryApi) {
     @JavascriptInterface
     fun api(method: String, url: String, body: String?): String {
-        val u = android.net.Uri.parse(url)
         if (!url.startsWith(ORIGIN) && !url.startsWith("/")) return "403\n{\"ok\":false,\"error\":\"not allowed\"}"
-        val (status, text) = PhoneCanary.api(method.uppercase(), u.path ?: "/", u.query, body)
+        val u = android.net.Uri.parse(url)
+        val path = u.path ?: "/"
+        val (status, _, bytes) = api.call(method.uppercase(), path, u.query, body)
+        val text = String(bytes, Charsets.UTF_8)
+        if (path == "/api/codes/clear" && status == 200) noteCleared(text)
         return "$status\n$text"
+    }
+
+    /** Clearing codes goes into the car's history in Glovebox (through the outbox, so it survives being offline). */
+    private fun noteCleared(reply: String) {
+        val s = Settings.get(context).current
+        if (s.vehicleId <= 0) return
+        val codes = runCatching { JSONObject(reply).optJSONArray("cleared") }.getOrNull()
+        val list = (0 until (codes?.length() ?: 0)).map { codes!!.optString(it) }.filter { it.isNotBlank() }
+        val text = "Cleared from the Glovebox app with CANary on " + DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date()) +
+            (if (list.isEmpty()) ". No stored codes were listed at the time." else ": ${list.joinToString(", ")}.") +
+            " Permanent codes stay until the car has re-tested itself."
+        Outbox.get(context).add("note", s.vehicleId, JSONObject().put("description", "Trouble codes cleared").put("text", text).put("tags", "canary"))
+        SyncWorker.now(context)
+        EventLog.log("CANary: trouble codes cleared${if (list.isEmpty()) "" else " (${list.joinToString(" ")})"}")
     }
 }
 
 /** Routes the pages' non-GET API calls through the bridge, since WebView can't see request bodies. */
 private fun inject(html: String): String {
-    val script = """<script>(function(){const f=window.fetch.bind(window);window.fetch=function(input,init){init=init||{};
+    val script = """<script>window.CANARY_APP=true;(function(){const f=window.fetch.bind(window);window.fetch=function(input,init){init=init||{};
 const m=(init.method||'GET').toUpperCase();const url=typeof input==='string'?input:input.url;
 if(m==='GET'||!/^(\/|https:\/\/canary\.phone\/)api\//.test(url))return f(input,init);
 const r=CanaryBridge.api(m,url,typeof init.body==='string'?init.body:null);const i=r.indexOf('\n');

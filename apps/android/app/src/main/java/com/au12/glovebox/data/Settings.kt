@@ -38,6 +38,11 @@ data class SettingsSnapshot(
     val offlineDocs: Boolean = true,
     /** Run CANary's checks on the phone during drives, with the OBD dongle (an ELM327). */
     val phoneCanary: Boolean = false,
+    /** The car's CANary device (a WiCAN Pro), paired with this phone for its Bluetooth link. */
+    val canaryMac: String? = null,
+    val canaryName: String? = null,
+    /** This phone's key for CANary devices, made once; the device keeps it after the first pairing. */
+    val canaryLinkKey: String = "",
 ) {
     val signedIn: Boolean get() = baseUrl.isNotBlank() && apiKey.isNotBlank()
 
@@ -98,7 +103,21 @@ class Settings private constructor(context: Context) {
         accountName = prefs.getString("accountName", "")!!,
         offlineDocs = prefs.getBoolean("offlineDocs", true),
         phoneCanary = prefs.getBoolean("phoneCanary", false),
+        canaryMac = prefs.getString("canaryMac", null),
+        canaryName = prefs.getString("canaryName", null),
+        canaryLinkKey = prefs.getString("canaryLinkKey", "")!!,
     )
+
+    /** This phone's key for the CANary link, made the first time it is needed. */
+    @Synchronized
+    fun canaryKey(): String {
+        current.canaryLinkKey.takeIf { it.length >= 16 }?.let { return it }
+        val chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+        val rnd = java.security.SecureRandom()
+        val key = (1..32).map { chars[rnd.nextInt(chars.length)] }.joinToString("")
+        update { putString("canaryLinkKey", key) }
+        return key
+    }
 
     fun update(block: SharedPreferences.Editor.() -> Unit) {
         prefs.edit().apply(block).apply()

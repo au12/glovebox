@@ -375,6 +375,8 @@ JNIEXPORT jlong JNICALL Java_com_au12_glovebox_canary_CanaryNative_create(JNIEnv
         free(h);
         return 0;
     }
+    /* no Bluetooth link on the phone: no pairing code, so none goes to Glovebox in check-ins */
+    h->engine->link_code[0] = 0;
     return (jlong)(intptr_t)h;
 }
 
@@ -425,7 +427,7 @@ JNIEXPORT jbyteArray JNICALL Java_com_au12_glovebox_canary_CanaryNative_api(JNIE
     const char *path = (*env)->GetStringUTFChars(env, jpath, NULL);
     const char *query = jquery ? (*env)->GetStringUTFChars(env, jquery, NULL) : NULL;
     const char *body = jbody ? (*env)->GetStringUTFChars(env, jbody, NULL) : NULL;
-    cn_api_req req = {.method = method, .path = path, .query = query, .body = body, .body_len = body ? strlen(body) : 0};
+    cn_api_req req = {.method = method, .path = path, .query = query, .body = body, .body_len = body ? strlen(body) : 0, .phone_app = true};
     cn_api_resp resp;
     memset(&resp, 0, sizeof(resp));
     cn_buf_init(&resp.body);

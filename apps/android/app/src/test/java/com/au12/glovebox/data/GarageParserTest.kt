@@ -11,7 +11,7 @@ class GarageParserTest {
     private val sample = """
     {"version":"3f2a9c01aa77b0de","server":{"glovebox":"0.5.0","lubelogger":"1.5.4","canary":true,"auth":true,"locale":"en-US","currency":"$"},
      "vehicles":[{"id":1,"year":2016,"make":"BMW","model":"435i xDrive Gran Coupe","plate":"ABC123","image":null,"odometer":103017,
-       "odometerUnit":"mi","usesHours":false,"electric":false,"canEdit":true,"canary":true,
+       "odometerUnit":"mi","usesHours":false,"electric":false,"canEdit":true,"canary":true,"canaryDevice":{"id":"wican-1a2b","name":"BMW 435i","linkCode":"482913","firmware":"0.3.0"},
        "due":[{"id":4,"description":"Oil service (counted by the car)","urgency":"Urgent","metric":"Odometer","dueDate":null,"dueOdometer":105005,
                "dueDays":0,"dueDistance":1988,"notes":"","tags":["canary"]},
               {"id":2,"description":"Registration","urgency":"PastDue","metric":"Date","dueDate":"2026-12-01","dueOdometer":null,
@@ -41,6 +41,13 @@ class GarageParserTest {
         val tig = g.vehicle(2)!!
         assertEquals("/images/tig.jpg", tig.image)
         assertEquals("km", tig.odometerUnit)
+    }
+
+    @Test fun readsTheCarsCanaryDevice() {
+        val g = GarageParser.parse(sample)
+        assertEquals("482913", g.vehicles[0].canaryDevice?.linkCode)
+        assertEquals("wican-1a2b", g.vehicles[0].canaryDevice?.id)
+        assertEquals(null, g.vehicles[1].canaryDevice)
     }
 
     @Test fun describesWhenThingsAreDue() {

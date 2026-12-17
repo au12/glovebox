@@ -21,6 +21,7 @@ class Outbox private constructor(context: Context) {
         val summary: String get() = when (kind) {
             "fuel" -> "Fuel at ${fields.optLong("odometer")}"
             "service" -> fields.optString("description").ifBlank { "Service" }
+            "note" -> fields.optString("description").ifBlank { "Note" }
             else -> "Odometer ${fields.optLong("odometer")}"
         }
     }
@@ -75,6 +76,7 @@ class Outbox private constructor(context: Context) {
                 "fuel" -> client.addFuel(item.vehicleId, f.optLong("odometer"), f.optDouble("fuel"), f.optDouble("cost", 0.0),
                     f.optBoolean("full", true), f.optBoolean("missed", false), f.optString("notes"), date)
                 "service" -> client.addService(item.vehicleId, f.optLong("odometer"), f.optString("description"), f.optDouble("cost", 0.0), f.optString("notes"), date)
+                "note" -> client.addNote(item.vehicleId, f.optString("description"), f.optString("text"), f.optString("tags"))
                 else -> client.addOdometer(item.vehicleId, f.optLong("odometer"), f.optString("notes"), f.optString("tags"), date)
             }
         }

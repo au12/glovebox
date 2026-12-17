@@ -55,6 +55,7 @@ import com.au12.glovebox.service.TripService
 class MainActivity : ComponentActivity() {
 
     lateinit var pairing: DonglePairing
+    lateinit var canaryPairing: CanaryPairing
         private set
 
     val permissionsGranted = mutableStateOf(false)
@@ -86,6 +87,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         pairing = DonglePairing(this)
+        canaryPairing = CanaryPairing(this)
         pendingLink.value = intent?.dataString?.takeIf { it.startsWith("glovebox://link") }
         refreshPermissions()
         setContent { GloveboxTheme { Root(this) } }
@@ -188,8 +190,8 @@ private fun Root(activity: MainActivity) {
                         IconButton(onClick = { shareLog(ctx) }) { Icon(Icons.Outlined.Share, "Share log") }
                         IconButton(onClick = { EventLog.clear() }) { Icon(Icons.Outlined.DeleteSweep, "Clear log") }
                     }
-                    if (tab == Tab.CAR && !canaryOpen && settings.phoneCanary) {
-                        IconButton(onClick = { canaryOpen = true }) { Icon(Icons.Outlined.MonitorHeart, "CANary on this phone") }
+                    if (tab == Tab.CAR && !canaryOpen && (settings.phoneCanary || settings.canaryMac != null)) {
+                        IconButton(onClick = { canaryOpen = true }) { Icon(Icons.Outlined.MonitorHeart, "CANary") }
                     }
                     if (tab == Tab.GARAGE && webPage == null) {
                         IconButton(onClick = { webPage = if (open != null) "/Vehicle/Index?vehicleId=${open.id}" else "/" }) {

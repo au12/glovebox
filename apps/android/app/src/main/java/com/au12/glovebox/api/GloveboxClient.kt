@@ -82,6 +82,10 @@ class GloveboxClient(baseUrl: String, private val token: String) {
         post("/api/vehicle/servicerecords/add?vehicleId=$vehicleId", JSONObject()
             .put("date", day(date)).put("odometer", odometer.toString()).put("description", description).put("cost", num(cost)).put("notes", notes))
 
+    fun addNote(vehicleId: Int, description: String, text: String, tags: String): String =
+        post("/api/vehicle/notes/add?vehicleId=$vehicleId", JSONObject()
+            .put("description", description).put("noteText", text).put("tags", tags).put("pinned", "false"))
+
     private fun post(path: String, body: JSONObject): String {
         val resp = request("POST", path, body.toString())
         val json = runCatching { JSONObject(resp) }.getOrNull()

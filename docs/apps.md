@@ -30,8 +30,27 @@ The engine is copied in from au12/CANary by `apps/android/tools/sync-canary.sh` 
 `app/src/main/cpp/canary_core`, profiles and device pages in `app/src/main/assets/canary`). CANary is
 GPL-3.0, so an APK that contains it is GPL-3.0 as a whole.
 
-Not in it yet: the CANary dongle's own Bluetooth link (phase 4). Nothing here has been tried on a
-phone in a car; it has been built and tested in CI and on a computer only.
+**CANary in the car over Bluetooth.** With a WiCAN Pro running CANary 0.3.0 or later, **Settings >
+CANary in the car** finds it and pairs. The pairing code comes from Glovebox (CANary sends it with
+every check-in over Wi-Fi, and Glovebox gives it only to people who can edit that car), or is typed in
+from CANary's **Device > Phone app** page. After that the app connects only while the phone is on the
+car's Bluetooth or CANary's pages are open in the app, and lets go a few minutes after you leave, or
+as soon as CANary has finished sending its drive through the phone. Over the link:
+
+- CANary's own pages (the heart icon on the Drive tab): live readings, checks, codes, the car's tests.
+- Uploads through the phone: when CANary has no Wi-Fi its check-ins and drives go to Glovebox through
+  the phone. The phone only sends them to the Glovebox server it is signed in to.
+- Clearing trouble codes, on the Codes page, with the ignition on and the engine off, after a second
+  confirmation. Nothing else the app or CANary does ever changes the car. A note goes into the car's
+  history in Glovebox listing the codes that were cleared (it waits on the phone if offline). The same
+  works with CANary running on the phone with an ELM327 dongle.
+
+The link keeps to the lowest-power Bluetooth connection interval except while something is moving,
+like the odometer dongle's, so it stays out of Android Auto's way. The protocol is in au12/CANary
+`docs/phone-link.md`.
+
+Nothing here has been tried on a phone in a car; it has been built and tested in CI and on a computer
+only.
 
 Tests: `./gradlew :app:testDebugUnitTest :app:lintDebug` in `apps/android`. The screen tests use
 Robolectric, which downloads an Android runtime on first use.

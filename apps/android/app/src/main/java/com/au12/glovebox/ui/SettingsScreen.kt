@@ -94,6 +94,7 @@ fun SettingsScreen(activity: MainActivity) {
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         ServerSection(store, trips)
+        CanaryDeviceSection(activity, perms)
         DongleSection(activity, perms)
         TripDetectionSection(store, perms)
         OdometerSection(store, trips)
@@ -217,6 +218,52 @@ private fun ResultLabel(text: String, ok: Boolean) {
             tint = if (ok) toneColor(Tone.GOOD) else MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))
         Text(text, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+    }
+}
+
+// ------------------------------------------------------------------- CANary device
+
+@Composable
+private fun CanaryDeviceSection(activity: MainActivity, perms: Boolean) {
+    val ctx = LocalContext.current
+    val s by Settings.get(ctx).flow.collectAsStateWithLifecycle()
+    val garage by com.au12.glovebox.data.Garage.get(ctx).flow.collectAsStateWithLifecycle()
+    val device = garage.vehicle(s.vehicleId)?.canaryDevice
+    if (s.canaryMac == null && device == null) return // nothing to pair with: keep Settings short
+    val state by com.au12.glovebox.service.CanaryLinkService.state.collectAsStateWithLifecycle()
+    var code by remember { mutableStateOf("") }
+    Section("CANary in the car", icon = Icons.Outlined.Bluetooth, subtitle = "A WiCAN Pro running CANary 0.3.0 or later") {
+        if (s.canaryMac == null) {
+            Hint("Connects to ${device?.name?.ifBlank { null } ?: "the car's CANary"} over Bluetooth while you're in the car: " +
+                "its live readings and codes in the app, and its drives sent to Glovebox through the phone when it has no Wi-Fi. " +
+                "Switch the ignition on, then look for it." +
+                if (device?.linkCode != null) " The pairing code comes from Glovebox." else " You'll need the 6-digit code from CANary's Device page.")
+            if (device?.linkCode == null) {
+                OutlinedTextField(code, { v -> code = v.filter(Char::isDigit).take(6) }, label = { Text("Pairing code") }, singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword))
+            }
+            Button(enabled = perms && (device?.linkCode != null || code.length == 6),
+                onClick = { activity.canaryPairing.start(code.takeIf { it.length == 6 }) }) { Text("Look for CANary") }
+            if (!perms) Hint("Needs the Nearby devices permission first.")
+        } else {
+            val (label, tone) = when (val st = state) {
+                is com.au12.glovebox.canary.LinkState.Ready -> "Connected" to Tone.GOOD
+                com.au12.glovebox.canary.LinkState.Connecting -> "Connecting" to Tone.BUSY
+                com.au12.glovebox.canary.LinkState.Pairing -> "Signing in" to Tone.BUSY
+                is com.au12.glovebox.canary.LinkState.Refused -> st.reason to Tone.BAD
+                is com.au12.glovebox.canary.LinkState.Failed -> st.reason to Tone.IDLE
+                com.au12.glovebox.canary.LinkState.Off -> "Connects in the car" to Tone.IDLE
+            }
+            StatusRow(Icons.Outlined.Bluetooth, s.canaryName ?: "CANary", label, tone)
+            if (state is com.au12.glovebox.canary.LinkState.Refused) {
+                OutlinedTextField(code, { v -> code = v.filter(Char::isDigit).take(6) }, label = { Text("Pairing code") }, singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { CanaryPairing.retry(ctx, code.takeIf { it.length == 6 }) }) { Text("Connect now") }
+                OutlinedButton(onClick = { CanaryPairing.forget(ctx) }) { Text("Forget") }
+            }
+        }
     }
 }
 

@@ -77,6 +77,12 @@
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
 
+        <!-- The Bluetooth link to the car's CANary device, while in the car or while its pages are open. -->
+        <service
+            android:name=".service.CanaryLinkService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+
         <!-- System binds this when the paired dongle starts/stops advertising. -->
         <service
             android:name=".service.PresenceService"

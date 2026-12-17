@@ -5,7 +5,7 @@ project(canary C)
 file(READ "${CMAKE_CURRENT_LIST_DIR}/canary_core/VERSION" CANARY_VERSION)
 string(STRIP "${CANARY_VERSION}" CANARY_VERSION)
 
-file(GLOB CORE_SOURCES "${CMAKE_CURRENT_LIST_DIR}/canary_core/src/*.c")
+file(GLOB CORE_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/canary_core/src/*.c")
 add_library(canary SHARED canary_jni.c ${CORE_SOURCES} cJSON/cJSON.c)
 target_include_directories(canary PRIVATE canary_core/include cJSON)
 target_compile_definitions(canary PRIVATE CN_FW_VERSION="${CANARY_VERSION}-app")

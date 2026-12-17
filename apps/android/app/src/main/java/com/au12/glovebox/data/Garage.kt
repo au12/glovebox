@@ -30,6 +30,8 @@ data class GVehicle(
     val usesHours: Boolean,
     val canEdit: Boolean,
     val canary: Boolean,
+    /** The car's CANary device, with its Bluetooth pairing code (only for people who can edit the car). */
+    val canaryDevice: GCanaryDevice? = null,
     val due: List<GDue>,
     val notes: List<GNote>,
     val documents: List<GDocument>,
@@ -58,6 +60,8 @@ data class GFile(val name: String, val url: String) {
     /** Where the downloaded copy lives on the phone. */
     fun cacheName(): String = url.substringAfterLast('/').filter { it.isLetterOrDigit() || it in "._-" }.ifBlank { "file" }
 }
+
+data class GCanaryDevice(val id: String, val name: String, val linkCode: String?, val firmware: String)
 
 data class GNote(val id: Int, val title: String, val text: String, val pinned: Boolean, val files: List<GFile>)
 
@@ -88,6 +92,10 @@ object GarageParser {
         usesHours = o.optBoolean("usesHours"),
         canEdit = o.optBoolean("canEdit"),
         canary = o.optBoolean("canary"),
+        canaryDevice = o.optJSONObject("canaryDevice")?.let { d ->
+            GCanaryDevice(d.optString("id"), d.optString("name"),
+                d.optString("linkCode").takeIf { !d.isNull("linkCode") && it.length == 6 && it.all(Char::isDigit) }, d.optString("firmware"))
+        },
         due = list(o.optJSONArray("due")) { d ->
             GDue(
                 id = d.optInt("id"),

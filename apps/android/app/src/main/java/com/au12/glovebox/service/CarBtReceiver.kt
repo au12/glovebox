@@ -23,6 +23,10 @@ class CarBtReceiver : BroadcastReceiver() {
             BluetoothDevice.ACTION_ACL_CONNECTED -> {
                 CarBtState.set(device.address, true)
                 EventLog.log("Car Bluetooth connected (${device.address})")
+                // The car's CANary device, if this phone has one paired: connect while in the car.
+                if (settings.canaryMac != null) {
+                    CanaryLinkService.send(context, CanaryLinkService.ACTION_CAR_BT) { putExtra(CanaryLinkService.EXTRA_ON, true) }
+                }
                 if (settings.dongleMac == null) return
                 // This is the only automatic way the dongle connection starts: in the car.
                 TripService.send(context, TripService.ACTION_CAR_BT) {
@@ -32,6 +36,9 @@ class CarBtReceiver : BroadcastReceiver() {
             BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
                 CarBtState.set(device.address, false)
                 EventLog.log("Car Bluetooth disconnected (${device.address})")
+                if (settings.canaryMac != null && CanaryLinkService.state.value != com.au12.glovebox.canary.LinkState.Off) {
+                    CanaryLinkService.send(context, CanaryLinkService.ACTION_CAR_BT) { putExtra(CanaryLinkService.EXTRA_ON, false) }
+                }
                 // Only poke a running service; don't spin one up just to say goodbye.
                 if (com.au12.glovebox.data.LiveStatus.current.serviceRunning) {
                     TripService.send(context, TripService.ACTION_CAR_BT) {
