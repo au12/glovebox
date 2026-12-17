@@ -1,7 +1,7 @@
 .vs/
 bin/
 obj/
-data/
+/data/
 CarCareTracker.csproj.user
 Properties/launchSettings.json
 out/
