@@ -68,6 +68,7 @@ else
         <div class="cn-actions">
             <button type="button" class="btn btn-outline-secondary btn-sm" onclick="printTab()"><i class="bi bi-printer"></i><span class="gb-btn-label">@T("Print")</span></button>
             <a class="btn btn-outline-secondary btn-sm" href="~/Canary/Handoff?vehicleId=@Model.Vehicle.Id" target="_blank" rel="noopener"><i class="bi bi-wrench-adjustable"></i><span class="gb-btn-label">@T("For the mechanic")</span></a>
+            <a class="btn btn-outline-secondary btn-sm" href="~/Canary/MileageLog?vehicleId=@Model.Vehicle.Id" target="_blank" rel="noopener"><i class="bi bi-journal-text"></i><span class="gb-btn-label">@T("Mileage log")</span></a>
             @if (Model.CanEdit)
             {
                 <button type="button" class="btn btn-outline-secondary btn-sm" onclick="canarySettings()"><i class="bi bi-gear"></i><span class="gb-btn-label">@T("Settings")</span></button>

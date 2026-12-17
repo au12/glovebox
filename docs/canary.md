@@ -168,6 +168,13 @@ With CANary 0.2.0 or later on the device:
   codes with what they mean, the conditions when they were stored and common causes, four weeks of
   findings, failed self-tests, the moments you marked, and the recent service and repairs.
 
+## Mileage log
+
+**Mileage log** on the report lists the drives CANary recorded between two dates: date, start time,
+minutes, the car's odometer at the start and end (when CANary read it), the distance, and a purpose
+you pick per drive (business, personal, commute, medical, charity), with totals per purpose. Print it
+or download it as CSV for taxes or reimbursements. Purposes are kept in `data/canary` (`purposes.json`).
+
 ## Safety recalls
 
 Once a month, for each car with CANary, Glovebox asks NHTSA's public recall service (United States)

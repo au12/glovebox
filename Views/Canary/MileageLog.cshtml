@@ -1,0 +1,102 @@
+@using System.Globalization
+@model CanaryMileageViewModel
+@{
+    Layout = null;
+    var v = Model.Shell.Vehicle;
+    var name = string.Join(" ", new[] { v.Year > 0 ? v.Year.ToString() : "", v.Make, v.Model }.Where(x => !string.IsNullOrWhiteSpace(x)));
+    var totals = Model.Rows.GroupBy(r => r.Purpose.Length == 0 ? "not set" : r.Purpose).Select(g => (Purpose: g.Key, Distance: g.Sum(x => x.Distance), Drives: g.Count())).OrderByDescending(x => x.Distance).ToList();
+    string Cap(string s) => s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s[1..];
+}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>@name: mileage log</title>
+    <style>
+        :root { --ink: #121a24; --soft: #5b6470; --line: #d9dde3; }
+        body { font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: var(--ink); margin: 0; background: #f4f5f7; }
+        main { max-width: 900px; margin: 24px auto; background: #fff; padding: 28px 32px; border: 1px solid var(--line); border-radius: 10px; }
+        h1 { font-size: 22px; margin: 0 0 4px; }
+        .sub { color: var(--soft); margin: 0 0 14px; }
+        form.range { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-bottom: 14px; }
+        form.range label { display: flex; flex-direction: column; font-size: 12px; color: var(--soft); }
+        input, select, button, a.btn { font: inherit; padding: 5px 9px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: inherit; text-decoration: none; }
+        table { width: 100%; border-collapse: collapse; }
+        td, th { text-align: left; padding: 6px; border-bottom: 1px solid var(--line); }
+        th { color: var(--soft); font-size: 12px; font-weight: 600; }
+        td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+        .totals { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 14px 0; }
+        .totals b { font-size: 16px; display: block; }
+        .totals span { color: var(--soft); font-size: 12px; }
+        .p-print { display: none; }
+        footer { margin-top: 20px; color: var(--soft); font-size: 12px; }
+        @@media print { body { background: #fff; } main { margin: 0; border: 0; padding: 0; } form.range, .noprint { display: none; } select { display: none; } .p-print { display: inline; } }
+    </style>
+</head>
+<body>
+<main>
+    <h1>@name: mileage log</h1>
+    <p class="sub">@Model.From.ToString("MMM d, yyyy") to @Model.To.ToString("MMM d, yyyy") · drives recorded by CANary · distances in @Model.Unit</p>
+    <form class="range" method="get">
+        <input type="hidden" name="vehicleId" value="@v.Id">
+        <label>From<input type="date" name="from" value="@Model.From.ToString("yyyy-MM-dd")"></label>
+        <label>To<input type="date" name="to" value="@Model.To.ToString("yyyy-MM-dd")"></label>
+        <button type="submit">Show</button>
+        <a class="btn" href="?vehicleId=@v.Id&from=@Model.From.ToString("yyyy-MM-dd")&to=@Model.To.ToString("yyyy-MM-dd")&format=csv">Download CSV</a>
+        <button type="button" onclick="window.print()">Print</button>
+    </form>
+    <div class="totals">
+        <div><b>@Model.Rows.Sum(r => r.Distance).ToString("N1") @Model.Unit</b><span>@Model.Rows.Count drives in all</span></div>
+        @foreach (var t in totals)
+        {
+            <div><b>@t.Distance.ToString("N1") @Model.Unit</b><span>@Cap(t.Purpose), @t.Drives @(t.Drives == 1 ? "drive" : "drives")</span></div>
+        }
+    </div>
+    @if (Model.Rows.Count == 0)
+    {
+        <p class="sub">No drives with a known date in this range.</p>
+    }
+    else
+    {
+        <table>
+            <tr><th>Date</th><th>Start</th><th class="n">Minutes</th><th class="n">Odometer start</th><th class="n">Odometer end</th><th class="n">Distance</th><th>Purpose</th></tr>
+            @foreach (var r in Model.Rows)
+            {
+                <tr>
+                    <td>@r.When.ToString("yyyy-MM-dd")</td>
+                    <td>@r.When.ToString("t", CultureInfo.CurrentCulture)</td>
+                    <td class="n">@r.Minutes</td>
+                    <td class="n">@(r.OdoStart?.ToString("N0") ?? "")</td>
+                    <td class="n">@(r.OdoEnd?.ToString("N0") ?? "")</td>
+                    <td class="n">@r.Distance.ToString("N1")</td>
+                    <td>
+                        @if (Model.Shell.CanEdit)
+                        {
+                            <select data-trip="@r.TripId" onchange="setPurpose(this)" aria-label="Purpose">
+                                <option value="">-</option>
+                                @foreach (var p in CanaryMileageViewModel.Purposes)
+                                {
+                                    <option value="@p" selected="@(r.Purpose == p)">@Cap(p)</option>
+                                }
+                            </select>
+                        }
+                        <span class="@(Model.Shell.CanEdit ? "p-print" : "")">@Cap(r.Purpose)</span>
+                    </td>
+                </tr>
+            }
+        </table>
+    }
+    <footer>Distances come from the car's speed during each drive; the odometer columns are the car's own odometer, when CANary read it. Purposes are kept on the Glovebox server.</footer>
+</main>
+<script>
+function setPurpose(sel) {
+    var body = new URLSearchParams({ vehicleId: '@v.Id', tripId: sel.dataset.trip, purpose: sel.value });
+    fetch('/Canary/SetPurpose', { method: 'POST', body: body, credentials: 'same-origin' }).then(function (r) {
+        if (!r.ok) { alert('The purpose was not saved.'); return; }
+        sel.nextElementSibling.textContent = sel.options[sel.selectedIndex].text === '-' ? '' : sel.options[sel.selectedIndex].text;
+    });
+}
+</script>
+</body>
+</html>

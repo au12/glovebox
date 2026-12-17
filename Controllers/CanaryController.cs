@@ -334,6 +334,69 @@ namespace CarCareTracker.Controllers
             return View("Handoff", model);
         }
 
+        /// <summary>
+        /// The mileage log: every recorded drive in a range with its start and end odometer, distance and a
+        /// purpose (business, personal, commute, medical, charity), for taxes and reimbursements. Printable,
+        /// and as CSV. Purposes are kept in data/canary (purposes.json), not the database.
+        /// </summary>
+        [TypeFilter(typeof(CollaboratorFilter))]
+        [HttpGet]
+        public IActionResult MileageLog(int vehicleId, string? from = null, string? to = null, string? format = null)
+        {
+            var clock = _reports.ClockFor(vehicleId);
+            DateTime Parse(string? s, DateTime fallback) => DateTime.TryParseExact(s, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) && d.Year is >= 2000 and <= 2200 ? d : fallback;
+            var end = Parse(to, clock.Now.Date);
+            var start = Parse(from, new DateTime(end.Year, 1, 1));
+            var purposes = _store.ReadState<Dictionary<string, string>>(vehicleId, "purposes.json") ?? new();
+            var unit = _logic.OdometerUnit(vehicleId, User);
+            double Conv(double km) => unit == "km" ? km : km / 1.609344;
+            var rows = _store.TripsSnapshot(vehicleId).Where(t => t.Start > 0)
+                .Select(t => (Trip: t, When: clock.Local(t.Start)))
+                .Where(x => x.When.Date >= start && x.When.Date <= end)
+                .OrderBy(x => x.When)
+                .Select(x => new CanaryMileageRow
+                {
+                    TripId = x.Trip.Id,
+                    When = x.When,
+                    Minutes = (int)Math.Round(x.Trip.DurationS / 60),
+                    OdoStart = x.Trip.OdoStartKm is > 0 ? Math.Round(Conv(x.Trip.OdoStartKm.Value)) : null,
+                    OdoEnd = x.Trip.OdoEndKm is > 0 ? Math.Round(Conv(x.Trip.OdoEndKm.Value)) : null,
+                    Distance = Math.Round(Conv(x.Trip.DistanceKm), 1),
+                    Purpose = purposes.GetValueOrDefault(x.Trip.Id, "")
+                }).ToList();
+            var model = new CanaryMileageViewModel { Shell = Shell(vehicleId), From = start, To = end, Rows = rows, Unit = unit };
+            if (format == "csv")
+            {
+                var sb = new System.Text.StringBuilder("Date,Start,Minutes,Odometer start,Odometer end,Distance (" + unit + "),Purpose\n");
+                foreach (var r in rows)
+                {
+                    sb.Append(CultureInfo.InvariantCulture, $"{r.When:yyyy-MM-dd},{r.When:HH:mm},{r.Minutes},{r.OdoStart},{r.OdoEnd},{r.Distance},{r.Purpose}\n");
+                }
+                return File(System.Text.Encoding.UTF8.GetBytes(sb.ToString()), "text/csv", $"mileage-{vehicleId}-{start:yyyyMMdd}-{end:yyyyMMdd}.csv");
+            }
+            return View("MileageLog", model);
+        }
+
+        /// <summary>Sets a drive's purpose in the mileage log.</summary>
+        [TypeFilter(typeof(CollaboratorFilter), Arguments = new object[] { false, true, HouseholdPermission.Edit })]
+        [HttpPost]
+        public IActionResult SetPurpose(int vehicleId, string tripId, string? purpose)
+        {
+            purpose = purpose?.Trim().ToLowerInvariant() ?? "";
+            if (!CanaryMileageViewModel.Purposes.Contains(purpose) && purpose.Length > 0)
+            {
+                return Reply(new Dictionary<string, object> { ["ok"] = false, ["error"] = "Unknown purpose" }, 400);
+            }
+            if (_store.GetTrip(vehicleId, tripId) == null)
+            {
+                return Reply(new Dictionary<string, object> { ["ok"] = false, ["error"] = "No such drive" }, 404);
+            }
+            var purposes = _store.ReadState<Dictionary<string, string>>(vehicleId, "purposes.json") ?? new();
+            if (purpose.Length == 0) purposes.Remove(tripId); else purposes[tripId] = purpose;
+            _store.WriteState(vehicleId, "purposes.json", purposes);
+            return Reply(new Dictionary<string, object> { ["ok"] = true });
+        }
+
         /// <summary>Looks the car's safety recalls up now (NHTSA). The report reloads to show them.</summary>
         [TypeFilter(typeof(CollaboratorFilter))]
         [HttpPost]

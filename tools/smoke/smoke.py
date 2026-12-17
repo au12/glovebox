@@ -257,6 +257,13 @@ def main():
         check("a recall check answers (found, or says NHTSA couldn't be reached)", status == 200 and reply is not None and ("count" in reply), f"{status} {reply}")
         report = srv.get(f"/Canary/Report?vehicleId={vehicle}")[1].decode("utf-8", "replace")
         check("the report has a safety recalls section", "Safety recalls" in report and "canaryCheckRecalls" in report)
+        status, reply = srv.json("POST", "/Canary/SetPurpose", form={"vehicleId": str(vehicle), "tripId": trip2, "purpose": "business"})
+        check("a drive's purpose can be set for the mileage log", status == 200 and reply and reply.get("ok"), f"{status} {reply}")
+        status, csv = srv.get(f"/Canary/MileageLog?vehicleId={vehicle}&from=2000-01-01&format=csv")
+        csv = csv.decode() if isinstance(csv, bytes) else csv
+        check("the mileage log downloads as CSV with the drive and its purpose", status == 200 and csv.startswith("Date,Start,Minutes") and ",business" in csv, csv[:200])
+        status, page = srv.get(f"/Canary/MileageLog?vehicleId={vehicle}&from=2000-01-01")
+        check("the mileage log page shows", status == 200 and b"mileage log" in page)
         status, page = srv.get(f"/Canary/Handoff?vehicleId={vehicle}")
         page = page.decode() if isinstance(page, bytes) else page
         check("the page for the mechanic has the code, its stored conditions and the marked moment",
