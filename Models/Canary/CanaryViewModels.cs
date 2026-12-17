@@ -26,6 +26,15 @@ namespace CarCareTracker.Models
     }
 
     /// <summary>One drive opened from the raw-data section.</summary>
+    public class CanaryHandoffViewModel
+    {
+        public CanaryViewModel Shell { get; set; } = new();
+        /// <summary>This week first, then up to three before it.</summary>
+        public List<CanaryWeek> Weeks { get; set; } = new();
+        public List<(DateTime When, string Note, string Trip)> Marks { get; set; } = new();
+        public List<(DateTime Date, int Mileage, string Description, string Kind)> History { get; set; } = new();
+    }
+
     public class CanaryTripViewModel
     {
         public int VehicleId { get; set; }

@@ -253,6 +253,10 @@ def main():
         status, page = srv.get(f"/Canary/Trip?vehicleId={vehicle}&tripId={trip2}")
         page = page.decode() if isinstance(page, bytes) else page
         check("the drive page shows the marked moment and the fill-up", status == 200 and "rattle over bumps" in page and "Filled up before this drive" in page, str(status))
+        status, page = srv.get(f"/Canary/Handoff?vehicleId={vehicle}")
+        page = page.decode() if isinstance(page, bytes) else page
+        check("the page for the mechanic has the code, its stored conditions and the marked moment",
+              status == 200 and "P0301" in page and "When it was stored" in page and "rattle over bumps" in page and "3VV2B7AX5JM012345" in page, str(status))
         status, series = srv.json("GET", f"/Canary/Series?vehicleId={vehicle}&tripId={trip2}&signals=rpm")
         check("the drive's charts get the marked moment", bool(series) and any(m.get("note") == "rattle over bumps" for m in series.get("marks", [])), str(series)[:200])
         check("the sync hands the owner's phone the device's pairing code", (v1 or {}).get("canaryDevice", {}).get("linkCode") == "482913", str((v1 or {}).get("canaryDevice")))

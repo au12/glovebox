@@ -1,0 +1,171 @@
+@using CarCareTracker.Canary
+@using System.Globalization
+@model CanaryHandoffViewModel
+@{
+    Layout = null;
+    var s = Model.Shell;
+    var f = s.Format;
+    var v = s.Vehicle;
+    var latest = Model.Weeks.FirstOrDefault() ?? new CanaryWeek();
+    /* codes across the four weeks, newest sighting first, one line per code */
+    var codes = Model.Weeks.SelectMany(w => w.Codes).GroupBy(c => c.Code.Code + "|" + (c.Code.Ecu ?? c.Code.Module))
+        .Select(g => (Code: g.OrderByDescending(x => x.Last).First(), Drives: g.Sum(x => x.Drives), First: g.Min(x => x.First), Last: g.Max(x => x.Last)))
+        .OrderByDescending(x => x.Last).ToList();
+    var findings = Model.Weeks.SelectMany(w => w.Findings.Select(c => (Week: w, Check: c))).GroupBy(x => x.Check.Check.Id)
+        .Select(g => g.First()).OrderByDescending(x => x.Check.Status).ToList();
+    var tests = Model.Weeks.FirstOrDefault(w => w.SelfTests.Count > 0);
+    var name = string.Join(" ", new[] { v.Year > 0 ? v.Year.ToString() : "", v.Make, v.Model }.Where(x => !string.IsNullOrWhiteSpace(x)));
+}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>@name: for the mechanic</title>
+    <style>
+        :root { --ink: #121a24; --soft: #5b6470; --line: #d9dde3; --warn: #b4441f; --adv: #a66b00; }
+        * { box-sizing: border-box; }
+        body { font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: var(--ink); margin: 0; background: #f4f5f7; }
+        main { max-width: 820px; margin: 24px auto; background: #fff; padding: 32px 36px; border: 1px solid var(--line); border-radius: 10px; }
+        h1 { font-size: 24px; margin: 0 0 4px; }
+        h2 { font-size: 15px; text-transform: uppercase; letter-spacing: .04em; color: var(--soft); margin: 26px 0 8px; border-bottom: 1px solid var(--line); padding-bottom: 4px; }
+        .sub { color: var(--soft); margin: 0; }
+        .facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px 18px; margin-top: 14px; }
+        .facts div b { display: block; font-size: 15px; }
+        .facts div span { color: var(--soft); font-size: 12px; }
+        .item { padding: 8px 0; border-bottom: 1px solid var(--line); break-inside: avoid; }
+        .item:last-child { border-bottom: 0; }
+        .code { font: 600 15px ui-monospace, SFMono-Regular, Menlo, monospace; }
+        .pill { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 9px; border: 1px solid var(--line); margin-left: 6px; color: var(--soft); vertical-align: 1px; }
+        .pill.warn { border-color: var(--warn); color: var(--warn); }
+        .pill.adv { border-color: var(--adv); color: var(--adv); }
+        .muted { color: var(--soft); font-size: 13px; }
+        ul, ol { margin: 4px 0 0; padding-left: 20px; }
+        table { width: 100%; border-collapse: collapse; }
+        td, th { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+        th { color: var(--soft); font-weight: 600; font-size: 12px; }
+        .frame { font-size: 12.5px; color: var(--soft); margin-top: 4px; }
+        .print { float: right; font: inherit; padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px; background: #fff; cursor: pointer; }
+        footer { margin-top: 28px; color: var(--soft); font-size: 12px; }
+        @@media print { body { background: #fff; } main { margin: 0; border: 0; padding: 0; } .print { display: none; } }
+    </style>
+</head>
+<body>
+<main>
+    <button class="print" onclick="window.print()">Print</button>
+    <h1>@name</h1>
+    <p class="sub">For the mechanic · @DateTime.Now.ToString("MMMM d, yyyy", CultureInfo.CurrentCulture) · from Glovebox, with readings by CANary</p>
+    <div class="facts">
+        @if (!string.IsNullOrWhiteSpace(s.Device?.Vin))
+        {
+            <div><b>@s.Device!.Vin</b><span>VIN</span></div>
+        }
+        @if (!string.IsNullOrWhiteSpace(v.LicensePlate))
+        {
+            <div><b>@v.LicensePlate</b><span>Plate</span></div>
+        }
+        @if (s.Device is { LastOdometerRecorded: > 0 })
+        {
+            <div><b>@s.Device.LastOdometerRecorded.ToString("N0") @s.OdometerUnit</b><span>Odometer</span></div>
+        }
+        @if (s.Device?.BatteryRestV is double rest)
+        {
+            <div><b>@rest.ToString("0.00") V@(s.Device.BatteryCrankV is double crank ? $" · {crank:0.0} V" : "")</b><span>Battery at rest@(s.Device.BatteryCrankV != null ? " · while cranking" : "")</span></div>
+        }
+        <div><b>@latest.Stats.Drives drives</b><span>This week</span></div>
+    </div>
+
+    <h2>Trouble codes</h2>
+    @if (codes.Count == 0)
+    {
+        <p class="muted">No trouble codes in the last four weeks of driving.</p>
+    }
+    @foreach (var (c, drives, first, last) in codes)
+    {
+        var meaning = s.CodeBook.Describe(c.Code.Code);
+        var steps = s.Guide.Code(c.Code.Code, f);
+        <div class="item">
+            <span class="code">@c.Code.Code</span>
+            <span class="pill @(c.Code.Kind == "pending" ? "adv" : "warn")">@(c.Code.Kind == "pending" ? "Pending" : c.Code.Kind == "permanent" ? "Permanent" : "Stored")</span>
+            @if (!string.IsNullOrWhiteSpace(c.Code.Module))
+            {
+                <span class="pill">@c.Code.Module</span>
+            }
+            <div>@meaning.Text</div>
+            <div class="muted">Seen on @drives @(drives == 1 ? "drive" : "drives"), @first.ToString("MMM d") to @last.ToString("MMM d"). @s.CodeBook.Note(c.Code)</div>
+            @if (c.Code.Frame is { Count: > 0 } frame)
+            {
+                <div class="frame">When it was stored: @string.Join(" · ", frame.Select(kv => $"{kv.Key.Replace('_', ' ')} {kv.Value.ToString("0.#", CultureInfo.CurrentCulture)}"))</div>
+            }
+            @if (steps.Causes.Count > 0)
+            {
+                <div class="muted" style="margin-top:4px">Common causes: @string.Join("; ", steps.Causes.Take(4))</div>
+            }
+        </div>
+    }
+
+    <h2>What CANary's checks found (last four weeks)</h2>
+    @if (findings.Count == 0)
+    {
+        <p class="muted">Every check that had enough driving to judge passed.</p>
+    }
+    @foreach (var (week, c) in findings)
+    {
+        var steps = s.Guide.Check(c.Check.Id, f);
+        <div class="item">
+            <b>@c.Headline</b> <span class="pill @(c.Status >= CanarySeverity.Warning ? "warn" : "adv")">@c.Status.Name()</span>
+            <div>@f.Sentence(c)</div>
+            <div class="muted">Week of @week.Start.ToString("MMM d") · flagged on @c.DrivesFlagged of @c.Drives @(c.Drives == 1 ? "drive" : "drives")</div>
+            @if (steps.First.Count > 0)
+            {
+                <div class="muted" style="margin-top:4px">Suggested first checks: @string.Join("; ", steps.First.Take(3))</div>
+            }
+        </div>
+    }
+
+    @if (tests != null)
+    {
+        var shown = tests.SelfTests.Where(t => !t.Passed || t.Close).ToList();
+        <h2>The car's own self-tests</h2>
+        <p class="muted">@tests.SelfTests.Count tests read @(tests.SelfTestsAt?.ToString("MMM d") ?? ""): @(tests.SelfTests.Count(t => !t.Passed)) failed, @(tests.SelfTests.Count(t => t.Passed && t.Close)) close to a limit.</p>
+        @if (shown.Count > 0)
+        {
+            <table>
+                <tr><th>Test</th><th>Result</th><th>Limits</th><th></th></tr>
+                @foreach (var t in shown)
+                {
+                    <tr><td>@t.Name</td><td>@t.Value.ToString("0.###") @t.Unit</td><td>@t.Min.ToString("0.###") to @t.Max.ToString("0.###")</td><td>@(t.Passed ? "close" : "failed")</td></tr>
+                }
+            </table>
+        }
+    }
+
+    @if (Model.Marks.Count > 0)
+    {
+        <h2>Moments the driver marked</h2>
+        @foreach (var m in Model.Marks)
+        {
+            <div class="item"><b>@m.When.ToString("MMM d, h:mm tt")</b> @(string.IsNullOrWhiteSpace(m.Note) ? "Marked during the drive" : m.Note)</div>
+        }
+    }
+
+    <h2>Recent service and repairs</h2>
+    @if (Model.History.Count == 0)
+    {
+        <p class="muted">None recorded in Glovebox.</p>
+    }
+    else
+    {
+        <table>
+            <tr><th>Date</th><th>Odometer</th><th>What was done</th></tr>
+            @foreach (var h in Model.History)
+            {
+                <tr><td>@h.Date.ToString("yyyy-MM-dd")</td><td>@(h.Mileage > 0 ? h.Mileage.ToString("N0") : "")</td><td>@h.Description <span class="muted">@h.Kind</span></td></tr>
+            }
+        </table>
+    }
+
+    <footer>CANary reads the car through its OBD port and never changes anything in it. Codes and values are as the car reported them; the causes and checks are general guidance, not a diagnosis.@(s.Device != null ? $" Device: {s.Device.Name} on firmware {s.Device.Fw}." : "")</footer>
+</main>
+</body>
+</html>

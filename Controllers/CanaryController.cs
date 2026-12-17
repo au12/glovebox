@@ -29,10 +29,15 @@ namespace CarCareTracker.Controllers
         private readonly IUserLogic _userLogic;
         private readonly IConfigHelper _config;
         private readonly ILogger<CanaryController> _logger;
+        private readonly IServiceRecordDataAccess _service;
+        private readonly ICollisionRecordDataAccess _repairs;
 
         public CanaryController(CanaryStore store, CanaryReportBuilder reports, CanaryCodeBook codeBook, CanaryGuide guide, ICanaryLogic logic,
-            IVehicleDataAccess vehicles, IUserLogic userLogic, IConfigHelper config, ILogger<CanaryController> logger)
+            IVehicleDataAccess vehicles, IUserLogic userLogic, IConfigHelper config, ILogger<CanaryController> logger,
+            IServiceRecordDataAccess service, ICollisionRecordDataAccess repairs)
         {
+            _service = service;
+            _repairs = repairs;
             _store = store;
             _reports = reports;
             _codeBook = codeBook;
@@ -297,6 +302,33 @@ namespace CarCareTracker.Controllers
                 RawBytes = _store.RawBytesOnDisk(vehicleId),
                 UndatedTrips = trips.Count(x => x.Start <= 0)
             };
+        }
+
+        /// <summary>
+        /// A one-page report to hand a mechanic: the car, its trouble codes with what they mean and the
+        /// conditions when they were stored, what CANary's checks found over the last four weeks, the car's
+        /// own failed self-tests, the moments the driver marked, and the recent service history. Printable.
+        /// </summary>
+        [TypeFilter(typeof(CollaboratorFilter))]
+        [HttpGet]
+        public IActionResult Handoff(int vehicleId)
+        {
+            var model = new CanaryHandoffViewModel { Shell = Shell(vehicleId) };
+            var start = DateTime.Today.AddDays(-28);
+            var week = _reports.Build(vehicleId);
+            model.Weeks.Add(week);
+            for (int i = 0; i < 3 && week.Previous is { } prev; i++)
+            {
+                week = _reports.Build(vehicleId, prev);
+                model.Weeks.Add(week);
+            }
+            var clock = model.Shell.Clock;
+            model.Marks = _store.TripsSnapshot(vehicleId).Where(t => t.Start > 0 && t.Marks.Count > 0 && clock.Local(t.Start) >= start)
+                .OrderByDescending(t => t.Start).SelectMany(t => t.Marks.Select(m => (When: clock.Local(t.Start).AddSeconds(m.T), m.Note, Trip: t.Id))).Take(20).ToList();
+            model.History = _service.GetServiceRecordsByVehicleId(vehicleId).Select(r => (r.Date, r.Mileage, r.Description, Kind: "Service"))
+                .Concat(_repairs.GetCollisionRecordsByVehicleId(vehicleId).Select(r => (r.Date, r.Mileage, r.Description, Kind: "Repair")))
+                .OrderByDescending(r => r.Date).Take(12).ToList();
+            return View("Handoff", model);
         }
 
         /// <summary>The settings dialog for a vehicle.</summary>

@@ -37,6 +37,9 @@ struct VehicleView: View {
                     ToolbarItem(placement: .primaryAction) {
                         Menu {
                             if v.canEdit { Button { adding = true } label: { Label("Add a record", systemImage: "plus") } }
+                            if v.canary && model.garage.canaryOnServer {
+                                Button { webPage = "/Canary/Handoff?vehicleId=\(v.id)" } label: { Label("For the mechanic", systemImage: "wrench.and.screwdriver") }
+                            }
                             Button { webPage = "/Vehicle/Index?vehicleId=\(v.id)" } label: { Label("Open the full page", systemImage: "globe") }
                         } label: { Image(systemName: "ellipsis.circle") }
                     }

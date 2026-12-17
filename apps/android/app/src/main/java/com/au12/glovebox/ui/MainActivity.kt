@@ -10,6 +10,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.DirectionsCar
+import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.MonitorHeart
 import androidx.compose.runtime.LaunchedEffect
@@ -192,6 +193,11 @@ private fun Root(activity: MainActivity) {
                     }
                     if (tab == Tab.CAR && !canaryOpen && (settings.phoneCanary || settings.canaryMac != null)) {
                         IconButton(onClick = { canaryOpen = true }) { Icon(Icons.Outlined.MonitorHeart, "CANary") }
+                    }
+                    if (tab == Tab.GARAGE && webPage == null && open != null && open.canary) {
+                        IconButton(onClick = { webPage = "/Canary/Handoff?vehicleId=${open.id}" }) {
+                            Icon(Icons.Outlined.Build, "For the mechanic")
+                        }
                     }
                     if (tab == Tab.GARAGE && webPage == null) {
                         IconButton(onClick = { webPage = if (open != null) "/Vehicle/Index?vehicleId=${open.id}" else "/" }) {
