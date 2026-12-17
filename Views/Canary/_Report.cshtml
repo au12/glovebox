@@ -276,7 +276,7 @@ else
                     <div class="cn-code cn-wide">
                         @CanaryHtml.Lamp(!t.Passed ? CanarySeverity.Warning : t.Close ? CanarySeverity.Advisory : CanarySeverity.Ok)
                         <div class="cn-code-id">@t.Name</div>
-                        <div class="cn-code-what">@Sig3(t.Value)@(t.Unit.Length > 0 ? " " + t.Unit : ""), allowed @Sig3(t.Min) to @Sig3(t.Max)@(!t.Passed ? ". Failed." : t.Close ? ". Passing, but close to the limit." : "")
+                        <div class="cn-code-what">@Sig3(t.Value)@(t.Unit == "°" ? "°" : t.Unit.Length > 0 ? " " + t.Unit : ""), allowed @Sig3(t.Min) to @Sig3(t.Max)@(!t.Passed ? ". Failed." : t.Close ? ". Passing, but close to the limit." : "")
                             <span class="cn-st-bar" aria-hidden="true"><i style="left:@pos.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)%"></i></span></div>
                     </div>
                 }

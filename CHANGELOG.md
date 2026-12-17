@@ -1,9 +1,23 @@
 # Changelog
 
-## Unreleased
+## v0.4.0 — 2026-12-17
+
+The CANary section explains itself and shows what the car says about itself: what every finding and reading means and what to check first, the car's own self-test results, the conditions saved with a fault, battery health, and on cars that count down to their next service, a reminder that follows the car. Two community fixes land too. Pair it with CANary 0.2.0 on the device; nothing changes if CANary is off.
+
+```
+ghcr.io/au12/glovebox:0.4.0
+```
 
 ### Added
 - **"What does this mean?" in the CANary section.** Every finding now ends with what to check first and how soon, every trouble code the guide knows gets its likely causes and first steps, and a **?** beside each chart in a drive explains that reading against the drive: what it measures, what is normal, how this drive compares, the likely causes with the most common first, and what to check first. Figures follow your units. It comes from CANary's guide, works offline and gives the same answer every time.
+- **The car's own tests.** The report lists the results of the tests the engine computer runs on its catalytic converter, oxygen sensors and more, each against its limits, and marks a result that passes but sits close to a limit: often the first sign of wear, well before a warning light.
+- **The conditions when a fault was stored.** A stored engine code shows the engine speed, road speed, temperatures and fuel trims saved with it.
+- **Battery health.** Two new CANary checks watch the battery around each start: the dip while starting, and the resting voltage after the car has stood. Both are explained like every other reading.
+- **Service reminders that follow the car.** For cars that count down to their own next service (a BMW's oil and spark plug service), a vehicle's CANary settings can keep one reminder per counter, tagged `canary`, due where the car says. Off until you switch it on; your own edits to the reminder stay, and one you delete is not made again.
+- **A tuned engine is judged as one.** When "The engine has a tune" is ticked on the device, its drives are judged with the wider limits and the report says so.
+
+### Changed
+- **The hundreds of imported readings** sit in one group at the end of a drive's "Add a reading" list.
 
 ### Fixed
 - **Attachment exports no longer double the file extension** (`receipt.pdf.pdf`). Thanks to @vegasit (#9).

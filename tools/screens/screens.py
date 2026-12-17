@@ -80,13 +80,22 @@ def seed(base):
     call(base, "POST", "/Canary/SetEnabled", form={"enabled": "true"})
     profile = (FIXTURES / "profile.json").read_bytes()
     raw = gzip.decompress((FIXTURES / "trip.cnl.gz").read_bytes())
+    # the car's own self-test results, as CANary 0.2.0 records them on a drive (made-up figures)
+    tests = [{"mid": 33, "tid": 128, "name": "Catalytic converter, bank 1", "value": 0.71, "min": 0, "max": 0.75, "unit": "", "passed": True},
+             {"mid": 1, "tid": 1, "name": "Oxygen sensor, bank 1 sensor 1", "value": 0.455, "min": 0.4, "max": 0.5, "unit": "V", "passed": True},
+             {"mid": 1, "tid": 5, "name": "Oxygen sensor, bank 1 sensor 1", "value": 62, "min": 0, "max": 120, "unit": "ms", "passed": True},
+             {"mid": 2, "tid": 1, "name": "Oxygen sensor, bank 1 sensor 2", "value": 0.45, "min": 0.4, "max": 0.5, "unit": "V", "passed": True},
+             {"mid": 50, "tid": 128, "name": "EGR or variable valve timing 2", "value": 1.2, "min": 0, "max": 4, "unit": "°", "passed": True}]
+    raw = "\n".join(("!0 selftests " + json.dumps({"tests": tests}) + "\n" + line) if line.startswith("!0 dtc ") else line
+                    for line in raw.decode().splitlines()).encode() + b"\n"
     h = 0x811C9DC5
     for b in profile:
         h = ((h ^ b) * 0x01000193) & 0xFFFFFFFF
     phash, now, v = f"{h:08x}", int(time.time()), ids[0]
     call(base, "POST", f"/api/canary/checkin?vehicleId={v}", {"device": "canary-demo01", "fw": "0.1.3", "board": "wican-pro", "vin": "3VV2B7AX5JM012345",
                                                                "profile": {"id": "vw-tiguan-mk2", "name": "Volkswagen Tiguan (2018+, 2.0 TSI)", "hash": phash},
-                                                               "odometer_km": 165766.4, "odometer_time": now, "battery_v": 12.6, "state": "off", "time": now, "tz_offset_min": -300})
+                                                               "odometer_km": 165766.4, "odometer_time": now, "battery_v": 12.6, "state": "off", "time": now, "tz_offset_min": -300,
+                                                               "battery": {"rest_v": 12.52, "crank_v": 10.4, "off_h": 11.2}})
     call(base, "PUT", f"/api/canary/profile?hash={phash}", profile)
     offset = 0
     while offset < len(raw):
@@ -105,6 +114,7 @@ def shoot(base, out, ids):
         ("overview", f"/Vehicle/Index?vehicleId={ids[0]}", None),
         ("canary", f"/Vehicle/Index?vehicleId={ids[0]}", "canary"),
         ("canary-switch", "/Home/Index?tab=settings", "server"),
+        ("canary-own-tests", f"/Vehicle/Index?vehicleId={ids[0]}", "selftests"),
     ]
     with sync_playwright() as p:
         chrome = os.environ.get("CHROME")
@@ -115,6 +125,17 @@ def shoot(base, out, ids):
             for name, path, then in pages:
                 pg.goto(base + path, wait_until="networkidle")
                 pg.wait_for_timeout(700)
+                if then == "selftests":
+                    pg.evaluate("document.getElementById('canary-tab').click()")
+                    pg.wait_for_selector("#canary-tab-pane details.cn-fold", timeout=15000)
+                    fold = pg.locator("#canary-tab-pane details.cn-fold", has_text="own tests").first
+                    fold.evaluate("d => { d.open = true; window.scrollTo(0, d.getBoundingClientRect().top + window.scrollY - 140); }")
+                    pg.wait_for_timeout(500)
+                    box = fold.bounding_box()
+                    pg.screenshot(path=str(out / f"{size}-{name}.jpg"), type="jpeg", quality=88,
+                                  clip={"x": 0, "y": box["y"] - 16, "width": w, "height": min(box["height"] + 32, h - box["y"] + 16)})
+                    print("saved", f"{size}-{name}.jpg")
+                    continue
                 if then == "canary":
                     pg.evaluate("document.getElementById('canary-tab').click()")
                     pg.wait_for_selector("#canary-tab-pane .cn-verdict, #canary-tab-pane h3", timeout=15000)

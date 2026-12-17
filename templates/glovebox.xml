@@ -22,8 +22,12 @@
   <Screenshot>https://raw.githubusercontent.com/au12/glovebox/main/docs/screenshots/mobile-overview-dark.png</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/au12/glovebox/main/docs/screenshots/mobile-note-light.png</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/au12/glovebox/main/docs/screenshots/report-summary.png</Screenshot>
-  <Date>2026-12-16</Date>
+  <Date>2026-12-17</Date>
   <Changes>
+### 0.4.0 (2026-12-17)
+- CANary: what every finding and reading means, the car's own self-tests, freeze frames, battery health
+- Optional service reminders that follow the car's own countdown
+- Fixes from @vegasit: attachment export names, backdated odometer readings
 ### 0.3.0 (2026-12-16)
 - CANary diagnostics joins the main release, off until you switch it on in Settings, Server
 - Backups include CANary's data

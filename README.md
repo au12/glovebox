@@ -141,7 +141,9 @@ Every account sets up its own notifications. Tokens and passwords are stored on 
 - **The odometer keeps itself up to date.** Every check-in records the reading: one record a day, tagged `canary`, moved forward as the day's readings come in and never backward.
 - **A weekly report in plain language.** One verdict at the top ("All clear", "Two things need attention"), then every finding ordered by severity. Each one shows where the reading sits against its limits, how it has moved over the past weeks, how many drives it showed up on, what it means and the usual causes.
 - **What changed since last week.** New findings, ones that got worse, ones that cleared.
-- **Trouble codes with their meaning,** from every control unit the vehicle profile covers, marked stored, pending or permanent.
+- **Trouble codes with their meaning,** from every control unit the vehicle profile covers, marked stored, pending or permanent, with the conditions saved when each was set.
+- **"What does this mean?"** for every finding, code and reading: what it measures, what is normal, the likely causes and what to check first.
+- **What the car says about itself:** its own self-test results against their limits, battery health around each start, and on cars that count down to their next service, an optional reminder that follows the car. See [docs/canary.md](docs/canary.md).
 - **Every drive, day by day,** with the raw recording behind it: pick any of the logged readings to chart, or download the log itself.
 - **Prints as a report** you can hand to a mechanic, explanations included.
 - **Notifications through ntfy** when a warning, a critical finding or a stored code first appears, plus a short summary when a week has ended. A backlog uploaded days late does not page you.

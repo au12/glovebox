@@ -139,6 +139,36 @@ guide's `guide.js`. It covers about a hundred readings, every check and the comm
 
 When the guide changes in CANary, copy `knowledge/guide.json` over `canary_guide.json`.
 
+## What the car says about itself
+
+With CANary 0.2.0 or later on the device:
+
+- **The car's own tests.** The engine computer tests its catalytic converter, oxygen sensors, EGR
+  and more while the car is driven. The device reads the results once a drive; the report lists the
+  newest of the week against their limits and marks a result that passes but sits within a tenth
+  of its range from a limit, which is often the first sign of wear.
+- **Conditions when a fault was stored.** A stored engine code in the report has the freeze frame
+  saved with it: engine speed, road speed, load, temperatures and fuel trims.
+- **Battery.** Two checks: the dip while starting, and the resting voltage after the car has stood
+  four hours or more. They appear with the other findings.
+- **A tuned engine.** When "The engine has a tune" is ticked on the device, the profile it sends
+  carries the tune's wider limits, Glovebox analyses the drives with them, and the report says so.
+
+![The car's own tests in the weekly report](screenshots/desktop-canary-own-tests.jpg)
+
+## Service reminders from the car
+
+Some cars count down to their next service themselves; on the BMW N55 the device reads the oil and
+spark plug counters. The report lists them under **Service, as the car counts it**.
+
+**Keep a reminder in step with the car's own service counters** (a vehicle's CANary settings, off by
+default) makes one reminder per counter, named for it and tagged `canary`, due at today's odometer
+plus the distance the car reports (and on the date, for a counter in days). When the car's figure
+moves by 100 or more, or 3 days, the due point follows. Your changes to the reminder's wording,
+notes and alerts stay. Delete it and it is not made again; switching the setting off and on brings
+it back. Which reminder belongs to which counter is kept in the vehicle's CANary settings file, so
+the reminder itself is an ordinary LubeLogger reminder.
+
 ## Odometer
 
 Every check-in carries the odometer in kilometres. Glovebox converts it to the unit the vehicle's

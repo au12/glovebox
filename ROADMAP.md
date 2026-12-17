@@ -4,6 +4,7 @@ Where Glovebox is headed. Nothing here has a date. The device side has its own r
 
 ## Shipped
 
+- **0.4.0** "What does this mean?" for every finding, reading and code; the car's own self-tests, freeze frames and battery health; service reminders that follow the car's own countdown; a tuned engine judged as one. With CANary 0.2.0: the BMW N55 and the Tiguan's full readings.
 - **0.3.0** CANary diagnostics in the main release behind a server-wide switch that is off by default; CANary's data in backups; `latest` moves only with a release.
 - **0.2.1** Security fixes from LubeLogger 1.7.5.
 - **0.2.0** The rebuilt maintenance report.
@@ -11,23 +12,15 @@ Where Glovebox is headed. Nothing here has a date. The device side has its own r
 
 ## Planned, in this order
 
-### 1. More readings, and "What does this mean?"
-
-- **More cars and more of each car.** A BMW F-series profile starting with the N55, and many more readings for the Volkswagen EA888 cars: transmission, brakes, battery management.
-- **A built-in guide** for every reading, check and trouble code: what it measures, what is normal, what a high or low value points to, the likely causes in order, and what to check first. It reacts to the actual value and how the car was being driven, works offline and gives the same answer every time.
-- **The car's own service counters** (oil, brake pads, inspection) feeding Glovebox reminders.
-- **Confirmed or not.** Every reading says which cars it has been confirmed on.
-- **A "tuned" option per vehicle,** so checks judge a tuned engine against its tune's targets.
-
-### 2. An Android app
+### 1. An Android app
 
 Glovebox on the phone: the garage, what's due, reminders, quick add for fuel, odometer and service, notes and documents kept on the phone for when there is no signal, and the CANary section. It talks to a Bluetooth OBD-II dongle in the car and carries odometer readings and drive logs to the server. It replaces [OdoSync](https://github.com/au12/OdoSync) and keeps its manners: it stays out of the way of Android Auto, and holds no connection to the dongle when you are not in the car.
 
-### 3. An iPhone app, and Bluetooth in the CANary firmware
+### 2. An iPhone app, and Bluetooth in the CANary firmware
 
 The same app for iPhone, and a Bluetooth link in the CANary firmware so a phone can carry a WiCAN Pro's drives home. Wi-Fi at home stays as the fallback, and the SD card becomes optional.
 
-### 4. Extras
+### 3. Extras
 
 - **Clear trouble codes** from the phone app: engine off, after a confirmation that says what is erased, and written into the vehicle's history. The one thing that will ever write to the car.
 - **Used-car check:** plug into a car you are looking at and get a report to share: codes from every control unit, self-test readiness, recently cleared codes, and the mileage stored in different places compared.
