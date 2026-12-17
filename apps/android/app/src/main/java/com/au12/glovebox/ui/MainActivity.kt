@@ -61,6 +61,20 @@ class MainActivity : ComponentActivity() {
     /** A glovebox://link code the app was opened with (from the web page's "Link a phone"). */
     val pendingLink = mutableStateOf<String?>(null)
 
+    /** The QR scanner for the "Link a phone" code; its result lands in [pendingLink]. */
+    val scanLink = registerForActivityResult(com.journeyapps.barcodescanner.ScanContract()) { r ->
+        r.contents?.takeIf { it.startsWith("glovebox://link") }?.let { pendingLink.value = it }
+            ?: r.contents?.let { android.widget.Toast.makeText(this, "That code isn't a Glovebox link code", android.widget.Toast.LENGTH_LONG).show() }
+    }
+
+    fun startScan() {
+        scanLink.launch(com.journeyapps.barcodescanner.ScanOptions()
+            .setDesiredBarcodeFormats(com.journeyapps.barcodescanner.ScanOptions.QR_CODE)
+            .setPrompt("Scan the code from Link a phone")
+            .setBeepEnabled(false)
+            .setOrientationLocked(false))
+    }
+
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
             refreshPermissions()
@@ -124,7 +138,7 @@ private fun Root(activity: MainActivity) {
     val settings by Settings.get(ctx).flow.collectAsStateWithLifecycle()
     if (!settings.signedIn) {
         Scaffold(containerColor = MaterialTheme.colorScheme.background) { pad ->
-            Box(Modifier.fillMaxSize().padding(pad)) { SignInScreen(scannedLink = activity.pendingLink.value) }
+            Box(Modifier.fillMaxSize().padding(pad)) { SignInScreen(scannedLink = activity.pendingLink.value, onScan = { activity.startScan() }) }
         }
         return
     }

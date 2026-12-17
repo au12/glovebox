@@ -772,9 +772,8 @@ function linkPhone() {
             Swal.fire({
                 title: 'Scan this with the Glovebox app',
                 html: `<div class='qr-container'>${qr.createSvgTag(5, 8)}</div>
-                       <p class='text-start small mt-3'>In the app, choose <b>Scan a code from Settings</b>. Or enter these by hand:</p>
-                       <p class='text-start small mb-1'>Server: <code>${esc(data.server)}</code></p>
-                       <p class='text-start small'>Token: <code>${esc(data.token)}</code></p>
+                       <p class='text-start small mt-3'>In the app, choose <b>Scan a code from Link a phone</b>. On the phone itself, choose <b>Paste a link code</b> and paste this:</p>
+                       <p class='text-start small'><code style='word-break:break-all'>${esc(data.link)}</code></p>
                        <p class='text-start small text-muted'>This code is shown once. Anyone with it can use Glovebox as you, so don't share it.</p>`,
                 confirmButtonText: 'Done'
             }).then(function () { showUserApiKeyModal(); });

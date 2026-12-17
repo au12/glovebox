@@ -58,6 +58,9 @@ fun SignInScreen(scannedLink: String? = null, onScan: (() -> Unit)? = null) {
     var code by rememberSaveable { mutableStateOf(scannedLink.orEmpty()) }
     var mode by rememberSaveable { mutableStateOf(if (scannedLink != null) 1 else 0) }
     var busy by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(scannedLink) {
+        if (scannedLink != null) { code = scannedLink; mode = 1 }
+    }
     var error by remember { mutableStateOf<String?>(null) }
 
     fun finish(base: String, token: String, name: String) {
@@ -127,7 +130,7 @@ fun SignInScreen(scannedLink: String? = null, onScan: (() -> Unit)? = null) {
             1 -> {
                 OutlinedTextField(code, { code = it }, label = { Text("Link code") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                     placeholder = { Text("glovebox://link?…") })
-                Hint("In Glovebox on the web: your account, API Keys, Link a phone. Scan the code, or copy the link under it here.")
+                Hint("In Glovebox on the web: your account, API Keys, Link a phone. Scan the code, or paste the link here.")
             }
             else -> {
                 OutlinedTextField(code, { code = it }, label = { Text("API key") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
@@ -143,8 +146,8 @@ fun SignInScreen(scannedLink: String? = null, onScan: (() -> Unit)? = null) {
         }
         Spacer(Modifier.size(8.dp))
         if (mode != 0) TextButton(onClick = { mode = 0; error = null }) { IconText(Icons.Outlined.Login, "Sign in with a password") }
-        if (mode != 1) TextButton(onClick = { mode = 1; error = null }) { IconText(Icons.Outlined.QrCode2, "Use a code from Link a phone") }
-        if (mode == 1 && onScan != null) TextButton(onClick = onScan) { IconText(Icons.Outlined.QrCode2, "Scan the code") }
+        if (onScan != null) TextButton(onClick = { error = null; onScan() }) { IconText(Icons.Outlined.QrCode2, "Scan a code from Link a phone") }
+        if (mode != 1) TextButton(onClick = { mode = 1; error = null }) { IconText(Icons.Outlined.QrCode2, "Paste a link code") }
         if (mode != 2) TextButton(onClick = { mode = 2; error = null }) { IconText(Icons.Outlined.Key, "Use an API key") }
     }
 }

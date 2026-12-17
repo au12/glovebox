@@ -99,6 +99,9 @@ dependencies {
     implementation("androidx.car.app:app:1.7.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 
+    // Scanning the "Link a phone" QR code (Apache-2.0; uses the camera only while the scanner is open).
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+
     testImplementation("junit:junit:4.13.2")
     // The real org.json for JVM tests (android.jar only has stubs).
     testImplementation("org.json:json:20250517")
