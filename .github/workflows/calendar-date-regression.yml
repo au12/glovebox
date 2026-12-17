@@ -1,0 +1,33 @@
+name: Calendar date regression checks
+
+on:
+  push:
+    paths:
+      - 'Helper/CalendarDateMapper.cs'
+      - 'Helper/LiteDBHelper.cs'
+      - 'Models/**'
+      - 'CarCareTracker.csproj'
+      - 'tools/calendar-date-regression/**'
+      - '.github/workflows/calendar-date-regression.yml'
+  pull_request:
+    paths:
+      - 'Helper/CalendarDateMapper.cs'
+      - 'Helper/LiteDBHelper.cs'
+      - 'Models/**'
+      - 'CarCareTracker.csproj'
+      - 'tools/calendar-date-regression/**'
+      - '.github/workflows/calendar-date-regression.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Run calendar date regression checks
+        run: dotnet run --project tools/calendar-date-regression/CalendarDateRegression.csproj --configuration Release

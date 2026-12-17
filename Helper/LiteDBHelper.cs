@@ -14,14 +14,14 @@ public class LiteDBHelper: ILiteDBHelper
     {
         if (db == null)
         {
-            db = new LiteDatabase(StaticHelper.DbName);
+            db = new LiteDatabase(StaticHelper.DbName, CalendarDateMapper.Create());
         }
     }
     public LiteDatabase GetLiteDB()
     {
         if (db == null)
         {
-            db = new LiteDatabase(StaticHelper.DbName);
+            db = new LiteDatabase(StaticHelper.DbName, CalendarDateMapper.Create());
         }
         return db;
     }
