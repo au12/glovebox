@@ -478,6 +478,8 @@ namespace CarCareTracker.Canary
         public double? BatteryCrankV { get; set; }
         public double? BatteryOffH { get; set; }
         public List<CanaryServiceCounter> Service { get; set; } = new();
+        /// <summary>The device's code for pairing the phone app over Bluetooth (CANary 0.3.0 and later).</summary>
+        public string? LinkCode { get; set; }
         /// <summary>Server time of the check-in.</summary>
         public long SeenAt { get; set; }
         public long FirstSeenAt { get; set; }

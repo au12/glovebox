@@ -212,7 +212,7 @@ def main():
         status, reply = srv.json("POST", "/Canary/SaveSettings", form={"vehicleId": str(vehicle), "recordOdometer": "true", "odometerUnit": "mi", "odometerOffset": "0",
                                                                        "weekStartsSunday": "false", "rawRetentionMonths": "0", "notify": "false", "weeklyDigest": "false", "serviceReminders": "true"})
         check("service reminders can be switched on", status == 200 and reply and reply.get("success"), f"{status} {reply}")
-        checkin2 = dict(checkin, odometer_km=165790.0, odometer_time=now + 60, time=now + 60, selftests=tests, selftests_time=now,
+        checkin2 = dict(checkin, link_code="482913", odometer_km=165790.0, odometer_time=now + 60, time=now + 60, selftests=tests, selftests_time=now,
                         battery={"rest_v": 12.18, "crank_v": 9.4, "off_h": 9.5}, service=[{"item": "oil", "name": "Oil service", "km": 3200}])
         status, reply = srv.json("POST", f"/api/canary/checkin?vehicleId={vehicle}", body=json.dumps(checkin2).encode(), headers={"Content-Type": "application/json"})
         check("a check-in with self-tests, battery and service counters is accepted", status == 200 and reply and reply.get("ok"), f"{status} {reply}")
@@ -244,6 +244,7 @@ def main():
         check("the sync lists the garage with what's due, notes and documents", status == 200 and v1 is not None and isinstance(v1["due"], list) and v1["canary"] is True
               and any("Oil service" in d["description"] for d in v1["due"]), str(sync)[:300])
         status, again = srv.json("GET", f"/api/app/sync?version={sync.get('version')}", headers=app)
+        check("the sync hands the owner's phone the device's pairing code", (v1 or {}).get("canaryDevice", {}).get("linkCode") == "482913", str((v1 or {}).get("canaryDevice")))
         check("an unchanged sync says so instead of sending everything again", status == 200 and again.get("unchanged") is True, str(again)[:200])
         status, report = srv.json("GET", f"/api/app/canary?vehicleId={vehicle}", headers=app)
         check("the CANary report comes as data, codes with their stored conditions", status == 200 and report.get("ok") and report["selfTests"] and any(c["code"] == "P0301" and c["frame"] for c in report["codes"]),

@@ -315,6 +315,10 @@ namespace CarCareTracker.Logic
                     });
                 }
             }
+            if (Text(p, "link_code") is { Length: 6 } linkCode && linkCode.All(char.IsAsciiDigit))
+            {
+                device.LinkCode = linkCode;
+            }
             if (p.TryGetProperty("selftests", out var tests))
             {
                 device.SelfTests = CanaryLog.ReadSelfTests(tests);

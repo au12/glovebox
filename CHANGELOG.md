@@ -4,6 +4,7 @@
 
 ### Added
 - **Ground work for the phone apps.** A phone signs in with its own token (listed with your API keys, so a lost phone is signed out there), or is linked from **API Keys > Link a phone** with a QR code, which works with OpenID too. New routes give the apps everything to keep offline in one call, the CANary report as data, the guide, and a way to open the web pages already signed in. See [docs/apps.md](docs/apps.md).
+- **Phones pair with CANary on their own.** CANary 0.3.0 sends its Bluetooth pairing code with every check-in; Glovebox keeps it and hands it to the phones of people who can edit that vehicle, so the app finds and pairs with the car's device without anyone typing a code.
 
 ## v0.4.0 — 2026-12-17
 

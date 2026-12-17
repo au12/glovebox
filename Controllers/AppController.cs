@@ -329,6 +329,11 @@ namespace CarCareTracker.Controllers
                     electric = v.IsElectric,
                     canEdit,
                     canary = _canary.Enabled && _canary.GetDevice(v.Id) != null,
+                    /* the car's CANary device, so the phone can pair with it over Bluetooth without typing its code;
+                       only for people who can edit the vehicle */
+                    canaryDevice = _canary.Enabled && canEdit && _canary.GetDevice(v.Id) is { } dev
+                        ? new { id = dev.Device, name = dev.Name, linkCode = dev.LinkCode, firmware = dev.Fw }
+                        : null,
                     due,
                     notes,
                     documents
