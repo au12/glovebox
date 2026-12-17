@@ -165,6 +165,8 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: android-actions/setup-android@v4
+      - name: NDK and CMake for CANary's engine
+        run: sdkmanager --install "ndk;29.0.14206865" "cmake;3.31.6" > /dev/null
       - uses: gradle/actions/setup-gradle@v6
         with:
           cache-provider: basic
