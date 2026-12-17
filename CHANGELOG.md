@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **Attachment exports no longer double the file extension** (`receipt.pdf.pdf`). Thanks to @vegasit (#9).
+- **Backdated service, repair and fuel records add the right odometer reading.** An automatically added reading used to start from the highest mileage ever recorded, so a record entered after a later one showed negative distance and the next interval was counted twice. It now starts from the reading before it in date order and splits the interval it lands in, leaving hand-adjusted starting points alone. Thanks to @vegasit (#10).
+
 ## v0.3.0 — 2026-12-16
 
 CANary joins the main release. It is an optional section, off until you switch it on, that turns the data from a [CANary](https://github.com/au12/CANary) device in the car into engine-health findings and a weekly report. If you don't use one, nothing changes for you. The device has shown live readings and trouble codes in a real car but has not yet uploaded a recorded drive from one, so treat the report as new.

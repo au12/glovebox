@@ -21,10 +21,12 @@ Run both before pushing. Ordinary pushes don't start any workflow, so nothing el
 
 ```
 dotnet run --project tools/CanarySelfTest
+dotnet run --project tools/odometer-regression/OdometerRegression.csproj -c Release
 dotnet publish -c Release -o out && python3 tools/smoke/smoke.py out
 ```
 
 - **`tools/CanarySelfTest`** checks the CANary analysis against the device firmware it was ported from: the expression test vectors both share, a recorded drive whose verdicts the device computed itself, and the rule that merging one drive changes nothing.
+- **`tools/odometer-regression`** checks that an odometer reading inserted automatically (from a service, repair or fuel record) takes its starting point from the reading before it in date order, and splits the interval it lands in, without touching a hand-adjusted starting point.
 - **`tools/smoke/smoke.py`** starts the built app on an empty data folder and checks what a release must never break: CANary is off and invisible on a new server, the switch turns it on, a device can check in and upload a drive that is analysed into a report, switching it off keeps the files, backups carry CANary's data and restore it, and a server that already has CANary data starts with the switch on. It needs Python 3.9 or newer and nothing else.
 - **`tools/CanaryFuzz`** throws damaged logs, profiles and expressions at the CANary readers for a number of seconds: `dotnet run -c Release --project tools/CanaryFuzz -- 120`. Run it after changing how anything from a device is read.
 

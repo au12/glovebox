@@ -71,6 +71,9 @@ jobs:
       # device recorded and fails if the server would reach different verdicts.
       - name: CANary self-test
         run: dotnet run --project tools/CanarySelfTest
+      # Automatic odometer inserts keep the chain of readings in date order (#10).
+      - name: Odometer regression checks
+        run: dotnet run --project tools/odometer-regression/OdometerRegression.csproj -c Release
       - name: Build
         run: dotnet publish -c Release -o out
       # Starts the built app on an empty data folder and checks what a release must never break.

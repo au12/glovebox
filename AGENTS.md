@@ -17,6 +17,8 @@ The plan for the phone apps and everything around them, with every decision Adam
 - **`Logic/Canary` is a port of the firmware's analysis** (`canary_core` in au12/CANary). A change to check evaluation, the log format or expressions has to be made on both sides, and the fixtures in `tools/CanarySelfTest` refreshed. Unit conversion and the limit gauge also exist twice (the device's `app.js`, `CanaryFormat.cs` here).
 - **Anything that saves a drive starts from the full summary on disk,** never the trimmed copy held in memory.
 - **CANary only reads from the car.** One exception is approved and not built yet: clearing trouble codes, from the phone app only, engine off, after a confirmation. Nothing else may ever write.
+- **Contributions add no workflows of their own.** CI runs only for releases, so a contributor's test harness becomes a step in `build.yml`'s Build and test job instead (as with `tools/odometer-regression`, from #10).
+- **LiteDB dates are stored the way upstream stores them.** A change to how dates are written (a custom mapper, UTC midnight) makes records show a day early in upstream LubeLogger on servers west of UTC. That is why #11 was not merged; any fix for dates after a server time zone change has to keep upstream able to read new records.
 - **Server-sent alerts use ntfy.** The phone apps will add their own notifications for what they see; there is no push relay.
 - **Phone apps:** `apps/ios` and `apps/android`, ID `com.au12.glovebox`, the repo's one version, packages attached to the one release. Native core (garage, what's due, reminders, quick add, notes and documents offline, CANary, the dongle link); the rest opens the web page inside the app until later releases. They replace OdoSync and must cover everything it does.
 
@@ -33,6 +35,7 @@ Before every push:
 
 ```
 dotnet run --project tools/CanarySelfTest
+dotnet run --project tools/odometer-regression/OdometerRegression.csproj -c Release
 dotnet publish -c Release -o out && python3 tools/smoke/smoke.py out
 ```
 
