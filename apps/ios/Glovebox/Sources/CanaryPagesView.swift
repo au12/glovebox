@@ -8,6 +8,18 @@ struct CanaryPagesView: View {
     @EnvironmentObject private var link: CanaryLink
     @EnvironmentObject private var settings: AppSettings
     @State private var code = ""
+    @State private var said: String?
+
+    /// "Mark this moment": a marker in the drive CANary is recording, shown on the drive's charts in Glovebox.
+    private func mark() {
+        Task {
+            let r = await link.api(method: "POST", path: "/api/mark", query: nil, body: Data("{}".utf8))
+            let error = (try? JSONSerialization.jsonObject(with: r.body) as? [String: Any])?["error"] as? String
+            said = r.status == 200 ? "Moment marked" : (error ?? "Couldn't mark it")
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            said = nil
+        }
+    }
 
     var body: some View {
         Group {
@@ -40,6 +52,16 @@ struct CanaryPagesView: View {
         }
         .navigationTitle(settings.canaryName ?? "CANary")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if link.state.isReady {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { mark() } label: { Label("Mark this moment", systemImage: "bookmark") }
+                }
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if let said { Text(said).font(.footnote).padding(10).background(.regularMaterial, in: Capsule()).padding(.bottom, 24) }
+        }
         .onAppear { link.connectIfPaired() }
     }
 

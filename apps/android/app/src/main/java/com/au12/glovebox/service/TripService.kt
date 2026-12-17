@@ -466,7 +466,13 @@ class TripService : LifecycleService() {
     private fun buildNotification(text: String): Notification {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        return NotificationCompat.Builder(this, GloveboxApp.CHANNEL_SERVICE)
+        val b = NotificationCompat.Builder(this, GloveboxApp.CHANNEL_SERVICE)
+        if (LiveStatus.current.phase == TripPhase.ACTIVE && PhoneCanary.enabled(this)) {
+            val mark = PendingIntent.getBroadcast(this, 3, Intent(this, MarkReceiver::class.java).setAction(MarkReceiver.ACTION),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            b.addAction(0, "Mark this moment", mark)
+        }
+        return b
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(notificationTitle())
             .setContentText(text)

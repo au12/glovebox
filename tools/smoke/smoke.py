@@ -200,9 +200,13 @@ def main():
         frame = {"coolant_temp": 88.0, "rpm": 2150.0, "speed": 72.0}
         lines = []
         for line in raw.decode().splitlines():
+            if line.startswith("#start "):
+                line = f"#start {now - 1800}"  # recent, so the app is offered its fill-up
             if line.startswith("!0 dtc "):
                 line = "!0 dtc " + json.dumps({"codes": [{"code": "P0301", "kind": "stored", "module": "Engine (OBD-II)", "frame": frame}]})
                 lines.append("!0 selftests " + json.dumps({"tests": tests}))
+                lines.append("!0 fillup " + json.dumps({"from": 18, "to": 92, "odo_km": 165700.4}))
+                lines.append("!0 mark " + json.dumps({"n": 1, "note": "rattle over bumps", "odo_km": 165701.0}))
             lines.append(line)
         raw2 = ("\n".join(lines) + "\n").encode()
         trip2 = "20261216T190406Z-smoke"
@@ -244,6 +248,13 @@ def main():
         check("the sync lists the garage with what's due, notes and documents", status == 200 and v1 is not None and isinstance(v1["due"], list) and v1["canary"] is True
               and any("Oil service" in d["description"] for d in v1["due"]), str(sync)[:300])
         status, again = srv.json("GET", f"/api/app/sync?version={sync.get('version')}", headers=app)
+        fills = (v1 or {}).get("fillUps") or []
+        check("the sync offers the fill-up CANary noticed", any(f.get("from") == 18 and f.get("to") == 92 and f.get("odometer") == round(165700.4 / 1.609344) for f in fills), str(fills)[:300])
+        status, page = srv.get(f"/Canary/Trip?vehicleId={vehicle}&tripId={trip2}")
+        page = page.decode() if isinstance(page, bytes) else page
+        check("the drive page shows the marked moment and the fill-up", status == 200 and "rattle over bumps" in page and "Filled up before this drive" in page, str(status))
+        status, series = srv.json("GET", f"/Canary/Series?vehicleId={vehicle}&tripId={trip2}&signals=rpm")
+        check("the drive's charts get the marked moment", bool(series) and any(m.get("note") == "rattle over bumps" for m in series.get("marks", [])), str(series)[:200])
         check("the sync hands the owner's phone the device's pairing code", (v1 or {}).get("canaryDevice", {}).get("linkCode") == "482913", str((v1 or {}).get("canaryDevice")))
         check("an unchanged sync says so instead of sending everything again", status == 200 and again.get("unchanged") is True, str(again)[:200])
         status, report = srv.json("GET", f"/api/app/canary?vehicleId={vehicle}", headers=app)
@@ -300,7 +311,7 @@ def main():
     check(f"CHANGELOG.md has a section for v{version}", f"\n## v{version} " in changelog)
 
     if failures:
-        print(f"\n{len(failures)} check(s) failed. Server log: {app / 'smoke.log'}")
+        print(f"\n{len(failures)} check(s) failed.")
         return 1
     shutil.rmtree(work, ignore_errors=True)
     print("\nAll checks passed.")

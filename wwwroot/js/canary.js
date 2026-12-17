@@ -298,6 +298,7 @@ function canaryLoadSeries() {
             return;
         }
         canaryState.duration = Math.max(data.duration || 1, 1);
+        canaryState.marks = data.marks || [];
         /* keep the order the reader chose */
         canaryState.series = want.map(function (id) { return data.series.filter(function (s) { return s.id === id; })[0]; })
             .filter(function (s) { return s && s.t.length > 1; });
@@ -379,11 +380,16 @@ function canaryDraw() {
         }
         var summary = flat ? canaryNumber(mn, s.dec) + unitOf(s) + ' throughout' : canaryNumber(mn, s.dec) + ' to ' + canaryNumber(mx, s.dec) + unitOf(s);
         var height = H + (axis ? 18 : 0);
+        /* the moments the driver marked, on every chart */
+        var marks = (canaryState.marks || []).filter(function (m) { return m.t <= T; }).map(function (m) {
+            return '<line class="cn-markline" x1="' + x(m.t).toFixed(1) + '" x2="' + x(m.t).toFixed(1) + '" y1="' + top + '" y2="' + (H - bot) + '"><title>'
+                + canaryEscape((m.note || 'Marked') + ', ' + canaryStopwatch(m.t)) + '</title></line>';
+        }).join('');
         return '<div class="cn-chart"><div class="cn-chart-head"><span>' + canaryEscape(s.name)
             + ' <button type="button" class="cn-what hideOnPrint" onclick="canaryExplain(\'' + canaryEscape(s.id) + '\')" aria-label="What does ' + canaryEscape(s.name) + ' mean?" title="What does this mean?">?</button></span>'
             + '<small data-sum="' + canaryEscape(summary) + '">' + canaryEscape(summary) + '</small></div>'
             + '<svg viewBox="0 0 ' + W + ' ' + height + '" style="height:' + height + 'px" role="img" aria-label="' + canaryEscape(s.name + ' over the drive, ' + summary) + '">'
-            + grid + '<path class="cn-band" d="' + band + '"/><path class="cn-line" d="' + line + '"/>'
+            + grid + marks + '<path class="cn-band" d="' + band + '"/><path class="cn-line" d="' + line + '"/>'
             + '<line class="cn-cross" y1="' + top + '" y2="' + (H - bot) + '" x1="0" x2="0" visibility="hidden"/>' + axis + '</svg></div>';
     }).join('');
     var charts = Array.prototype.slice.call(box.querySelectorAll('.cn-chart'));

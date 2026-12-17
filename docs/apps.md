@@ -40,6 +40,10 @@ as soon as CANary has finished sending its drive through the phone. Over the lin
 - CANary's own pages (the heart icon on the Drive tab): live readings, checks, codes, the car's tests.
 - Uploads through the phone: when CANary has no Wi-Fi its check-ins and drives go to Glovebox through
   the phone. The phone only sends them to the Glovebox server it is signed in to.
+- Mark this moment: a button in the notification while driving (Android) or in the CANary tab
+  (iPhone) puts a marker in the drive; it shows on the drive's charts in Glovebox.
+- Fill-ups: when CANary notices the tank was filled, the car's Due list offers to add the fuel record,
+  with the date and odometer filled in, until there is one.
 - Critical findings: when a check turns critical during a drive, CANary pushes it to the phone and the
   app alerts once, with sound (the only sound it makes). Everything else waits for the drive's summary.
   With CANary running on the phone, the app checks the engine's findings between odometer reads.

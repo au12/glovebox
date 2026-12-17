@@ -55,6 +55,9 @@ struct GDocument: Identifiable {
 
 struct GCanaryDevice { let id: String; let name: String; let linkCode: String?; let firmware: String }
 
+/// A fill-up CANary noticed that has no fuel record yet.
+struct GFillUp: Identifiable { let tripId: String; let date: String; let odometer: Int?; let from: Int; let to: Int; var id: String { tripId } }
+
 struct GVehicle: Identifiable {
     let id: Int
     let year: Int
@@ -71,6 +74,7 @@ struct GVehicle: Identifiable {
     let due: [GDue]
     let notes: [GNote]
     let documents: [GDocument]
+    var fillUps: [GFillUp] = []
 
     var name: String {
         let parts = [year > 0 ? String(year) : "", make, model].filter { !$0.isEmpty }
@@ -114,6 +118,10 @@ enum GarageParser {
             documents: list(o["documents"]).map { d in
                 GDocument(kind: str(d["kind"]), recordId: int(d["recordId"]), date: str(d["date"]), odometer: int(d["odometer"]),
                           description: str(d["description"]), files: files(d["files"]))
+            },
+            fillUps: list(o["fillUps"]).map { f in
+                GFillUp(tripId: str(f["tripId"]), date: str(f["date"]), odometer: f["odometer"] is NSNumber ? int(f["odometer"]) : nil,
+                        from: int(f["from"]), to: int(f["to"]))
             })
     }
 

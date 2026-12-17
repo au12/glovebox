@@ -236,7 +236,7 @@ namespace CarCareTracker.Canary
                     }
                     string kind = s2 < 0 ? line[(s1 + 1)..] : line[(s1 + 1)..s2];
                     string json = s2 < 0 ? "{}" : line[(s2 + 1)..];
-                    ReadEvent(kind, json, trip, codes);
+                    ReadEvent(kind, json, trip, codes, eventTime);
                     continue;
                 }
                 if (first < '0' || first > '9')
@@ -339,7 +339,7 @@ namespace CarCareTracker.Canary
             return trip;
         }
 
-        private static void ReadEvent(string kind, string json, CanaryTrip trip, Dictionary<string, CanaryCode> codes)
+        private static void ReadEvent(string kind, string json, CanaryTrip trip, Dictionary<string, CanaryCode> codes, long eventTime)
         {
             try
             {
@@ -369,6 +369,28 @@ namespace CarCareTracker.Canary
                 else if (kind == "selftests" && root.TryGetProperty("tests", out var tests))
                 {
                     trip.SelfTests = ReadSelfTests(tests);
+                }
+                else if (kind == "mark" && trip.Marks.Count < 100)
+                {
+                    trip.Marks.Add(new CanaryMark
+                    {
+                        T = Math.Max(0, eventTime) / 1000.0,
+                        Note = root.TryGetProperty("note", out var note) && note.ValueKind == JsonValueKind.String ? CanaryJson.Str(note) ?? string.Empty : string.Empty
+                    });
+                }
+                else if (kind == "fillup" && root.TryGetProperty("from", out var from) && from.ValueKind == JsonValueKind.Number
+                    && root.TryGetProperty("to", out var to) && to.ValueKind == JsonValueKind.Number)
+                {
+                    trip.FillUp = new CanaryFillUp
+                    {
+                        From = from.GetDouble(),
+                        To = to.GetDouble(),
+                        OdoKm = root.TryGetProperty("odo_km", out var odo) && odo.ValueKind == JsonValueKind.Number && odo.GetDouble() > 0 ? odo.GetDouble() : null
+                    };
+                }
+                else if (kind == "codes_cleared" && root.TryGetProperty("codes", out var cleared) && cleared.ValueKind == JsonValueKind.Array)
+                {
+                    trip.CodesCleared = cleared.EnumerateArray().Where(c => c.ValueKind == JsonValueKind.String).Select(c => CanaryJson.Str(c) ?? string.Empty).Take(48).ToList();
                 }
                 else if (kind == "end" && root.TryGetProperty("reason", out var reason) && reason.ValueKind == JsonValueKind.String)
                 {

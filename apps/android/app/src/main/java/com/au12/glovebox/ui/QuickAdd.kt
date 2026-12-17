@@ -37,15 +37,15 @@ enum class AddKind(val title: String) { FUEL("Add fuel"), ODOMETER("Add odometer
 
 /** A few fields, Save. Offline, it is kept on the phone and sent at the next sync. */
 @Composable
-fun QuickAddDialog(v: GVehicle, kind: AddKind, onDone: () -> Unit) {
+fun QuickAddDialog(v: GVehicle, kind: AddKind, fillUp: com.au12.glovebox.data.GFillUp? = null, onDone: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var odometer by remember { mutableStateOf(if (v.odometer > 0) v.odometer.toString() else "") }
+    var odometer by remember { mutableStateOf(fillUp?.odometer?.toString() ?: if (v.odometer > 0) v.odometer.toString() else "") }
     var fuel by remember { mutableStateOf("") }
     var cost by remember { mutableStateOf("") }
     var full by remember { mutableStateOf(true) }
     var description by remember { mutableStateOf("") }
-    var notes by remember { mutableStateOf("") }
+    var notes by remember { mutableStateOf(if (fillUp != null) "Fill-up noticed by CANary (${fillUp.from} % to ${fillUp.to} %)" else "") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -61,7 +61,7 @@ fun QuickAddDialog(v: GVehicle, kind: AddKind, onDone: () -> Unit) {
     fun save() {
         busy = true
         error = null
-        val fields = JSONObject().put("date", GloveboxClient.day(Date())).put("odometer", odo).put("notes", notes)
+        val fields = JSONObject().put("date", fillUp?.date?.takeIf { it.length == 10 } ?: GloveboxClient.day(Date())).put("odometer", odo).put("notes", notes)
         val k = when (kind) {
             AddKind.FUEL -> { fields.put("fuel", d(fuel)).put("cost", d(cost) ?: 0.0).put("full", full); "fuel" }
             AddKind.SERVICE -> { fields.put("description", description.trim()).put("cost", d(cost) ?: 0.0); "service" }
@@ -93,7 +93,7 @@ fun QuickAddDialog(v: GVehicle, kind: AddKind, onDone: () -> Unit) {
         title = { Text(kind.title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Hint(v.name)
+                Hint(if (fillUp != null) "${v.name}, filled up on ${fillUp.date}" else v.name)
                 if (kind == AddKind.SERVICE) {
                     OutlinedTextField(description, { description = it }, label = { Text("What was done") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 }

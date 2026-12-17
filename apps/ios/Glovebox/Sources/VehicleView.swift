@@ -7,6 +7,7 @@ struct VehicleView: View {
     @EnvironmentObject private var settings: AppSettings
     @State private var tab = 0
     @State private var adding = false
+    @State private var fillUp: GFillUp?
     @State private var preview: URL?
     @State private var webPage: String?
 
@@ -41,6 +42,7 @@ struct VehicleView: View {
                     }
                 }
                 .sheet(isPresented: $adding) { QuickAddView(vehicle: v) }
+                .sheet(item: $fillUp) { f in QuickAddView(vehicle: v, fillUp: f) }
                 .sheet(item: Binding(get: { webPage.map { WebPage(path: $0) } }, set: { webPage = $0?.path })) { WebPageView(page: $0.path) }
                 .quickLookPreview($preview)
             } else {
@@ -50,6 +52,19 @@ struct VehicleView: View {
     }
 
     @ViewBuilder private func due(_ v: GVehicle) -> some View {
+        if v.canEdit {
+            ForEach(v.fillUps) { f in
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Filled up on \(f.date)?").font(.body.weight(.medium))
+                        Text("CANary saw the tank go from \(f.from) % to \(f.to) %\(f.odometer.map { " at \($0) \(v.odometerUnit)" } ?? ""). No fuel record yet.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Add") { fillUp = f }.buttonStyle(.borderless)
+                }
+            }
+        }
         if v.due.isEmpty { Text("No reminders.").foregroundStyle(.secondary) }
         ForEach(v.due.sorted { $0.urgency > $1.urgency }) { d in
             VStack(alignment: .leading, spacing: 3) {
@@ -119,6 +134,7 @@ struct WebPage: Identifiable { let path: String; var id: String { path } }
 
 struct QuickAddView: View {
     let vehicle: GVehicle
+    var fillUp: GFillUp? = nil
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var model: AppModel
     @State private var kind = "fuel"
@@ -158,7 +174,19 @@ struct QuickAddView: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button("Save", action: save).disabled(!valid) }
             }
-            .onAppear { if vehicle.odometer > 0 { odometer = String(vehicle.odometer) } }
+            .onAppear {
+                if let f = fillUp {
+                    kind = "fuel"
+                    if let o = f.odometer { odometer = String(o) } else if vehicle.odometer > 0 { odometer = String(vehicle.odometer) }
+                    let p = DateFormatter()
+                    p.locale = Locale(identifier: "en_US_POSIX")
+                    p.dateFormat = "yyyy-MM-dd"
+                    if let d = p.date(from: f.date) { date = d }
+                    notes = "Fill-up noticed by CANary (\(f.from) % to \(f.to) %)"
+                } else if vehicle.odometer > 0 {
+                    odometer = String(vehicle.odometer)
+                }
+            }
         }
     }
 

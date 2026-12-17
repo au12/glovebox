@@ -383,6 +383,7 @@ namespace CarCareTracker.Controllers
             {
                 ["ok"] = true,
                 ["duration"] = duration,
+                ["marks"] = (trip?.Marks ?? new()).Select(m => new Dictionary<string, object> { ["t"] = m.T, ["note"] = m.Note }),
                 ["series"] = series.Select(s =>
                 {
                     int dec = profile?.Signals.FirstOrDefault(x => x.Id == s.Id)?.Dec ?? 1;

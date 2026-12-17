@@ -36,6 +36,7 @@ namespace CarCareTracker.Controllers
         private readonly ICollisionRecordDataAccess _repairs;
         private readonly IUpgradeRecordDataAccess _upgrades;
         private readonly ITaxRecordDataAccess _taxes;
+        private readonly IGasRecordDataAccess _gas;
         private readonly IApiKeyRecordDataAccess _keys;
         private readonly IVehicleLogic _vehicleLogic;
         private readonly IUserLogic _userLogic;
@@ -52,7 +53,7 @@ namespace CarCareTracker.Controllers
 
         public AppController(IVehicleDataAccess vehicles, IReminderRecordDataAccess reminders, IReminderHelper reminderHelper, INoteDataAccess notes,
             IServiceRecordDataAccess service, ICollisionRecordDataAccess repairs, IUpgradeRecordDataAccess upgrades, ITaxRecordDataAccess taxes,
-            IApiKeyRecordDataAccess keys, IVehicleLogic vehicleLogic, IUserLogic userLogic, ILoginLogic loginLogic, IConfigHelper config,
+            IGasRecordDataAccess gas, IApiKeyRecordDataAccess keys, IVehicleLogic vehicleLogic, IUserLogic userLogic, ILoginLogic loginLogic, IConfigHelper config,
             CanaryStore canary, CanaryReportBuilder reports, CanaryCodeBook codeBook, CanaryGuide guide, ICanaryLogic canaryLogic,
             IWebHostEnvironment env, IDataProtectionProvider protection, ILogger<AppController> logger)
         {
@@ -64,6 +65,7 @@ namespace CarCareTracker.Controllers
             _repairs = repairs;
             _upgrades = upgrades;
             _taxes = taxes;
+            _gas = gas;
             _keys = keys;
             _vehicleLogic = vehicleLogic;
             _userLogic = userLogic;
@@ -266,6 +268,37 @@ namespace CarCareTracker.Controllers
             return vehicles.Where(x => string.IsNullOrWhiteSpace(x.SoldDate)).OrderBy(x => x.Year).ThenBy(x => x.Make).ToList();
         }
 
+        /// <summary>
+        /// Fill-ups CANary noticed in the last three weeks that have no fuel record within a day of them:
+        /// the app offers to add each one, with the odometer filled in.
+        /// </summary>
+        private List<object> FillUps(int vehicleId, string unit)
+        {
+            var result = new List<object>();
+            if (!_canary.Enabled || _canary.GetDevice(vehicleId) == null)
+            {
+                return result;
+            }
+            var clock = _reports.ClockFor(vehicleId);
+            List<GasRecord>? gas = null;
+            foreach (var t in _canary.TripsSnapshot(vehicleId).Where(t => t.FillUp != null && t.Start > 0).OrderByDescending(t => t.Start).Take(10))
+            {
+                var when = clock.Local(t.Start);
+                if (when < DateTime.Now.AddDays(-21))
+                {
+                    break;
+                }
+                gas ??= _gas.GetGasRecordsByVehicleId(vehicleId);
+                if (gas.Any(g => Math.Abs((g.Date.Date - when.Date).TotalDays) <= 1))
+                {
+                    continue;
+                }
+                int? odometer = t.FillUp!.OdoKm is > 0 ? (int)Math.Round(unit == "km" ? t.FillUp.OdoKm.Value : t.FillUp.OdoKm.Value / 1.609344) : null;
+                result.Add(new { tripId = t.Id, date = D(when), odometer, from = Math.Round(t.FillUp.From), to = Math.Round(t.FillUp.To) });
+            }
+            return result;
+        }
+
         private static string D(DateTime d) => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
         /// <summary>
@@ -315,6 +348,7 @@ namespace CarCareTracker.Controllers
                     documents.Add(new { kind = "tax", recordId = t.Id, date = D(t.Date), odometer = 0, description = t.Description, files = Files(t.Files) });
                 }
                 bool canEdit = IsRoot || _userLogic.UserCanEditVehicle(UserId, v.Id, HouseholdPermission.Edit);
+                string unit = _canaryLogic.OdometerUnit(v.Id, User);
                 garage.Add(new
                 {
                     id = v.Id,
@@ -324,7 +358,7 @@ namespace CarCareTracker.Controllers
                     plate = v.LicensePlate,
                     image = string.IsNullOrWhiteSpace(v.ImageLocation) || v.ImageLocation.StartsWith("/defaults/") ? null : v.ImageLocation,
                     odometer,
-                    odometerUnit = _canaryLogic.OdometerUnit(v.Id, User),
+                    odometerUnit = unit,
                     usesHours = v.UseHours,
                     electric = v.IsElectric,
                     canEdit,
@@ -336,7 +370,8 @@ namespace CarCareTracker.Controllers
                         : null,
                     due,
                     notes,
-                    documents
+                    documents,
+                    fillUps = canEdit ? FillUps(v.Id, unit) : new List<object>()
                 });
             }
             var body = new { server = ServerInfo(), vehicles = garage };

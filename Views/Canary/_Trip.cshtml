@@ -40,6 +40,24 @@
     {
         <p class="cn-note">The device had not yet learned the time when it recorded this drive, so only the upload day is known.</p>
     }
+    @if (trip.FillUp != null)
+    {
+        <p class="cn-note"><i class="bi bi-fuel-pump"></i> Filled up before this drive: fuel @trip.FillUp.From.ToString("0")% → @trip.FillUp.To.ToString("0")%@(trip.FillUp.OdoKm is > 0 ? ", " + f.Distance(trip.FillUp.OdoKm.Value) : "").</p>
+    }
+    @if (trip.CodesCleared.Count > 0)
+    {
+        <p class="cn-note"><i class="bi bi-eraser"></i> Trouble codes were cleared from the phone app during this drive: @string.Join(", ", trip.CodesCleared).</p>
+    }
+    @if (trip.Marks.Count > 0)
+    {
+        <h3 class="cn-group">Moments you marked</h3>
+        <div class="cn-sheet cn-marks">
+            @foreach (var m in trip.Marks)
+            {
+                <div class="cn-mark"><b>@CanaryFormat.DriveTime(m.T)</b> @(string.IsNullOrWhiteSpace(m.Note) ? "into the drive" : m.Note)</div>
+            }
+        </div>
+    }
 
     @if (bad.Count > 0)
     {

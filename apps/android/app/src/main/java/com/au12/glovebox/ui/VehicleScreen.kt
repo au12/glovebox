@@ -72,6 +72,7 @@ fun VehicleScreen(vehicleId: Int) {
     val v = data.vehicle(vehicleId) ?: run { Hint("This vehicle is no longer in your garage.", Modifier.padding(16.dp)); return }
     var tab by rememberSaveable(vehicleId) { mutableStateOf(VTab.DUE) }
     var adding by remember { mutableStateOf<AddKind?>(null) }
+    var fillUp by remember { mutableStateOf<com.au12.glovebox.data.GFillUp?>(null) }
     var menu by remember { mutableStateOf(false) }
     val tabs = VTab.entries.filter { it != VTab.CANARY || v.canary }
 
@@ -82,7 +83,7 @@ fun VehicleScreen(vehicleId: Int) {
                 tabs.forEach { t -> FilterChip(selected = tab == t, onClick = { tab = t }, label = { Text(t.label) }) }
             }
             when (tab) {
-                VTab.DUE -> DueList(v)
+                VTab.DUE -> DueList(v) { f -> fillUp = f; adding = AddKind.FUEL }
                 VTab.NOTES -> NotesList(v.notes)
                 VTab.DOCS -> DocumentsList(v)
                 VTab.CANARY -> CanaryPanel(v)
@@ -102,7 +103,7 @@ fun VehicleScreen(vehicleId: Int) {
             }
         }
     }
-    adding?.let { kind -> QuickAddDialog(v, kind) { adding = null } }
+    adding?.let { kind -> QuickAddDialog(v, kind, if (kind == AddKind.FUEL) fillUp else null) { adding = null; fillUp = null } }
 }
 
 @Composable
@@ -112,9 +113,20 @@ private fun SmallAction(icon: androidx.compose.ui.graphics.vector.ImageVector, l
 }
 
 @Composable
-private fun DueList(v: GVehicle) {
+private fun DueList(v: GVehicle, onFillUp: (com.au12.glovebox.data.GFillUp) -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 96.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (v.canEdit) items(v.fillUps, key = { "fill-" + it.tripId }) { f ->
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+                Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Filled up on ${f.date}?", style = MaterialTheme.typography.titleSmall)
+                        Hint("CANary saw the tank go from ${f.from} % to ${f.to} %${f.odometer?.let { " at $it ${unitWord(v)}" } ?: ""}. No fuel record yet.")
+                    }
+                    androidx.compose.material3.TextButton(onClick = { onFillUp(f) }) { Text("Add") }
+                }
+            }
+        }
         if (v.due.isEmpty()) item { Hint("Nothing due. Reminders you add in Glovebox show up here.") }
         items(v.due, key = { it.id }) { d ->
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {

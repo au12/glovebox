@@ -77,6 +77,9 @@
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
 
+        <!-- "Mark this moment" from the drive notification. -->
+        <receiver android:name=".service.MarkReceiver" android:exported="false" />
+
         <!-- The Bluetooth link to the car's CANary device, while in the car or while its pages are open. -->
         <service
             android:name=".service.CanaryLinkService"

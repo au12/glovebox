@@ -417,6 +417,12 @@ namespace CarCareTracker.Canary
         public string? EndReason { get; set; }
         /// <summary>The car's own self-test results, when they were read on this drive.</summary>
         public List<CanarySelfTest> SelfTests { get; set; } = new();
+        /// <summary>"Mark this moment" taps during the drive.</summary>
+        public List<CanaryMark> Marks { get; set; } = new();
+        /// <summary>The tank was filled before this drive (CANary saw the fuel level jump).</summary>
+        public CanaryFillUp? FillUp { get; set; }
+        /// <summary>Trouble codes cleared from the phone app during this drive.</summary>
+        public List<string> CodesCleared { get; set; } = new();
         /// <summary>The drive was judged with a tuned engine's limits (the device's "The engine has a tune").</summary>
         public bool Tuned { get; set; }
         public bool RawDeleted { get; set; }
@@ -445,6 +451,21 @@ namespace CarCareTracker.Canary
         }
         public List<CanaryCheckResult> Checks { get; set; } = new();
         public List<CanaryCode> Codes { get; set; } = new();
+    }
+
+    /// <summary>A moment the driver marked: seconds into the drive, and an optional note.</summary>
+    public sealed class CanaryMark
+    {
+        public double T { get; set; }
+        public string Note { get; set; } = string.Empty;
+    }
+
+    /// <summary>A fill-up CANary noticed: fuel level before and after (percent), and the odometer.</summary>
+    public sealed class CanaryFillUp
+    {
+        public double From { get; set; }
+        public double To { get; set; }
+        public double? OdoKm { get; set; }
     }
 
     /// <summary>What the device said the last time it checked in.</summary>

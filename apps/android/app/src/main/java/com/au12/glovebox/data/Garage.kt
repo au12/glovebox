@@ -35,6 +35,8 @@ data class GVehicle(
     val due: List<GDue>,
     val notes: List<GNote>,
     val documents: List<GDocument>,
+    /** Fill-ups CANary noticed that have no fuel record yet: the app offers to add them. */
+    val fillUps: List<GFillUp> = emptyList(),
 ) {
     val name: String get() = listOf(if (year > 0) year.toString() else "", make, model).filter { it.isNotBlank() }.joinToString(" ").ifBlank { "Vehicle $id" }
     /** Past due, very urgent and urgent reminders: what the garage shows first. */
@@ -60,6 +62,8 @@ data class GFile(val name: String, val url: String) {
     /** Where the downloaded copy lives on the phone. */
     fun cacheName(): String = url.substringAfterLast('/').filter { it.isLetterOrDigit() || it in "._-" }.ifBlank { "file" }
 }
+
+data class GFillUp(val tripId: String, val date: String, val odometer: Int?, val from: Int, val to: Int)
 
 data class GCanaryDevice(val id: String, val name: String, val linkCode: String?, val firmware: String)
 
@@ -113,6 +117,10 @@ object GarageParser {
         },
         documents = list(o.optJSONArray("documents")) { d ->
             GDocument(d.optString("kind"), d.optInt("recordId"), d.optString("date"), d.optInt("odometer"), d.optString("description"), files(d.optJSONArray("files")))
+        },
+        fillUps = list(o.optJSONArray("fillUps")) { f ->
+            GFillUp(f.optString("tripId"), f.optString("date"), if (f.isNull("odometer") || !f.has("odometer")) null else f.optInt("odometer"),
+                f.optDouble("from").toInt(), f.optDouble("to").toInt())
         },
     )
 
