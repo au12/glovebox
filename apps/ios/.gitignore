@@ -1,0 +1,5 @@
+Glovebox.xcodeproj/
+build/
+Payload/
+*.ipa
+*.log
