@@ -37,6 +37,7 @@ namespace CarCareTracker.Controllers
         private readonly IUpgradeRecordDataAccess _upgrades;
         private readonly ITaxRecordDataAccess _taxes;
         private readonly IGasRecordDataAccess _gas;
+        private readonly CanaryRecalls _recalls;
         private readonly IApiKeyRecordDataAccess _keys;
         private readonly IVehicleLogic _vehicleLogic;
         private readonly IUserLogic _userLogic;
@@ -55,8 +56,9 @@ namespace CarCareTracker.Controllers
             IServiceRecordDataAccess service, ICollisionRecordDataAccess repairs, IUpgradeRecordDataAccess upgrades, ITaxRecordDataAccess taxes,
             IGasRecordDataAccess gas, IApiKeyRecordDataAccess keys, IVehicleLogic vehicleLogic, IUserLogic userLogic, ILoginLogic loginLogic, IConfigHelper config,
             CanaryStore canary, CanaryReportBuilder reports, CanaryCodeBook codeBook, CanaryGuide guide, ICanaryLogic canaryLogic,
-            IWebHostEnvironment env, IDataProtectionProvider protection, ILogger<AppController> logger)
+            IWebHostEnvironment env, IDataProtectionProvider protection, ILogger<AppController> logger, CanaryRecalls recalls)
         {
+            _recalls = recalls;
             _vehicles = vehicles;
             _reminders = reminders;
             _reminderHelper = reminderHelper;
@@ -371,7 +373,9 @@ namespace CarCareTracker.Controllers
                     due,
                     notes,
                     documents,
-                    fillUps = canEdit ? FillUps(v.Id, unit) : new List<object>()
+                    fillUps = canEdit ? FillUps(v.Id, unit) : new List<object>(),
+                    /* safety recalls from the last monthly check (CANary cars only) */
+                    recalls = (_canary.Enabled ? _recalls.Get(v.Id)?.Recalls : null)?.Select(r => new { campaign = r.Campaign, component = r.Component, summary = r.Summary, remedy = r.Remedy, date = r.Date, parkIt = r.ParkIt }).ToList()
                 });
             }
             var body = new { server = ServerInfo(), vehicles = garage };

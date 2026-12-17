@@ -253,6 +253,10 @@ def main():
         status, page = srv.get(f"/Canary/Trip?vehicleId={vehicle}&tripId={trip2}")
         page = page.decode() if isinstance(page, bytes) else page
         check("the drive page shows the marked moment and the fill-up", status == 200 and "rattle over bumps" in page and "Filled up before this drive" in page, str(status))
+        status, reply = srv.json("POST", "/Canary/CheckRecalls", form={"vehicleId": str(vehicle)})
+        check("a recall check answers (found, or says NHTSA couldn't be reached)", status == 200 and reply is not None and ("count" in reply), f"{status} {reply}")
+        report = srv.get(f"/Canary/Report?vehicleId={vehicle}")[1].decode("utf-8", "replace")
+        check("the report has a safety recalls section", "Safety recalls" in report and "canaryCheckRecalls" in report)
         status, page = srv.get(f"/Canary/Handoff?vehicleId={vehicle}")
         page = page.decode() if isinstance(page, bytes) else page
         check("the page for the mechanic has the code, its stored conditions and the marked moment",

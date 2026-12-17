@@ -31,11 +31,13 @@ namespace CarCareTracker.Controllers
         private readonly ILogger<CanaryController> _logger;
         private readonly IServiceRecordDataAccess _service;
         private readonly ICollisionRecordDataAccess _repairs;
+        private readonly CanaryRecalls _recalls;
 
         public CanaryController(CanaryStore store, CanaryReportBuilder reports, CanaryCodeBook codeBook, CanaryGuide guide, ICanaryLogic logic,
             IVehicleDataAccess vehicles, IUserLogic userLogic, IConfigHelper config, ILogger<CanaryController> logger,
-            IServiceRecordDataAccess service, ICollisionRecordDataAccess repairs)
+            IServiceRecordDataAccess service, ICollisionRecordDataAccess repairs, CanaryRecalls recalls)
         {
+            _recalls = recalls;
             _service = service;
             _repairs = repairs;
             _store = store;
@@ -300,7 +302,8 @@ namespace CarCareTracker.Controllers
                 OdometerUnit = _logic.OdometerUnit(vehicleId, User),
                 TripCount = trips.Count,
                 RawBytes = _store.RawBytesOnDisk(vehicleId),
-                UndatedTrips = trips.Count(x => x.Start <= 0)
+                UndatedTrips = trips.Count(x => x.Start <= 0),
+                Recalls = _recalls.Get(vehicleId)
             };
         }
 
@@ -329,6 +332,17 @@ namespace CarCareTracker.Controllers
                 .Concat(_repairs.GetCollisionRecordsByVehicleId(vehicleId).Select(r => (r.Date, r.Mileage, r.Description, Kind: "Repair")))
                 .OrderByDescending(r => r.Date).Take(12).ToList();
             return View("Handoff", model);
+        }
+
+        /// <summary>Looks the car's safety recalls up now (NHTSA). The report reloads to show them.</summary>
+        [TypeFilter(typeof(CollaboratorFilter))]
+        [HttpPost]
+        public async Task<IActionResult> CheckRecalls(int vehicleId)
+        {
+            var v = _vehicles.GetVehicleById(vehicleId);
+            var check = await _recalls.CheckAsync(vehicleId, v.Year, v.Make, v.Model, _store.GetDevice(vehicleId)?.Vin);
+            _recalls.TakeNew(vehicleId); /* seen here: no ntfy alert for these later */
+            return Reply(new Dictionary<string, object> { ["ok"] = check.Error == null, ["error"] = check.Error ?? "", ["count"] = check.Recalls.Count });
         }
 
         /// <summary>The settings dialog for a vehicle.</summary>

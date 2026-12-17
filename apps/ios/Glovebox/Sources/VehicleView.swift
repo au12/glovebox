@@ -68,6 +68,18 @@ struct VehicleView: View {
                 }
             }
         }
+        ForEach(v.recalls) { r in
+            DisclosureGroup {
+                Text(r.summary).font(.footnote)
+                if !r.remedy.isEmpty { Text("Remedy: \(r.remedy)").font(.footnote) }
+                Text("For this model and year; a dealer can tell from the VIN whether it was already done on this car.").font(.caption).foregroundStyle(.secondary)
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Label("Recall: \(r.component)", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    Text("\(r.date) · \(r.campaign)\(r.parkIt ? " · park it until repaired" : "")").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
         if v.due.isEmpty { Text("No reminders.").foregroundStyle(.secondary) }
         ForEach(v.due.sorted { $0.urgency > $1.urgency }) { d in
             VStack(alignment: .leading, spacing: 3) {

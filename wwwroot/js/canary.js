@@ -95,6 +95,13 @@ function canaryCreateKey() {
 
 /* ───── settings ───── */
 
+function canaryCheckRecalls(btn) {
+    btn.disabled = true;
+    $.post('/Canary/CheckRecalls', { vehicleId: canaryVehicle() }, function () {
+        canaryLoad();
+    }).always(function () { btn.disabled = false; });
+}
+
 function canarySettings() {
     $.get('/Canary/Settings', { vehicleId: canaryVehicle() }, function (data) {
         if (data) {

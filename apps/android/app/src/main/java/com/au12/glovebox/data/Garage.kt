@@ -37,6 +37,8 @@ data class GVehicle(
     val documents: List<GDocument>,
     /** Fill-ups CANary noticed that have no fuel record yet: the app offers to add them. */
     val fillUps: List<GFillUp> = emptyList(),
+    /** Safety recalls for the model and year (NHTSA), from Glovebox's last monthly check. */
+    val recalls: List<GRecall> = emptyList(),
 ) {
     val name: String get() = listOf(if (year > 0) year.toString() else "", make, model).filter { it.isNotBlank() }.joinToString(" ").ifBlank { "Vehicle $id" }
     /** Past due, very urgent and urgent reminders: what the garage shows first. */
@@ -62,6 +64,8 @@ data class GFile(val name: String, val url: String) {
     /** Where the downloaded copy lives on the phone. */
     fun cacheName(): String = url.substringAfterLast('/').filter { it.isLetterOrDigit() || it in "._-" }.ifBlank { "file" }
 }
+
+data class GRecall(val campaign: String, val component: String, val summary: String, val remedy: String, val date: String, val parkIt: Boolean)
 
 data class GFillUp(val tripId: String, val date: String, val odometer: Int?, val from: Int, val to: Int)
 
@@ -117,6 +121,9 @@ object GarageParser {
         },
         documents = list(o.optJSONArray("documents")) { d ->
             GDocument(d.optString("kind"), d.optInt("recordId"), d.optString("date"), d.optInt("odometer"), d.optString("description"), files(d.optJSONArray("files")))
+        },
+        recalls = list(o.optJSONArray("recalls")) { r ->
+            GRecall(r.optString("campaign"), r.optString("component"), r.optString("summary"), r.optString("remedy"), r.optString("date"), r.optBoolean("parkIt"))
         },
         fillUps = list(o.optJSONArray("fillUps")) { f ->
             GFillUp(f.optString("tripId"), f.optString("date"), if (f.isNull("odometer") || !f.has("odometer")) null else f.optInt("odometer"),

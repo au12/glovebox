@@ -133,6 +133,7 @@ builder.Services.AddSingleton(canaryStore);
 builder.Services.AddSingleton(new CarCareTracker.Canary.CanaryReportBuilder(canaryStore));
 builder.Services.AddSingleton(new CarCareTracker.Canary.CanaryCodeBook(Path.Combine(builder.Environment.WebRootPath, "defaults", "canary_dtc.json")));
 builder.Services.AddSingleton(new CarCareTracker.Canary.CanaryGuide(Path.Combine(builder.Environment.WebRootPath, "defaults", "canary_guide.json")));
+builder.Services.AddSingleton(sp => new CarCareTracker.Canary.CanaryRecalls(Path.Combine(builder.Environment.ContentRootPath, "data", "canary"), sp.GetRequiredService<IHttpClientFactory>()));
 builder.Services.AddSingleton<ICanaryLogic, CanaryLogic>();
 builder.Services.AddHostedService<CanaryWorker>();
 builder.Services.AddSignalR();

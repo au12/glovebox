@@ -23,6 +23,8 @@ namespace CarCareTracker.Models
         public long RawBytes { get; set; }
         /// <summary>Drives whose time of day is unknown because the device had not yet learned the time.</summary>
         public int UndatedTrips { get; set; }
+        /// <summary>The last recall check, if there was one.</summary>
+        public CanaryRecallCheck? Recalls { get; set; }
     }
 
     /// <summary>One drive opened from the raw-data section.</summary>

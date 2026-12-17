@@ -285,6 +285,41 @@ else
         </details>
     }
 
+    @if (connected)
+    {
+        var recalls = Model.Recalls;
+        <h3 class="cn-group">@T("Safety recalls") <small>@(recalls == null ? "not checked yet" : $"NHTSA, checked {Model.Clock.Local(recalls.CheckedAt):MMM d}")</small></h3>
+        <div class="cn-sheet" id="cnRecalls">
+            @if (recalls?.Error != null)
+            {
+                <p class="cn-note" style="padding:10px 18px;margin:0">@recalls.Error</p>
+            }
+            @if (recalls != null && recalls.Error == null && recalls.Recalls.Count == 0)
+            {
+                <p class="cn-note" style="padding:10px 18px;margin:0">No recalls for the @recalls.Year @recalls.Make @recalls.Model.</p>
+            }
+            @foreach (var r in recalls?.Recalls ?? new())
+            {
+                <details class="cn-recall">
+                    <summary><b>@r.Component</b> <small>@r.Date · @r.Campaign@(r.ParkIt ? " · " + T("park it until repaired") : "")</small></summary>
+                    <p>@r.Summary</p>
+                    @if (r.Consequence.Length > 0)
+                    {
+                        <p><b>@T("Risk"):</b> @r.Consequence</p>
+                    }
+                    @if (r.Remedy.Length > 0)
+                    {
+                        <p><b>@T("Remedy"):</b> @r.Remedy</p>
+                    }
+                </details>
+            }
+            <div class="cn-sheet-foot">
+                <button type="button" class="btn btn-outline-secondary btn-sm" onclick="canaryCheckRecalls(this)"><i class="bi bi-arrow-repeat"></i><span class="gb-btn-label">@T("Check now")</span></button>
+                <span class="cn-note" style="margin:0">@T("United States recalls for this model and year. A recall that was already repaired on this car still shows; a dealer can tell from the VIN. Checked once a month.")</span>
+            </div>
+        </div>
+    }
+
     @if (passed.Count > 0)
     {
         <h3 class="cn-group">@T("Passed") <small>@passed.Count @(passed.Count == 1 ? "check" : "checks") @span</small></h3>

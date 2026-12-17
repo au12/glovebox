@@ -42,12 +42,14 @@ namespace CarCareTracker.Logic
         private readonly IReminderRecordDataAccess _reminders;
         private readonly INtfyNotificationLogic _ntfy;
         private readonly ILogger<CanaryLogic> _logger;
+        private readonly CanaryRecalls _recalls;
 
         public CanaryLogic(CanaryStore store, CanaryReportBuilder reports, IVehicleDataAccess vehicles, IOdometerRecordDataAccess odometerRecords,
             IVehicleLogic vehicleLogic, IConfigHelper config, IEventLogic events, INtfyNotificationLogic ntfy, ILogger<CanaryLogic> logger,
-            IReminderRecordDataAccess reminders)
+            IReminderRecordDataAccess reminders, CanaryRecalls recalls)
         {
             _reminders = reminders;
+            _recalls = recalls;
             _store = store;
             _reports = reports;
             _vehicles = vehicles;
@@ -490,6 +492,7 @@ namespace CarCareTracker.Logic
                     if (garage.Count > 0 && !garage.Contains(vehicleId))
                     {
                         _store.DeleteVehicle(vehicleId);
+                        _recalls.Delete(vehicleId);
                         _logger.LogInformation($"CANary: removed the data of deleted vehicle {vehicleId}");
                         continue;
                     }
@@ -505,12 +508,39 @@ namespace CarCareTracker.Logic
                         _logger.LogInformation($"CANary: analysed {redone} drive(s) of vehicle {vehicleId} again with the current code");
                     }
                     await WeeklyDigestAsync(vehicleId);
+                    await RecallsAsync(vehicleId);
                 }
                 catch (Exception ex)
                 {
                     _logger.LogWarning($"CANary: housekeeping for vehicle {vehicleId} failed: {ex.Message}");
                 }
             }
+        }
+
+        /// <summary>Once a month, a recall check for each car with CANary (NHTSA, United States); new recalls go out with ntfy.</summary>
+        private async Task RecallsAsync(int vehicleId)
+        {
+            var device = _store.GetDevice(vehicleId);
+            if (device == null || !_recalls.Due(vehicleId))
+            {
+                return;
+            }
+            var vehicle = _vehicles.GetVehicleById(vehicleId);
+            if (vehicle == null || vehicle.Id == default)
+            {
+                return;
+            }
+            bool first = _recalls.Get(vehicleId) == null;
+            var check = await _recalls.CheckAsync(vehicleId, vehicle.Year, vehicle.Make, vehicle.Model, device.Vin);
+            var fresh = _recalls.TakeNew(vehicleId);
+            /* the first check only learns what exists; after that, a new campaign is news */
+            if (first || fresh.Count == 0 || check.Error != null || !_store.GetSettings(vehicleId).Notify)
+            {
+                return;
+            }
+            var lines = fresh.Take(3).Select(r => $"{r.Component}: {r.Summary}").ToList();
+            await _ntfy.SendVehicleAlertAsync(vehicle, $"{VehicleName(vehicle)}: {(fresh.Count == 1 ? "a new safety recall" : $"{fresh.Count} new safety recalls")}",
+                string.Join("\n", lines), fresh.Any(r => r.ParkIt) ? 5 : 4, new List<string> { "rotating_light" }, "canary");
         }
 
         /// <summary>Once a week, on the morning after the week ends, a short summary of the finished week.</summary>

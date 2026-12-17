@@ -257,3 +257,8 @@ select.cn-chip.cn-add { max-width: 220px; background-color: transparent; color: 
 .cn-frame { display: grid; grid-template-columns: max-content 1fr; gap: 3px 18px; margin: 6px 0 8px; font-size: .9rem; }
 .cn-frame dt { color: var(--gb-text-2); font-weight: 400; }
 .cn-frame dd { margin: 0; }
+
+.cn-recall { padding: 8px 18px; border-bottom: 1px solid var(--gb-line); }
+.cn-recall summary { cursor: pointer; }
+.cn-recall small { color: var(--gb-muted, #6b7380); margin-left: 6px; }
+.cn-recall p { margin: 6px 0 0; font-size: .92em; }

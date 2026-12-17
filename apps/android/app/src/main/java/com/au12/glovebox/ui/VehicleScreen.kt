@@ -128,6 +128,20 @@ private fun DueList(v: GVehicle, onFillUp: (com.au12.glovebox.data.GFillUp) -> U
             }
         }
         if (v.due.isEmpty()) item { Hint("Nothing due. Reminders you add in Glovebox show up here.") }
+        items(v.recalls, key = { "recall-" + it.campaign }) { r ->
+            var open by remember { mutableStateOf(false) }
+            Card(Modifier.clickable { open = !open }, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Recall: ${r.component}", style = MaterialTheme.typography.titleSmall)
+                    Hint("${r.date} · ${r.campaign}${if (r.parkIt) " · park it until repaired" else ""}")
+                    if (open) {
+                        Text(r.summary, style = MaterialTheme.typography.bodySmall)
+                        if (r.remedy.isNotBlank()) Text("Remedy: ${r.remedy}", style = MaterialTheme.typography.bodySmall)
+                        Hint("For this model and year; a dealer can tell from the VIN whether it was already done on this car.")
+                    }
+                }
+            }
+        }
         items(v.due, key = { it.id }) { d ->
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                 Column(Modifier.fillMaxWidth().padding(14.dp)) {

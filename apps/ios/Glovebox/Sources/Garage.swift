@@ -55,6 +55,9 @@ struct GDocument: Identifiable {
 
 struct GCanaryDevice { let id: String; let name: String; let linkCode: String?; let firmware: String }
 
+/// A safety recall for the model and year (NHTSA), from Glovebox's last check.
+struct GRecall: Identifiable { let campaign: String; let component: String; let summary: String; let remedy: String; let date: String; let parkIt: Bool; var id: String { campaign } }
+
 /// A fill-up CANary noticed that has no fuel record yet.
 struct GFillUp: Identifiable { let tripId: String; let date: String; let odometer: Int?; let from: Int; let to: Int; var id: String { tripId } }
 
@@ -75,6 +78,7 @@ struct GVehicle: Identifiable {
     let notes: [GNote]
     let documents: [GDocument]
     var fillUps: [GFillUp] = []
+    var recalls: [GRecall] = []
 
     var name: String {
         let parts = [year > 0 ? String(year) : "", make, model].filter { !$0.isEmpty }
@@ -122,6 +126,10 @@ enum GarageParser {
             fillUps: list(o["fillUps"]).map { f in
                 GFillUp(tripId: str(f["tripId"]), date: str(f["date"]), odometer: f["odometer"] is NSNumber ? int(f["odometer"]) : nil,
                         from: int(f["from"]), to: int(f["to"]))
+            },
+            recalls: list(o["recalls"]).map { r in
+                GRecall(campaign: str(r["campaign"]), component: str(r["component"]), summary: str(r["summary"]), remedy: str(r["remedy"]),
+                        date: str(r["date"]), parkIt: bool(r["parkIt"]))
             })
     }
 
