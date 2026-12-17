@@ -1,0 +1,205 @@
+package com.au12.glovebox.ui
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.DirectionsCar
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.runtime.LaunchedEffect
+import com.au12.glovebox.data.Garage
+import com.au12.glovebox.sync.SyncWorker
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.au12.glovebox.data.EventLog
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import com.au12.glovebox.data.LiveStatus
+import com.au12.glovebox.data.Settings
+import com.au12.glovebox.service.CarBtState
+import com.au12.glovebox.service.TripService
+
+class MainActivity : ComponentActivity() {
+
+    lateinit var pairing: DonglePairing
+        private set
+
+    val permissionsGranted = mutableStateOf(false)
+
+    /** A glovebox://link code the app was opened with (from the web page's "Link a phone"). */
+    val pendingLink = mutableStateOf<String?>(null)
+
+    private val permissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            refreshPermissions()
+            if (permissionsGranted.value) maybeStartService("app opened")
+        }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        pairing = DonglePairing(this)
+        pendingLink.value = intent?.dataString?.takeIf { it.startsWith("glovebox://link") }
+        refreshPermissions()
+        setContent { GloveboxTheme { Root(this) } }
+        if (!permissionsGranted.value) requestPermissions() else maybeStartService("app opened")
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        intent.dataString?.takeIf { it.startsWith("glovebox://link") }?.let { pendingLink.value = it }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshPermissions()
+    }
+
+    fun requiredPermissions(): Array<String> = buildList {
+        add(Manifest.permission.BLUETOOTH_CONNECT)
+        add(Manifest.permission.BLUETOOTH_SCAN)
+        if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+    }.toTypedArray()
+
+    fun requestPermissions() = permissionLauncher.launch(requiredPermissions())
+
+    private fun refreshPermissions() {
+        permissionsGranted.value = requiredPermissions()
+            .filter { it != Manifest.permission.POST_NOTIFICATIONS }
+            .all { ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED }
+    }
+
+    /** Opening the app only joins in if you're already in the car; it never connects at home. */
+    fun maybeStartService(reason: String) {
+        if (Settings.get(this).current.dongleMac != null && !LiveStatus.current.serviceRunning &&
+            CarBtState.anyConnected()) {
+            TripService.start(this, reason)
+        }
+    }
+}
+
+private enum class Tab(val label: String, val icon: ImageVector) {
+    GARAGE("Garage", Icons.Outlined.DirectionsCar),
+    CAR("Drive", Icons.Outlined.Speed),
+    ACTIVITY("Activity", Icons.Outlined.History),
+    SETTINGS("Settings", Icons.Outlined.Settings),
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Root(activity: MainActivity) {
+    val ctx = LocalContext.current
+    val settings by Settings.get(ctx).flow.collectAsStateWithLifecycle()
+    if (!settings.signedIn) {
+        Scaffold(containerColor = MaterialTheme.colorScheme.background) { pad ->
+            Box(Modifier.fillMaxSize().padding(pad)) { SignInScreen(scannedLink = activity.pendingLink.value) }
+        }
+        return
+    }
+    LaunchedEffect(Unit) { SyncWorker.now(ctx); SyncWorker.schedulePeriodic(ctx) }
+    var tab by rememberSaveable { mutableStateOf(Tab.GARAGE) }
+    var vehicleId by rememberSaveable { mutableStateOf<Int?>(null) }
+    var webPage by rememberSaveable { mutableStateOf<String?>(null) }
+    val garage by Garage.get(ctx).flow.collectAsStateWithLifecycle()
+    val open = vehicleId?.let { garage.vehicle(it) }
+    BackHandler(enabled = webPage == null && tab == Tab.GARAGE && vehicleId != null) { vehicleId = null }
+    BackHandler(enabled = webPage == null && tab != Tab.GARAGE) { tab = Tab.GARAGE }
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            TopAppBar(
+                navigationIcon = {
+                    if (webPage != null || (tab == Tab.GARAGE && vehicleId != null)) {
+                        IconButton(onClick = { if (webPage != null) webPage = null else vehicleId = null }) {
+                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back")
+                        }
+                    }
+                },
+                title = {
+                    when {
+                        webPage != null -> Text("Glovebox")
+                        tab == Tab.GARAGE && open != null -> Column {
+                            Text(open.name, style = MaterialTheme.typography.titleLarge)
+                            if (open.plate.isNotBlank()) Text(open.plate, style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        tab == Tab.CAR -> Column {
+                            Text("Drive", style = MaterialTheme.typography.titleLarge)
+                            if (settings.vehicleName.isNotBlank()) {
+                                Text(settings.vehicleName, style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        else -> Text(tab.label)
+                    }
+                },
+                actions = {
+                    if (tab == Tab.ACTIVITY && webPage == null) {
+                        IconButton(onClick = { shareLog(ctx) }) { Icon(Icons.Outlined.Share, "Share log") }
+                        IconButton(onClick = { EventLog.clear() }) { Icon(Icons.Outlined.DeleteSweep, "Clear log") }
+                    }
+                    if (tab == Tab.GARAGE && webPage == null) {
+                        IconButton(onClick = { webPage = if (open != null) "/Vehicle/Index?vehicleId=${open.id}" else "/" }) {
+                            Icon(Icons.Outlined.Language, "Open the full page")
+                        }
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+            )
+        },
+        bottomBar = {
+            if (webPage == null) NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+                Tab.entries.forEach { t ->
+                    NavigationBarItem(
+                        selected = tab == t, onClick = { if (tab == t && t == Tab.GARAGE) vehicleId = null; tab = t },
+                        icon = { Icon(t.icon, null) }, label = { Text(t.label) },
+                    )
+                }
+            }
+        },
+    ) { pad ->
+        Box(Modifier.fillMaxSize().padding(pad)) {
+            val page = webPage
+            when {
+                page != null -> WebScreen(page) { webPage = null }
+                tab == Tab.GARAGE && vehicleId != null -> VehicleScreen(vehicleId!!)
+                tab == Tab.GARAGE -> GarageScreen { vehicleId = it.id }
+                tab == Tab.CAR -> DashboardScreen(activity, onOpenSettings = { tab = Tab.SETTINGS })
+                tab == Tab.ACTIVITY -> ActivityScreen()
+                else -> SettingsScreen(activity)
+            }
+        }
+    }
+}

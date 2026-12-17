@@ -20,6 +20,7 @@ The plan for the phone apps and everything around them, with every decision Adam
 - **Contributions add no workflows of their own.** CI runs only for releases, so a contributor's test harness becomes a step in `build.yml`'s Build and test job instead (as with `tools/odometer-regression`, from #10).
 - **LiteDB dates are stored the way upstream stores them.** A change to how dates are written (a custom mapper, UTC midnight) makes records show a day early in upstream LubeLogger on servers west of UTC. That is why #11 was not merged; any fix for dates after a server time zone change has to keep upstream able to read new records.
 - **Server-sent alerts use ntfy.** The phone apps will add their own notifications for what they see; there is no push relay.
+- **Android app (`apps/android`)** began as OdoSync `main` 0.1.2, package renamed. Its Bluetooth, trip and upload code is OdoSync's and must keep OdoSync's behaviour (see the parity list in the plan). versionCode comes from `VERSION` (major·1,000,000 + minor·1,000 + patch). Signing secrets: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
 - **Phone apps:** `apps/ios` and `apps/android`, ID `com.au12.glovebox`, the repo's one version, packages attached to the one release. Native core (garage, what's due, reminders, quick add, notes and documents offline, CANary, the dongle link); the rest opens the web page inside the app until later releases. They replace OdoSync and must cover everything it does.
 
 ## Releases

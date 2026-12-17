@@ -8,6 +8,23 @@ app, already signed in. The Android app replaces OdoSync.
 
 Nothing here changes a server that no phone uses.
 
+## The Android app so far
+
+`apps/android` started as a copy of OdoSync (its `main` branch, 0.1.2), renamed to `com.au12.glovebox`,
+so everything OdoSync does carries over unchanged: the dash odometer over Bluetooth LE from a Veepeak
+or other ELM327 dongle, connecting only once the phone joins the car's Bluetooth, letting go of the
+dongle when you leave, no Wi-Fi or sound in the car, the trip notifications and the activity log.
+On top of that it has a **Garage** tab (every car, what's due, notes, documents kept offline, quick
+add for fuel, odometer and service, the CANary report) and opens any other page of the web app,
+signed in. Records added offline wait on the phone and go at the next sync.
+
+Not in it yet: scanning the link code with the camera (paste the link instead, or open it on the
+phone), the CANary dongle's Bluetooth link, and running CANary's checks on the phone with an ELM327.
+It has only been tested in CI and on a computer, never on a phone in a car.
+
+Tests: `./gradlew :app:testDebugUnitTest :app:lintDebug` in `apps/android`. The screen tests use
+Robolectric, which downloads an Android runtime on first use.
+
 ## Signing a phone in
 
 - **With a user name and password:** enter the server's address and your sign-in in the app. On a
