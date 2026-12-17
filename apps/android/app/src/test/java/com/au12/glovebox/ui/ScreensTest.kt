@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.test.core.app.ActivityScenario
 import com.au12.glovebox.data.DongleState
 import com.au12.glovebox.data.EventLog
+import com.au12.glovebox.data.Garage
 import com.au12.glovebox.data.LiveStatus
 import com.au12.glovebox.data.Settings
 import com.au12.glovebox.data.Status
@@ -64,6 +65,8 @@ class ScreensTest {
                             """[{"id":1,"year":2016,"make":"BMW","model":"435i xDrive Gran Coupe","licensePlate":""},""" +
                                 """{"id":2,"year":2018,"make":"Volkswagen","model":"Tiguan","licensePlate":""}]"""
                         path.startsWith("/api/vehicle/odometerrecords/latest") -> "61207"
+                        path.startsWith("/api/app/sync") -> SYNC
+                        path.startsWith("/api/app/canary") -> CANARY
                         else -> "[]"
                     }.toByteArray()
                     c.getOutputStream().apply {
@@ -97,6 +100,7 @@ class ScreensTest {
             putString("odoSource", "KOMBI")
             putStringSet("carBtMacs", setOf("54:2B:57:0C:44:10"))
         }
+        Garage.get(app).store(SYNC)
         val trips = TripStore.get(app)
         trips.recordReading(98_502, "KOMBI")
         trips.markUploaded(98_502, Settings.get(app).current.toUploadValue(98_502))
@@ -130,20 +134,33 @@ class ScreensTest {
         server.close()
     }
 
-    @Test fun dashboardLight() = shoot("dashboard-light")
+    @Test fun garageLight() = shoot("garage-light", waitFor = "Oil service (counted by the car)")
 
-    @Test @Config(qualifiers = "+night") fun dashboardDark() = shoot("dashboard-dark")
+    @Test @Config(qualifiers = "+night") fun garageDark() = shoot("garage-dark", waitFor = "Registration")
+
+    @Test fun vehicle() = shoot("vehicle", open = "2016 BMW 435i xDrive Gran Coupe", waitFor = "Due")
+
+    @Test fun canary() = shoot("canary", open = "2016 BMW 435i xDrive Gran Coupe", tab = "CANary", waitFor = "Worth a look")
+
+    @Test fun dashboardLight() = shoot("dashboard-light", tab = "Drive")
+
+    @Test @Config(qualifiers = "+night") fun dashboardDark() = shoot("dashboard-dark", tab = "Drive")
 
     @Test fun activity() = shoot("activity", tab = "Activity")
 
-    @Test fun settings() = shoot("settings", tab = "Settings", waitFor = "Connected · 2 vehicles")
+    @Test fun settings() = shoot("settings", tab = "Settings", waitFor = "Signed in")
 
     @Test @Config(qualifiers = "+night")
-    fun settingsDark() = shoot("settings-dark", tab = "Settings", waitFor = "Connected · 2 vehicles")
+    fun settingsDark() = shoot("settings-dark", tab = "Settings", waitFor = "Signed in")
 
-    private fun shoot(name: String, tab: String? = null, waitFor: String? = null) {
+    private fun shoot(name: String, tab: String? = null, waitFor: String? = null, open: String? = null) {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             compose.waitForIdle()
+            if (open != null) {
+                compose.waitUntil(10_000) { compose.onAllNodes(hasText(open)).fetchSemanticsNodes().isNotEmpty() }
+                compose.onAllNodesWithText(open)[0].performClick()
+                compose.waitForIdle()
+            }
             if (tab != null) compose.onAllNodesWithText(tab)[0].performClick()
             if (waitFor != null) compose.waitUntil(10_000) {
                 compose.onAllNodes(hasText(waitFor)).fetchSemanticsNodes().isNotEmpty()
@@ -159,8 +176,32 @@ class ScreensTest {
             }
             if (System.getProperty("screenshots.record") == "true") {
                 val dir = File(System.getProperty("screenshots.dir") ?: "build/screenshots").apply { mkdirs() }
-                File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                File(dir, "android-$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
             }
         }
+    }
+
+    companion object {
+        /** Made-up data in the shape Glovebox's /api/app/sync returns. */
+        val SYNC = """{"version":"3f2a9c01aa77b0de","server":{"glovebox":"0.5.0","canary":true},"vehicles":[
+          {"id":1,"year":2016,"make":"BMW","model":"435i xDrive Gran Coupe","plate":"","image":null,"odometer":61207,"odometerUnit":"mi",
+           "usesHours":false,"canEdit":true,"canary":true,
+           "due":[{"id":2,"description":"Registration","urgency":"PastDue","dueDate":"2026-12-01","dueOdometer":null,"dueDays":-16,"dueDistance":0,"notes":""},
+                  {"id":4,"description":"Oil service (counted by the car)","urgency":"Urgent","dueDate":null,"dueOdometer":63195,"dueDays":0,"dueDistance":1988,"notes":""},
+                  {"id":5,"description":"Brake fluid","urgency":"NotUrgent","dueDate":"2027-06-01","dueOdometer":null,"dueDays":166,"dueDistance":0,"notes":""}],
+           "notes":[{"id":7,"title":"Tire sizes","text":"Front 225/40R19, rear 255/35R19","pinned":true,"files":[]}],
+           "documents":[{"kind":"service","recordId":12,"date":"2026-11-03","odometer":60900,"description":"Brake pads","files":[{"name":"invoice.pdf","url":"/documents/9f_invoice.pdf"}]}]},
+          {"id":2,"year":2018,"make":"Volkswagen","model":"Tiguan","plate":"","image":null,"odometer":48120,"odometerUnit":"mi",
+           "usesHours":false,"canEdit":true,"canary":false,
+           "due":[{"id":9,"description":"Tire rotation","urgency":"NotUrgent","dueDate":null,"dueOdometer":50000,"dueDays":0,"dueDistance":1880,"notes":""}],
+           "notes":[],"documents":[]}]}"""
+
+        val CANARY = """{"ok":true,"week":"2026-12-14","worst":"advisory","stats":{"drives":9,"distance":"212 mi","duration":"5 h 40 min","economy":"24.1 mpg"},
+          "tuned":false,"findings":[{"id":"timing_one_cylinder","title":"Ignition timing","headline":"One cylinder pulls timing","severity":"advisory",
+          "value":"4.5°","sentence":"Cylinder 4 pulled up to 4.5° more timing than the others under load.","change":"new","drives":9,"drivesFlagged":2,
+          "detail":"","causes":["A worn spark plug or coil","Carbon build-up"],"first":["Swap the coil with a neighbouring cylinder"],"urgency":"soon","urgencyText":"Within a few weeks."}],
+          "passed":[{"id":"misfires","title":"Misfires","sentence":"None."}],"waiting":[],"codes":[],
+          "selfTests":[{"name":"Catalytic converter, bank 1","value":0.71,"min":0,"max":0.75,"unit":"","passed":true,"close":true}],
+          "device":{"name":"CANary","seen":"2026-12-17T07:40:00","service":[{"item":"oil","name":"Oil service","distance":"1,988 mi","km":3200,"days":null}]}}"""
     }
 }

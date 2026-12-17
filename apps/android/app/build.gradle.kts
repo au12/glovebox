@@ -66,7 +66,7 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
-            it.systemProperty("screenshots.dir", rootProject.file("docs/screenshots").absolutePath)
+            it.systemProperty("screenshots.dir", rootProject.file("../../docs/screenshots").absolutePath)
             // ./gradlew :app:testDebugUnitTest -PrecordScreenshots  -> refresh docs/screenshots/*.png
             it.systemProperty("screenshots.record", project.hasProperty("recordScreenshots").toString())
         }

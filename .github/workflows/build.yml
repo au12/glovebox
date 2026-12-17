@@ -179,7 +179,8 @@ jobs:
             echo "::warning::No ANDROID_KEYSTORE_BASE64 secret, so this APK is signed with a throwaway debug key and can't update an installed copy."
           fi
       - name: Tests and lint
-        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug
+        # -PrecordScreenshots also saves every screen as docs/screenshots/android-*.png (in the artifact).
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug -PrecordScreenshots
       - name: Build
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -196,6 +197,7 @@ jobs:
           path: |
             apps/android/Glovebox-*.apk
             apps/android/app/build/reports/
+            docs/screenshots/android-*.png
           if-no-files-found: warn
           retention-days: 30
 
