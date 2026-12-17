@@ -11,6 +11,7 @@ namespace CarCareTracker.Models
         public CanaryWeek Week { get; set; } = new();
         public CanaryFormat Format { get; set; } = new(true);
         public CanaryCodeBook CodeBook { get; set; } = new(string.Empty);
+        public CanaryGuide Guide { get; set; } = new(string.Empty);
         public CanaryClock Clock { get; set; } = new(0);
         /// <summary>Whether this server asks for a login, and so whether the device needs an API key.</summary>
         public bool AuthEnabled { get; set; }
@@ -32,6 +33,7 @@ namespace CarCareTracker.Models
         public CanaryProfile? Profile { get; set; }
         public CanaryFormat Format { get; set; } = new(true);
         public CanaryCodeBook CodeBook { get; set; } = new(string.Empty);
+        public CanaryGuide Guide { get; set; } = new(string.Empty);
         public DateTime When { get; set; }
         public bool HasRaw { get; set; }
         public bool CanEdit { get; set; }

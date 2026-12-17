@@ -1,0 +1,25 @@
+@model CarCareTracker.Canary.CanaryGuide.Reading
+@* "What does this mean?" for one reading of one drive. Shown in a dialog by canaryExplain(). *@
+<div class="cn-explain">
+    @if (!string.IsNullOrEmpty(Model.What)) { <p>@Model.What</p> }
+    @if (!string.IsNullOrEmpty(Model.NormalText)) { <p class="cn-explain-muted">@Model.NormalText @Model.Note</p> }
+    @if (!string.IsNullOrEmpty(Model.VerdictText)) { <p class="cn-explain-verdict cn-v-@Model.Verdict">@Model.VerdictText</p> }
+    @if (!string.IsNullOrEmpty(Model.Urgency)) { <p class="cn-explain-urgent">@Model.Urgency</p> }
+    @if (!string.IsNullOrEmpty(Model.Means)) { <p>@Model.Means</p> }
+    @if (Model.Causes.Count > 0)
+    {
+        <div class="cn-causes-title">Likely causes, most common first</div>
+        <ul class="cn-causes">@foreach (var c in Model.Causes) { <li>@c</li> }</ul>
+    }
+    @if (Model.Check.Count > 0)
+    {
+        <div class="cn-causes-title">What to check first</div>
+        <ol class="cn-steps">@foreach (var c in Model.Check) { <li>@c</li> }</ol>
+    }
+    @if (Model.Watch.Count > 0)
+    {
+        <div class="cn-causes-title">What a problem would look like</div>
+        <ul class="cn-causes">@foreach (var c in Model.Watch) { <li>@c</li> }</ul>
+    }
+    @if (!string.IsNullOrEmpty(Model.Extra)) { <p class="cn-explain-muted">@Model.Extra</p> }
+</div>

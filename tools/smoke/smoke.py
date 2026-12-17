@@ -9,7 +9,8 @@ What it checks:
   - the app starts and reports the version from the VERSION file
   - CANary is off on a new server: no tab, no scripts, /api/canary answers 404, nothing on disk
   - the switch turns it on; a device can check in, the odometer is recorded, and a recorded drive
-    (the self-test fixture) uploads in pieces and is analysed into a report
+    (the self-test fixture) uploads in pieces and is analysed into a report that says what to check
+    first, and whose readings are explained on request
   - switching it off hides everything again and keeps the files
   - a backup carries CANary's files and a restore brings them back
   - a server that already holds CANary data starts with the switch on (the upgrade path)
@@ -186,6 +187,13 @@ def main():
         check("the analysis reached verdicts for the drive", len(checks) > 5, f"{len(checks)} checks")
         status, body = srv.get(f"/Canary/Report?vehicleId={vehicle}")
         check("the weekly report page renders", status == 200 and b"cn-" in body, str(status))
+        status, body = srv.get(f"/Canary/Explain?vehicleId={vehicle}&tripId={trip}&signal=coolant_temp")
+        text = body.decode("utf-8", "replace")
+        check("\"What does this mean?\" explains a reading against the drive", status == 200 and "coolant" in text.lower() and "On this drive" in text, f"{status} {text[:120]}")
+        status, body = srv.get(f"/Canary/Explain?vehicleId={vehicle}&tripId={trip}&signal=no_such_reading")
+        check("an unknown reading gets the guide's general answer", status == 200 and "cn-explain" in body.decode("utf-8", "replace"))
+        report = srv.get(f"/Canary/Report?vehicleId={vehicle}")[1].decode("utf-8", "replace")
+        check("findings in the report say what to check first", "What to check first" in report)
         status, reply = srv.json("GET", f"/api/canary/trips/{trip}/status?vehicleId={vehicle}")
         check("uploading the same drive again is recognised as complete", status == 200 and reply and reply.get("complete") is True, f"{status} {reply}")
 

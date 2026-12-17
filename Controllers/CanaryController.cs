@@ -23,18 +23,20 @@ namespace CarCareTracker.Controllers
         private readonly CanaryStore _store;
         private readonly CanaryReportBuilder _reports;
         private readonly CanaryCodeBook _codeBook;
+        private readonly CanaryGuide _guide;
         private readonly ICanaryLogic _logic;
         private readonly IVehicleDataAccess _vehicles;
         private readonly IUserLogic _userLogic;
         private readonly IConfigHelper _config;
         private readonly ILogger<CanaryController> _logger;
 
-        public CanaryController(CanaryStore store, CanaryReportBuilder reports, CanaryCodeBook codeBook, ICanaryLogic logic,
+        public CanaryController(CanaryStore store, CanaryReportBuilder reports, CanaryCodeBook codeBook, CanaryGuide guide, ICanaryLogic logic,
             IVehicleDataAccess vehicles, IUserLogic userLogic, IConfigHelper config, ILogger<CanaryController> logger)
         {
             _store = store;
             _reports = reports;
             _codeBook = codeBook;
+            _guide = guide;
             _logic = logic;
             _vehicles = vehicles;
             _userLogic = userLogic;
@@ -285,6 +287,7 @@ namespace CarCareTracker.Controllers
                 Settings = _store.GetSettings(vehicleId),
                 Format = FormatFor(vehicleId),
                 CodeBook = _codeBook,
+                Guide = _guide,
                 Clock = _reports.ClockFor(vehicleId),
                 AuthEnabled = _config.GetServerAuthEnabled(),
                 ServerUrl = $"{Request.Scheme}://{Request.Host}{Request.PathBase}",
@@ -335,11 +338,30 @@ namespace CarCareTracker.Controllers
                 Profile = _store.ProfileFor(vehicleId, trip.ProfileUsed.Length > 0 ? trip.ProfileUsed : trip.ProfileHash),
                 Format = FormatFor(vehicleId),
                 CodeBook = _codeBook,
+                Guide = _guide,
                 When = _reports.ClockFor(vehicleId).TripTime(trip),
                 HasRaw = _store.HasRaw(vehicleId, tripId),
                 CanEdit = CanEdit(vehicleId)
             };
             return PartialView("_Trip", model);
+        }
+
+        /// <summary>"What does this mean?" for one reading of one drive.</summary>
+        [TypeFilter(typeof(CollaboratorFilter))]
+        [HttpGet]
+        public IActionResult Explain(int vehicleId, string tripId, string signal)
+        {
+            var trip = _store.GetTrip(vehicleId, tripId);
+            if (trip == null || string.IsNullOrEmpty(signal) || signal.Length > 64)
+            {
+                return NotFound();
+            }
+            var profile = _store.ProfileFor(vehicleId, trip.ProfileUsed.Length > 0 ? trip.ProfileUsed : trip.ProfileHash);
+            var def = profile?.Signals.FirstOrDefault(x => x.Id == signal);
+            trip.Signals.TryGetValue(signal, out var stats);
+            bool? warm = trip.Signals.TryGetValue("coolant_temp", out var coolant) && coolant.N > 0 ? coolant.Max >= 70 : null;
+            var explained = _guide.Explain(signal, def?.Name ?? stats?.Name ?? signal, def?.Unit ?? stats?.Unit, def?.Dec ?? 1, stats, warm, FormatFor(vehicleId));
+            return PartialView("_Explain", explained);
         }
 
         /// <summary>Chart data for a drive, read from its raw log and reduced to a few hundred points per signal.</summary>

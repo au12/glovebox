@@ -227,3 +227,19 @@ select.cn-chip.cn-add { max-width: 220px; background-color: transparent; color: 
     .cn-fold > .cn-sheet { display: block !important; }
     .cn-zone, .cn-lamp, .cn-trend circle, .cn-verdict::before, .cn-needle, .cn-pill, .cn-tag { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
+
+/* "What does this mean?" */
+.cn-what { width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--gb-line); background: transparent; color: var(--gb-text-2);
+    font: 600 12px/1 inherit; padding: 0; margin-left: 6px; vertical-align: 1px; cursor: pointer; }
+.cn-what:hover, .cn-what:focus-visible { color: var(--gb-text); border-color: var(--gb-text-2); }
+.cn-steps { margin: 0 0 8px; padding-left: 20px; }
+.cn-steps li { margin: 2px 0; }
+.cn-urgency { font-weight: 600; margin: 6px 0; }
+.cn-u-now { color: #c0392b; }
+.cn-explain { text-align: left; font-size: .95rem; line-height: 1.5; }
+.cn-explain p { margin: 0 0 .6rem; }
+.cn-explain-muted { color: var(--gb-text-2); }
+.cn-explain-verdict { font-weight: 600; }
+.cn-explain-verdict.cn-v-high, .cn-explain-verdict.cn-v-low { color: #b9600a; }
+.cn-explain-urgent { color: #c0392b; font-weight: 600; }
+.cn-explain-pop .swal2-title { font-size: 1.25rem; text-align: left; }

@@ -125,6 +125,20 @@ the server's time zone (the `TZ` variable of the container). If the server runs 
 the device was set to is used instead. A drive recorded before the device ever learned the time
 is filed under the day it was uploaded.
 
+## "What does this mean?"
+
+The explanations come from CANary's guide (`knowledge/` in the CANary repository), copied here as
+`wwwroot/defaults/canary_guide.json` and read by `Logic/Canary/CanaryGuide.cs`, a port of the
+guide's `guide.js`. It covers about a hundred readings, every check and the common trouble codes:
+
+- **Findings** end with what to check first and how soon (now, in the next few weeks, or just watch).
+- **Trouble codes** the guide knows show their likely causes, most common first, and what to check.
+- **Readings in a drive** have a **?** beside their chart. The explanation compares the drive's
+  highest, lowest or average figure, whichever the guide says matters, with the usual range, and
+  does not judge a range that only applies to a warm engine when the engine never got warm.
+
+When the guide changes in CANary, copy `knowledge/guide.json` over `canary_guide.json`.
+
 ## Odometer
 
 Every check-in carries the odometer in kilometres. Glovebox converts it to the unit the vehicle's

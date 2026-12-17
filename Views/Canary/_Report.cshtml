@@ -148,7 +148,7 @@ else
                             }
                         </p>
                         <details class="cn-why">
-                            <summary><i class="bi bi-chevron-right"></i>What it means and common causes</summary>
+                            <summary><i class="bi bi-chevron-right"></i>What does this mean?</summary>
                             @if (!string.IsNullOrEmpty(c.Check.Detail(c.Low)))
                             {
                                 <p>@c.Check.Detail(c.Low)</p>
@@ -162,6 +162,16 @@ else
                                         <li>@cause</li>
                                     }
                                 </ul>
+                            }
+                            @{ var steps = Model.Guide.Check(c.Check.Id, Model.Format); }
+                            @if (steps.First.Count > 0)
+                            {
+                                <div class="cn-causes-title">What to check first</div>
+                                <ol class="cn-steps">@foreach (var step in steps.First) { <li>@step</li> }</ol>
+                            }
+                            @if (!string.IsNullOrEmpty(steps.UrgencyText))
+                            {
+                                <p class="cn-urgency cn-u-@steps.Urgency">@steps.UrgencyText</p>
                             }
                             @if (Model.CanEdit)
                             {
@@ -181,10 +191,33 @@ else
             @foreach (var code in week.Codes)
             {
                 var meaning = Model.CodeBook.Describe(code.Code.Code);
+                var codeSteps = Model.Guide.Code(code.Code.Code, Model.Format);
                 <div class="cn-code">
                     @CanaryHtml.Lamp(code.Severity)
                     <div class="cn-code-id">@code.Code.Code</div>
-                    <div class="cn-code-what">@meaning.Text @if (code.New) {<span class="cn-tag">New</span>}<span>@Model.CodeBook.Note(code.Code) Present on @Drives(code.Drives), last @Day(code.Last).</span></div>
+                    <div class="cn-code-what">@meaning.Text @if (code.New) {<span class="cn-tag">New</span>}<span>@Model.CodeBook.Note(code.Code) Present on @Drives(code.Drives), last @Day(code.Last).</span>
+                        @if (codeSteps.Any)
+                        {
+                            <details class="cn-why">
+                                <summary><i class="bi bi-chevron-right"></i>What does this mean?</summary>
+                                @if (codeSteps.Causes.Count > 0)
+                                {
+                                    <div class="cn-causes-title">Likely causes, most common first</div>
+                                    <ul class="cn-causes">@foreach (var cause in codeSteps.Causes) { <li>@cause</li> }</ul>
+                                }
+                                @if (codeSteps.First.Count > 0)
+                                {
+                                    <div class="cn-causes-title">What to check first</div>
+                                    <ol class="cn-steps">@foreach (var step in codeSteps.First) { <li>@step</li> }</ol>
+                                }
+                                @if (!string.IsNullOrEmpty(codeSteps.UrgencyText)) { <p class="cn-urgency cn-u-@codeSteps.Urgency">@codeSteps.UrgencyText</p> }
+                            </details>
+                        }
+                        else if (!meaning.Exact && !string.IsNullOrEmpty(codeSteps.Fallback))
+                        {
+                            <span>@codeSteps.Fallback</span>
+                        }
+                    </div>
                     <span class="cn-pill cn-@(code.Code.Kind == "pending" ? "adv" : "warn")">@(code.Code.Kind == "pending" ? "Pending" : code.Code.Kind == "permanent" ? "Permanent" : "Stored")</span>
                 </div>
             }

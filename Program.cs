@@ -132,6 +132,7 @@ var canaryStore = new CarCareTracker.Canary.CanaryStore(Path.Combine(builder.Env
 builder.Services.AddSingleton(canaryStore);
 builder.Services.AddSingleton(new CarCareTracker.Canary.CanaryReportBuilder(canaryStore));
 builder.Services.AddSingleton(new CarCareTracker.Canary.CanaryCodeBook(Path.Combine(builder.Environment.WebRootPath, "defaults", "canary_dtc.json")));
+builder.Services.AddSingleton(new CarCareTracker.Canary.CanaryGuide(Path.Combine(builder.Environment.WebRootPath, "defaults", "canary_guide.json")));
 builder.Services.AddSingleton<ICanaryLogic, CanaryLogic>();
 builder.Services.AddHostedService<CanaryWorker>();
 builder.Services.AddSignalR();

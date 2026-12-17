@@ -265,6 +265,16 @@ function canaryChips() {
     }
 }
 
+/* "What does this mean?" for one reading of the open drive, explained against that drive's figures. */
+function canaryExplain(signal) {
+    $.get('/Canary/Explain', { vehicleId: canaryVehicle(), tripId: canaryState.tripId, signal: signal }, function (html) {
+        var name = (canaryState.signals.filter(function (s) { return s.id === signal; })[0] || {}).name || signal;
+        Swal.fire({ title: name, html: html, showConfirmButton: false, showCloseButton: true, width: 560, customClass: { popup: 'cn-explain-pop' } });
+    }).fail(function () {
+        errorToast('That reading could not be explained.');
+    });
+}
+
 function canaryLoadSeries() {
     var box = document.getElementById('cnCharts');
     if (!box) {
@@ -367,7 +377,9 @@ function canaryDraw() {
         }
         var summary = flat ? canaryNumber(mn, s.dec) + unitOf(s) + ' throughout' : canaryNumber(mn, s.dec) + ' to ' + canaryNumber(mx, s.dec) + unitOf(s);
         var height = H + (axis ? 18 : 0);
-        return '<div class="cn-chart"><div class="cn-chart-head"><span>' + canaryEscape(s.name) + '</span><small data-sum="' + canaryEscape(summary) + '">' + canaryEscape(summary) + '</small></div>'
+        return '<div class="cn-chart"><div class="cn-chart-head"><span>' + canaryEscape(s.name)
+            + ' <button type="button" class="cn-what hideOnPrint" onclick="canaryExplain(\'' + canaryEscape(s.id) + '\')" aria-label="What does ' + canaryEscape(s.name) + ' mean?" title="What does this mean?">?</button></span>'
+            + '<small data-sum="' + canaryEscape(summary) + '">' + canaryEscape(summary) + '</small></div>'
             + '<svg viewBox="0 0 ' + W + ' ' + height + '" style="height:' + height + 'px" role="img" aria-label="' + canaryEscape(s.name + ' over the drive, ' + summary) + '">'
             + grid + '<path class="cn-band" d="' + band + '"/><path class="cn-line" d="' + line + '"/>'
             + '<line class="cn-cross" y1="' + top + '" y2="' + (H - bot) + '" x1="0" x2="0" visibility="hidden"/>' + axis + '</svg></div>';

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added
+- **"What does this mean?" in the CANary section.** Every finding now ends with what to check first and how soon, every trouble code the guide knows gets its likely causes and first steps, and a **?** beside each chart in a drive explains that reading against the drive: what it measures, what is normal, how this drive compares, the likely causes with the most common first, and what to check first. Figures follow your units. It comes from CANary's guide, works offline and gives the same answer every time.
+
 ### Fixed
 - **Attachment exports no longer double the file extension** (`receipt.pdf.pdf`). Thanks to @vegasit (#9).
 - **Backdated service, repair and fuel records add the right odometer reading.** An automatically added reading used to start from the highest mileage ever recorded, so a record entered after a later one showed negative distance and the next interval was counted twice. It now starts from the reading before it in date order and splits the interval it lands in, leaving hand-adjusted starting points alone. Thanks to @vegasit (#10).
