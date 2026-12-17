@@ -748,6 +748,40 @@ function copyApiKey(elem) {
     Swal.showValidationMessage(`API Key Copied to Clipboard`);
 }
 
+/* Glovebox phone app: a token of its own for this phone, shown once as a QR code the app scans. */
+function linkPhone() {
+    hideUserApiKeyModal();
+    Swal.fire({
+        title: 'Link a phone',
+        text: 'Name it so you can tell it apart in this list, and sign it out here if it is lost.',
+        input: 'text',
+        inputValue: '',
+        inputPlaceholder: "Adam's Pixel",
+        inputAttributes: { maxlength: 40 },
+        confirmButtonText: 'Show the code',
+        showCancelButton: true,
+        inputValidator: function (v) { return v && v.trim().length ? null : 'Give the phone a name'; }
+    }).then(function (r) {
+        if (!r.isConfirmed) { showUserApiKeyModal(); return; }
+        $.post('/App/Link', { device: r.value.trim() }, function (data) {
+            if (!data.ok) { errorToast(data.error || genericErrorMessage()); showUserApiKeyModal(); return; }
+            let qr = qrcode(0, 'M');
+            qr.addData(data.link);
+            qr.make();
+            let esc = function (t) { return $('<div>').text(t).html(); };
+            Swal.fire({
+                title: 'Scan this with the Glovebox app',
+                html: `<div class='qr-container'>${qr.createSvgTag(5, 8)}</div>
+                       <p class='text-start small mt-3'>In the app, choose <b>Scan a code from Settings</b>. Or enter these by hand:</p>
+                       <p class='text-start small mb-1'>Server: <code>${esc(data.server)}</code></p>
+                       <p class='text-start small'>Token: <code>${esc(data.token)}</code></p>
+                       <p class='text-start small text-muted'>This code is shown once. Anyone with it can use Glovebox as you, so don't share it.</p>`,
+                confirmButtonText: 'Done'
+            }).then(function () { showUserApiKeyModal(); });
+        });
+    });
+}
+
 function deleteApiKey(keyId) {
     $.post('/Home/DeleteAPIKeyForUser', { keyId: keyId }, function (data) {
         if (data.success) {

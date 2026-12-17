@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Ground work for the phone apps.** A phone signs in with its own token (listed with your API keys, so a lost phone is signed out there), or is linked from **API Keys > Link a phone** with a QR code, which works with OpenID too. New routes give the apps everything to keep offline in one call, the CANary report as data, the guide, and a way to open the web pages already signed in. See [docs/apps.md](docs/apps.md).
+
 ## v0.4.0 — 2026-12-17
 
 The CANary section explains itself and shows what the car says about itself: what every finding and reading means and what to check first, the car's own self-test results, the conditions saved with a fault, battery health, and on cars that count down to their next service, a reminder that follows the car. Two community fixes land too. Pair it with CANary 0.2.0 on the device; nothing changes if CANary is off.

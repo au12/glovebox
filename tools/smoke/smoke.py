@@ -234,6 +234,37 @@ def main():
         status, reply = srv.json("GET", f"/api/canary/trips/{trip}/status?vehicleId={vehicle}")
         check("uploading the same drive again is recognised as complete", status == 200 and reply and reply.get("complete") is True, f"{status} {reply}")
 
+        print("Phone app API")
+        status, reply = srv.json("POST", "/api/app/signin", body=json.dumps({"device": "Smoke phone"}).encode(), headers={"Content-Type": "application/json"})
+        token = (reply or {}).get("token") or ""
+        check("a phone can sign in and gets a token of its own", status == 200 and reply.get("ok") and len(token) >= 20 and reply["server"]["canary"] is True, f"{status} {reply}")
+        app = {"x-api-key": token}
+        status, sync = srv.json("GET", "/api/app/sync", headers=app)
+        v1 = next((v for v in (sync or {}).get("vehicles", []) if v["id"] == vehicle), None)
+        check("the sync lists the garage with what's due, notes and documents", status == 200 and v1 is not None and isinstance(v1["due"], list) and v1["canary"] is True
+              and any("Oil service" in d["description"] for d in v1["due"]), str(sync)[:300])
+        status, again = srv.json("GET", f"/api/app/sync?version={sync.get('version')}", headers=app)
+        check("an unchanged sync says so instead of sending everything again", status == 200 and again.get("unchanged") is True, str(again)[:200])
+        status, report = srv.json("GET", f"/api/app/canary?vehicleId={vehicle}", headers=app)
+        check("the CANary report comes as data, codes with their stored conditions", status == 200 and report.get("ok") and report["selfTests"] and any(c["code"] == "P0301" and c["frame"] for c in report["codes"]),
+              str(report)[:300])
+        status, guide = srv.request("GET", "/api/app/guide", headers=app)
+        etag = None
+        if status == 200:
+            req = urllib.request.Request(srv.base + "/api/app/guide", headers=app)
+            with urllib.request.urlopen(req, timeout=30) as r:
+                etag = r.headers.get("ETag")
+        status304, _ = srv.request("GET", "/api/app/guide", headers=dict(app, **{"If-None-Match": etag or "x"}))
+        check("the guide downloads, and not again while it is unchanged", status == 200 and json.loads(guide).get("signals") and status304 == 304, f"{status} {status304}")
+        status, _ = srv.request("GET", "/api/app/web?to=//evil.example", headers=app)
+        check("the web pages open only on this server", status == 400)
+        status, page = srv.request("GET", "/api/app/web?to=/", headers=app)
+        check("the web pages open inside the app", status == 200 and b"<html" in page.lower()[:2000])
+        status, reply = srv.json("POST", "/api/app/signout", headers=app)
+        check("signing out deletes the phone's token", status == 200 and reply.get("ok") is True, f"{status} {reply}")
+        status, reply = srv.json("POST", "/api/app/signout", headers=app)
+        check("the token no longer works for signing out again", status == 400, f"{status} {reply}")
+
         print("Backup and restore")
         status, name = srv.json("GET", "/Files/MakeBackup")
         backup = data / str(name).lstrip("/") if name else None

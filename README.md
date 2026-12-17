@@ -183,6 +183,7 @@ If the package page on GitHub shows the image as private after the first build, 
 ## More
 
 - [CANary in Glovebox](docs/canary.md): the switch, the device API, what is kept and how a week of drives becomes a report
+- [Phone apps](docs/apps.md): signing a phone in, linking one with a QR code, and the routes the apps use
 - [Development](docs/development.md): building, tests, releases and continuous integration
 - [Roadmap](ROADMAP.md): what shipped, what is planned (the iPhone and Android apps among it) and what was decided against
 - [Changelog](CHANGELOG.md)

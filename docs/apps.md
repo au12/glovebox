@@ -1,0 +1,41 @@
+# Phone apps
+
+The Glovebox apps for Android and iPhone are being built in this repository (`apps/android`,
+`apps/ios`). They keep your garage, what's due, notes and documents on the phone for offline use,
+add fuel, odometer and service records in a few taps, show the CANary report, and carry the
+CANary device's drives and odometer to the server. Everything else opens the web pages inside the
+app, already signed in. The Android app replaces OdoSync.
+
+Nothing here changes a server that no phone uses.
+
+## Signing a phone in
+
+- **With a user name and password:** enter the server's address and your sign-in in the app. On a
+  server without sign-in, the address is enough.
+- **With OpenID, or without typing a password:** in the web app open your account, **API Keys**,
+  **Link a phone**, name the phone, and scan the code with the app. The code is shown once.
+
+Each phone gets a token of its own, listed with your API keys as `Glovebox app · <phone>`. Delete it
+there to sign out a lost phone. Signing out in the app deletes it too. Tokens are ordinary
+LubeLogger API keys with view and edit rights, stored in the same table, so they survive a switch
+between Glovebox and LubeLogger images (LubeLogger simply doesn't use the app routes below).
+
+Five wrong passwords from one address lock app sign-in from it for five minutes.
+
+## What the apps call
+
+All routes take the token in the `x-api-key` header.
+
+| Route | What it does |
+| --- | --- |
+| `POST /api/app/signin` | `{"username", "password", "device"}` → `{"ok", "token", "user", "server"}`. No token needed. |
+| `POST /api/app/signout` | Deletes the token it was called with. |
+| `GET /api/app/sync?version=` | Everything kept offline, in one reply: the vehicles you can see (not sold), each with its odometer, what's due (urgency, due date and odometer), notes, and the documents attached to service, repair, upgrade and tax records. `version` changes whenever any of it does; pass the last one and an unchanged reply is just `{"version", "unchanged": true}`. |
+| `GET /api/app/canary?vehicleId=&week=` | A vehicle's CANary week as data: findings with their sentence, causes and what to check first; trouble codes with their meaning and stored conditions; the car's own tests; the device's last check-in, battery and service counters. 404 while CANary is off. |
+| `GET /api/app/guide` | The "What does this mean?" guide, with an ETag so an unchanged copy isn't downloaded again. |
+| `GET /api/app/web?to=/path` | Opens a page of the web app inside the app: sets the normal sign-in cookie for the token's user and redirects to the page. Only app tokens, only pages of this server. |
+
+Records are added with the upstream API that already exists (`/api/vehicle/gasrecords/add`,
+`/api/vehicle/odometerrecords/add`, `/api/vehicle/servicerecords/add` and so on), and documents are
+downloaded from their `/documents/...` address with the same token. CANary drives and check-ins go
+through the device API described in [canary.md](canary.md).
