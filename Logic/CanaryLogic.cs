@@ -83,6 +83,26 @@ namespace CarCareTracker.Logic
             device.LastOdometerRecorded = previous?.LastOdometerRecorded ?? 0;
             device.LastOdometerRecordedAt = previous?.LastOdometerRecordedAt ?? 0;
             device.LastOdometerReadAt = previous?.LastOdometerReadAt ?? 0;
+            /* CANary plugged into another car (looking at a car to buy, a friend's car): its odometer and
+               service counters are not this vehicle's. After a week of nothing but that car it becomes home. */
+            device.HomeVin = previous?.HomeVin is { Length: 17 } home ? home : device.Vin.Length == 17 ? device.Vin : string.Empty;
+            device.OtherVinSince = previous?.OtherVinSince ?? 0;
+            bool visiting = device.HomeVin.Length == 17 && device.Vin.Length == 17 && !string.Equals(device.Vin, device.HomeVin, StringComparison.OrdinalIgnoreCase);
+            if (visiting && device.OtherVinSince > 0 && now - device.OtherVinSince > 7 * 86400)
+            {
+                _logger.LogInformation($"CANary: the device of vehicle {vehicleId} has been in another car for a week; that car is its home now");
+                device.HomeVin = device.Vin;
+                device.OtherVinSince = 0;
+                visiting = false;
+            }
+            else if (visiting && device.OtherVinSince == 0)
+            {
+                device.OtherVinSince = now;
+            }
+            else if (!visiting && device.Vin.Length == 17)
+            {
+                device.OtherVinSince = 0;
+            }
 
             var settings = _store.GetSettings(vehicleId);
             if (settings.OdometerUnit is not ("mi" or "km"))
@@ -94,7 +114,7 @@ namespace CarCareTracker.Logic
             var result = new CanaryCheckinResult { OdometerUnit = settings.OdometerUnit, HaveProfile = _store.HasProfile(device.ProfileHash) };
             try
             {
-                if (settings.RecordOdometer && device.OdometerKm is > 0)
+                if (settings.RecordOdometer && device.OdometerKm is > 0 && !visiting)
                 {
                     int value = ToVehicleUnit(device.OdometerKm.Value, settings);
                     result.OdometerValue = value;
@@ -112,7 +132,7 @@ namespace CarCareTracker.Logic
                 _logger.LogError($"CANary: odometer for vehicle {vehicleId} could not be recorded: {ex.Message}");
             }
             _store.SaveDevice(vehicleId, device);
-            if (settings.ServiceReminders && device.Service.Count > 0)
+            if (settings.ServiceReminders && device.Service.Count > 0 && !visiting)
             {
                 try
                 {

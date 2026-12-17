@@ -168,6 +168,13 @@ With CANary 0.2.0 or later on the device:
   codes with what they mean, the conditions when they were stored and common causes, four weeks of
   findings, failed self-tests, the moments you marked, and the recent service and repairs.
 
+## Another car
+
+CANary belongs to the car whose VIN it reported first. Plugged into another car (to look one over
+before buying it, with **Check a car** on CANary's pages, or a friend's car), its check-ins record no
+odometer or service counters, and its drives are accepted but not kept, so nothing from that car lands
+in this vehicle's records. If CANary reports only the other car for a week, that car becomes its home.
+
 ## Mileage log
 
 **Mileage log** on the report lists the drives CANary recorded between two dates: date, start time,

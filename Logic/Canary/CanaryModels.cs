@@ -504,6 +504,10 @@ namespace CarCareTracker.Canary
         /// <summary>Server time of the check-in.</summary>
         public long SeenAt { get; set; }
         public long FirstSeenAt { get; set; }
+        /// <summary>The VIN of the car this device belongs to (the first one it reported). Check-ins and drives of another car are not recorded against this vehicle.</summary>
+        public string HomeVin { get; set; } = string.Empty;
+        /// <summary>When the device started reporting another VIN; after a week of only that car, it becomes the home car.</summary>
+        public long OtherVinSince { get; set; }
         public int Checkins { get; set; }
         /// <summary>Odometer value last written to the vehicle's records, in the vehicle's unit.</summary>
         public int LastOdometerRecorded { get; set; }

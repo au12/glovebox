@@ -257,6 +257,14 @@ namespace CarCareTracker.Controllers
                 {
                     _logger.LogWarning($"CANary: drive {failed} (kept without analysis)");
                 }
+                /* a drive of another car (CANary plugged into a car being looked at): not this vehicle's */
+                var home = _store.GetDevice(vehicleId)?.HomeVin ?? string.Empty;
+                if (home.Length == 17 && trip.Vin.Length == 17 && !string.Equals(trip.Vin, home, StringComparison.OrdinalIgnoreCase))
+                {
+                    _store.DeleteTrip(vehicleId, trip.Id);
+                    _logger.LogInformation($"CANary: drive {trip.Id} was of another car (VIN {trip.Vin[..11]}…); not kept");
+                    return Reply(new Dictionary<string, object> { ["ok"] = true, ["received"] = result.Received, ["complete"] = true });
+                }
                 _ = Task.Run(() => _logic.TripReceivedAsync(vehicleId, trip));
             }
             return Reply(new Dictionary<string, object> { ["ok"] = true, ["received"] = result.Received, ["complete"] = result.Complete });

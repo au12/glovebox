@@ -238,6 +238,18 @@ def main():
         status, reply = srv.json("GET", f"/api/canary/trips/{trip}/status?vehicleId={vehicle}")
         check("uploading the same drive again is recognised as complete", status == 200 and reply and reply.get("complete") is True, f"{status} {reply}")
 
+        print("Another car")
+        visit = dict(checkin, vin="WBA4B3C50GG000001", odometer_km=42000.0, odometer_time=now + 300, time=now + 300)
+        status, reply = srv.json("POST", f"/api/canary/checkin?vehicleId={vehicle}", body=json.dumps(visit).encode(), headers={"Content-Type": "application/json"})
+        check("a check-in from another car records no odometer", status == 200 and reply and not reply.get("odometer", {}).get("recorded"), f"{status} {reply}")
+        other = ("\n".join("#vin WBA4B3C50GG000001" if l.startswith("#vin ") else l for l in raw.decode().splitlines()) + "\n").encode()
+        trip3 = "20261216T210406Z-other"
+        status, reply = srv.json("POST", f"/api/canary/trips/{trip3}/chunk?vehicleId={vehicle}&offset=0&total={len(other)}&crc={zlib.crc32(other) & 0xFFFFFFFF:08x}&device=canary-smoke&start={now - 600}",
+                                 body=other, headers={"Content-Type": "application/octet-stream"})
+        status2, page = srv.get(f"/Canary/Trip?vehicleId={vehicle}&tripId={trip3}")
+        check("a drive of another car is accepted but not kept", bool(reply and reply.get("complete")) and status2 == 404, f"{status} {reply} page {status2}")
+        srv.json("POST", f"/api/canary/checkin?vehicleId={vehicle}", body=json.dumps(dict(checkin2, time=now + 400)).encode(), headers={"Content-Type": "application/json"})
+
         print("Phone app API")
         status, reply = srv.json("POST", "/api/app/signin", body=json.dumps({"device": "Smoke phone"}).encode(), headers={"Content-Type": "application/json"})
         token = (reply or {}).get("token") or ""
