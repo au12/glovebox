@@ -10,25 +10,20 @@ Where Glovebox is headed. Nothing here has a date. The device side has its own r
 - **0.2.0** The rebuilt maintenance report.
 - **0.1.0** The redesign: a garage that shows what needs attention, a vehicle overview built around upcoming work, a phone-first layout, rendered notes, the attachment viewer, ntfy notifications with an early heads-up, hiding cost tracking.
 
-## Planned, in this order
+## Built, not released yet
 
-### 1. An Android app
+On `main`, waiting for the release that carries the signed apps (see [docs/apps.md](docs/apps.md)):
 
-Glovebox on the phone: the garage, what's due, reminders, quick add for fuel, odometer and service, notes and documents kept on the phone for when there is no signal, and the CANary section. It talks to a Bluetooth OBD-II dongle in the car and carries odometer readings and drive logs to the server. It replaces [OdoSync](https://github.com/au12/OdoSync) and keeps its manners: it stays out of the way of Android Auto, and holds no connection to the dongle when you are not in the car.
+- **Android app** replacing OdoSync: garage, what's due, notes and documents offline, quick add with an outbox, the CANary report, CANary's engine on the phone with a Bluetooth OBD dongle.
+- **iPhone app** with the same native core.
+- **CANary over Bluetooth** (CANary 0.3.0): pages in the apps, drives carried home through the phone, the SD card optional, critical findings alerting once with sound.
+- **Extras:** clearing trouble codes from the apps (engine off, confirmed, noted in the car's history); **Check a car** before buying it; **mileage log** with a purpose per drive and CSV; **mark this moment**; **fill-up detection** with a prefilled fuel record; **safety recalls** (NHTSA, monthly); **a page for the mechanic**; another car's drives kept out of your records.
 
-### 2. An iPhone app, and Bluetooth in the CANary firmware
+## Next
 
-The same app for iPhone, and a Bluetooth link in the CANary firmware so a phone can carry a WiCAN Pro's drives home. Wi-Fi at home stays as the fallback, and the SD card becomes optional.
-
-### 3. Extras
-
-- **Clear trouble codes** from the phone app: engine off, after a confirmation that says what is erased, and written into the vehicle's history. The one thing that will ever write to the car.
-- **Used-car check:** plug into a car you are looking at and get a report to share: codes from every control unit, self-test readiness, recently cleared codes, and the mileage stored in different places compared.
-- **Trip and mileage log:** every drive with its start and end place and distance, tagged business or personal, exportable.
-- **Mark this moment:** a button to bookmark an intermittent problem as it happens, so the log keeps the seconds around it at full rate.
-- **Fill-up detection:** a refuel noticed from the fuel level becomes a fuel record to complete.
-- **Recalls:** open safety recalls for each vehicle.
-- **Mechanic handoff:** one tap turns a finding into a page to hand over: what was measured, the graphs, the conditions when a code was stored, and the likely causes.
+- A used-car report to share (the Check a car page as a document), and the mileage stored in different control units compared, where a car exposes them.
+- Start and end places in the mileage log, from the phone.
+- Screenshots of the apps and the new pages in the README.
 
 ## Ideas
 
