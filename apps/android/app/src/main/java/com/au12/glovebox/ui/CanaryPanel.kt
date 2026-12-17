@@ -112,7 +112,7 @@ fun CanaryPanel(v: GVehicle) {
         val passed = r.optJSONArray("passed").objects()
         if (passed.isNotEmpty()) {
             item { GroupTitle("Passed") }
-            item { Section("${passed.size} checks passed") { passed.forEach { p -> Row { StatusDot(Tone.GOOD); Spacer(Modifier.width(10.dp)); Text(p.optString("title"), style = MaterialTheme.typography.bodyMedium) } } } }
+            item { Section(if (passed.size == 1) "1 check passed" else "${passed.size} checks passed") { passed.forEach { p -> Row { StatusDot(Tone.GOOD); Spacer(Modifier.width(10.dp)); Text(p.optString("title"), style = MaterialTheme.typography.bodyMedium) } } } }
         }
     }
 }

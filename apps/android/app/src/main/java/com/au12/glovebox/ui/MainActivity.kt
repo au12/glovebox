@@ -151,7 +151,8 @@ private fun Root(activity: MainActivity) {
                     when {
                         webPage != null -> Text("Glovebox")
                         tab == Tab.GARAGE && open != null -> Column {
-                            Text(open.name, style = MaterialTheme.typography.titleLarge)
+                            Text(open.name, style = MaterialTheme.typography.titleLarge, maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                             if (open.plate.isNotBlank()) Text(open.plate, style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }

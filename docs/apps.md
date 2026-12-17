@@ -25,6 +25,17 @@ It has only been tested in CI and on a computer, never on a phone in a car.
 Tests: `./gradlew :app:testDebugUnitTest :app:lintDebug` in `apps/android`. The screen tests use
 Robolectric, which downloads an Android runtime on first use.
 
+<table>
+  <tr>
+    <td width="33%"><img src="screenshots/android-garage-light.png" alt="Garage"></td>
+    <td width="33%"><img src="screenshots/android-canary.png" alt="A car's CANary report"></td>
+    <td width="33%"><img src="screenshots/android-dashboard-dark.png" alt="Drive, dark mode"></td>
+  </tr>
+</table>
+
+The screenshots are taken by the app's screen tests against made-up data (`-PrecordScreenshots`; CI
+keeps them in the Android artifact).
+
 ## Signing a phone in
 
 - **With a user name and password:** enter the server's address and your sign-in in the app. On a
