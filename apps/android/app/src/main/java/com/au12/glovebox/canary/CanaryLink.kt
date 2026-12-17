@@ -246,6 +246,7 @@ class CanaryLink(private val context: Context, private val device: BluetoothDevi
                 }
                 'a' -> pendingApi?.complete(LinkCodec.apiReply(payload))
                 'H' -> scope.launch { relay(LinkCodec.httpRequest(payload)) }
+                'N' -> CriticalAlerts.post(context, String(payload, Charsets.UTF_8))
             }
         }
     }

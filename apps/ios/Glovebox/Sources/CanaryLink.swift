@@ -88,6 +88,7 @@ final class CanaryLink: NSObject, ObservableObject {
         settings.canaryPeripheral = p.identifier.uuidString
         settings.canaryName = p.name ?? "CANary"
         self.code = code
+        CriticalAlerts.requestPermission()
         connect(p)
     }
 
@@ -228,6 +229,7 @@ final class CanaryLink: NSObject, ObservableObject {
             }
         case "a": finishApi(LinkCodec.apiReply(payload))
         case "H": Task { await relay(LinkCodec.httpRequest(payload)) }
+        case "N": CriticalAlerts.post(payload)
         default: break
         }
     }

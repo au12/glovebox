@@ -43,6 +43,7 @@ class GloveboxApp : Application(), Configuration.Provider {
                 enableVibration(false)
             }
         )
+        com.au12.glovebox.canary.CriticalAlerts.createChannel(this)
         UploadWorker.schedulePeriodic(this)
         if (Settings.get(this).current.signedIn) com.au12.glovebox.sync.SyncWorker.schedulePeriodic(this)
         // One-time: older versions observed dongle presence (background BLE scanning). Stop it.

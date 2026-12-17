@@ -122,6 +122,9 @@ object PhoneCanary {
                 CanaryNative.vehicleStep(handle)
             }
             elm.forgetSetup()
+            // Critical findings alert once, with sound.
+            val (status, findings) = api("GET", "/api/findings", null, null)
+            if (status == 200) CriticalAlerts.post(context, CriticalAlerts.fromFindings(findings))
         }
     }
 

@@ -40,6 +40,9 @@ as soon as CANary has finished sending its drive through the phone. Over the lin
 - CANary's own pages (the heart icon on the Drive tab): live readings, checks, codes, the car's tests.
 - Uploads through the phone: when CANary has no Wi-Fi its check-ins and drives go to Glovebox through
   the phone. The phone only sends them to the Glovebox server it is signed in to.
+- Critical findings: when a check turns critical during a drive, CANary pushes it to the phone and the
+  app alerts once, with sound (the only sound it makes). Everything else waits for the drive's summary.
+  With CANary running on the phone, the app checks the engine's findings between odometer reads.
 - Clearing trouble codes, on the Codes page, with the ignition on and the engine off, after a second
   confirmation. Nothing else the app or CANary does ever changes the car. A note goes into the car's
   history in Glovebox listing the codes that were cleared (it waits on the phone if offline). The same
