@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## v0.5.0 — 2026-12-17
+
+Glovebox comes to the phone. An Android app replaces OdoSync, an iPhone app arrives through TestFlight, and both talk to CANary in the car over Bluetooth: CANary's pages on the phone, drives carried home without Wi-Fi, an alert with sound when something turns critical, and trouble codes cleared from the app with the engine off. Around them: a page to hand the mechanic, a mileage log, safety recalls, marked moments on a drive and noticed fill-ups. Pair it with CANary 0.3.0 on the device. Nothing changes for servers with CANary off, apart from signing a phone in.
+
+```
+ghcr.io/au12/glovebox:0.5.0
+```
+
+The Android app is `Glovebox-0.5.0.apk` below; the iPhone app is in TestFlight (the unsigned `.ipa` below is for building your own). See [docs/apps.md](docs/apps.md). Nothing here has been tried in a car yet.
 
 ### Added
 - **Ground work for the phone apps.** A phone signs in with its own token (listed with your API keys, so a lost phone is signed out there), or is linked from **API Keys > Link a phone** with a QR code, which works with OpenID too. New routes give the apps everything to keep offline in one call, the CANary report as data, the guide, and a way to open the web pages already signed in. See [docs/apps.md](docs/apps.md).

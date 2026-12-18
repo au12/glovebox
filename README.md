@@ -41,6 +41,7 @@ Glovebox runs on the same code base and reads and writes exactly the same data, 
 - **Hide cost tracking.** One switch in Settings hides every cost field, column, total and chart. Amounts you've already entered are kept.
 - **Settings that make sense.** Grouped into Appearance, Vehicles, Notifications, Units, Costs, Records, Automation, Server and About, and every change saves on its own.
 - **No search.** The global search, garage search and per-table search are gone. Tag filters remain.
+- **Android and iPhone apps.** Your garage, what's due, notes and documents offline, quick add that works without signal, and CANary in the car over Bluetooth. The Android app is attached to every release; the iPhone app is in TestFlight. See [Phone apps](docs/apps.md).
 - **Engine health straight from the car** (optional, off until you switch it on). A [CANary](https://github.com/au12/CANary) device in the diagnostic port keeps the odometer current and uploads every drive; Glovebox turns them into a weekly report. See [CANary diagnostics](#canary-diagnostics).
 
 Smaller fixes along the way:
@@ -183,7 +184,7 @@ If the package page on GitHub shows the image as private after the first build, 
 ## More
 
 - [CANary in Glovebox](docs/canary.md): the switch, the device API, what is kept and how a week of drives becomes a report
-- [Phone apps](docs/apps.md): signing a phone in, linking one with a QR code, and the routes the apps use
+- [Phone apps](docs/apps.md): the Android and iPhone apps, signing a phone in, linking one with a QR code, CANary over Bluetooth, and the routes the apps use
 - [Development](docs/development.md): building, tests, releases and continuous integration
 - [Roadmap](ROADMAP.md): what shipped, what is planned (the iPhone and Android apps among it) and what was decided against
 - [Changelog](CHANGELOG.md)

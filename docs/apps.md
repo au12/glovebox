@@ -1,14 +1,14 @@
 # Phone apps
 
-The Glovebox apps for Android and iPhone are being built in this repository (`apps/android`,
-`apps/ios`). They keep your garage, what's due, notes and documents on the phone for offline use,
+The Glovebox apps for Android and iPhone, from 0.5.0, are built in this repository (`apps/android`,
+`apps/ios`) and come with every release: the APK is attached to it, the iPhone app goes to TestFlight. They keep your garage, what's due, notes and documents on the phone for offline use,
 add fuel, odometer and service records in a few taps, show the CANary report, and carry the
 CANary device's drives and odometer to the server. Everything else opens the web pages inside the
 app, already signed in. The Android app replaces OdoSync.
 
 Nothing here changes a server that no phone uses.
 
-## The Android app so far
+## The Android app
 
 `apps/android` started as a copy of OdoSync (its `main` branch, 0.1.2), renamed to `com.au12.glovebox`,
 so everything OdoSync does carries over unchanged: the dash odometer over Bluetooth LE from a Veepeak
@@ -73,7 +73,7 @@ Robolectric, which downloads an Android runtime on first use.
 The screenshots are taken by the app's screen tests against made-up data (`-PrecordScreenshots`; CI
 keeps them in the Android artifact).
 
-## The iPhone app so far
+## The iPhone app
 
 `apps/ios` is a native SwiftUI app (iOS 17 and later, iPhone and iPad), `com.au12.glovebox`, built from
 an XcodeGen `project.yml`. It has the same native core as the Android app:

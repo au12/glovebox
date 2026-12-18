@@ -4,20 +4,12 @@ Where Glovebox is headed. Nothing here has a date. The device side has its own r
 
 ## Shipped
 
+- **0.5.0** The Android app (replacing OdoSync) and the iPhone app; CANary over Bluetooth with CANary 0.3.0: its pages on the phone, drives carried home without Wi-Fi, critical alerts, clearing codes from the app; Check a car, a mileage log, safety recalls, a page for the mechanic, marked moments and noticed fill-ups.
 - **0.4.0** "What does this mean?" for every finding, reading and code; the car's own self-tests, freeze frames and battery health; service reminders that follow the car's own countdown; a tuned engine judged as one. With CANary 0.2.0: the BMW N55 and the Tiguan's full readings.
 - **0.3.0** CANary diagnostics in the main release behind a server-wide switch that is off by default; CANary's data in backups; `latest` moves only with a release.
 - **0.2.1** Security fixes from LubeLogger 1.7.5.
 - **0.2.0** The rebuilt maintenance report.
 - **0.1.0** The redesign: a garage that shows what needs attention, a vehicle overview built around upcoming work, a phone-first layout, rendered notes, the attachment viewer, ntfy notifications with an early heads-up, hiding cost tracking.
-
-## Built, not released yet
-
-On `main`, waiting for the release that carries the signed apps (see [docs/apps.md](docs/apps.md)):
-
-- **Android app** replacing OdoSync: garage, what's due, notes and documents offline, quick add with an outbox, the CANary report, CANary's engine on the phone with a Bluetooth OBD dongle.
-- **iPhone app** with the same native core.
-- **CANary over Bluetooth** (CANary 0.3.0): pages in the apps, drives carried home through the phone, the SD card optional, critical findings alerting once with sound.
-- **Extras:** clearing trouble codes from the apps (engine off, confirmed, noted in the car's history); **Check a car** before buying it; **mileage log** with a purpose per drive and CSV; **mark this moment**; **fill-up detection** with a prefilled fuel record; **safety recalls** (NHTSA, monthly); **a page for the mechanic**; another car's drives kept out of your records.
 
 ## Next
 

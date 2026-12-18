@@ -1,6 +1,6 @@
 # Glovebox: notes for agents
 
-**Goal:** a redesigned LubeLogger that puts what's due next first, for a family's cars and for strangers who self-host it. It grows into one platform: the server, an optional CANary section fed from the car, and iPhone and Android apps (being built). It must stay a drop-in replacement for LubeLogger: the same data, so anyone can switch images either way without migrating.
+**Goal:** a redesigned LubeLogger that puts what's due next first, for a family's cars and for strangers who self-host it. It grows into one platform: the server, an optional CANary section fed from the car, and iPhone and Android apps (from 0.5.0). It must stay a drop-in replacement for LubeLogger: the same data, so anyone can switch images either way without migrating.
 
 The plan for the phone apps and everything around them, with every decision Adam made on 2026-12-16, is in the Claude project doc `claude/glovebox-platform-plan.md`. [ROADMAP.md](ROADMAP.md) is the public version.
 

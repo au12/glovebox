@@ -24,6 +24,10 @@
   <Screenshot>https://raw.githubusercontent.com/au12/glovebox/main/docs/screenshots/report-summary.png</Screenshot>
   <Date>2026-12-17</Date>
   <Changes>
+### 0.5.0 (2026-12-17)
+- Android and iPhone apps: garage, what's due and documents offline, quick add, CANary in the car over Bluetooth
+- CANary: clear codes from the app, critical alerts, mark this moment, fill-ups, Check a car
+- A page for the mechanic, a mileage log with CSV, monthly safety recalls (NHTSA)
 ### 0.4.0 (2026-12-17)
 - CANary: what every finding and reading means, the car's own self-tests, freeze frames, battery health
 - Optional service reminders that follow the car's own countdown
