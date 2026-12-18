@@ -41,7 +41,7 @@ struct VehicleView: View {
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
-                        if canAdd { ForEach(addable(v)) { k in Button { presenter.open(.edit(vehicleId: v.id, kind: k.name)) } label: { Label(k.add, systemImage: k.symbol) } } }
+                        if canAdd { ForEach(addable(v), id: \.name) { k in Button { presenter.open(.edit(vehicleId: v.id, kind: k.name)) } label: { Label(k.add, systemImage: k.symbol) } } }
                         if v.canary && data.canaryOnServer {
                             Section {
                                 Button { presenter.open(.web("/Canary/Handoff?vehicleId=\(v.id)")) } label: { Label("For the mechanic", systemImage: "wrench.and.screwdriver") }
@@ -106,7 +106,7 @@ struct VehicleView: View {
             Button { presenter.open(.edit(vehicleId: v.id, kind: "odometer")) } label: { Label("Odometer", systemImage: "gauge.with.dots.needle.33percent") }
                 .buttonStyle(QuietButtonStyle())
             Menu {
-                ForEach(addable(v)) { k in Button { presenter.open(.edit(vehicleId: v.id, kind: k.name)) } label: { Label(k.add, systemImage: k.symbol) } }
+                ForEach(addable(v), id: \.name) { k in Button { presenter.open(.edit(vehicleId: v.id, kind: k.name)) } label: { Label(k.add, systemImage: k.symbol) } }
             } label: {
                 Image(systemName: "plus").font(.body.weight(.semibold)).foregroundStyle(GB.text).frame(width: 46, height: 46)
                     .background(GB.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))

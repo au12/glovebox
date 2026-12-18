@@ -133,8 +133,8 @@ struct MarkdownBlocks: View {
                 if italic { f = f.italic() }
                 a.font = f
             }
-            if strike { a.strikethroughStyle = .single }
-            if let link { a.link = link; a.underlineStyle = .single; a.foregroundColor = GB.text }
+            if strike { a.strikethroughStyle = Text.LineStyle(pattern: .solid) }
+            if let link { a.link = link; a.underlineStyle = Text.LineStyle(pattern: .solid); a.foregroundColor = GB.text }
             return a
         }
         walk(nodes, bold: false, italic: false, strike: false, link: nil)

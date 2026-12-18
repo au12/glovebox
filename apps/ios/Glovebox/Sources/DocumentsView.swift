@@ -42,6 +42,28 @@ struct FileRow: View {
     }
 }
 
+/// One record's attachments, for the documents page.
+struct DocGroup: Identifiable {
+    let id: String
+    let title: String
+    let detail: String
+    let route: Route
+    let files: [GFile]
+
+    static func all(_ v: GVehicle) -> [DocGroup] {
+        var out: [DocGroup] = []
+        for d in v.documents {
+            let info = Kinds.of(d.kind)
+            let detail = [info.one, Due.shortDate(d.date), d.odometer > 0 ? Due.distance(d.odometer, v.unit) : ""].filter { !$0.isEmpty }.joined(separator: " · ")
+            out.append(DocGroup(id: d.id, title: d.description.isEmpty ? info.one : d.description, detail: detail, route: .record(v.id, d.kind, d.recordId), files: d.files))
+        }
+        for n in v.notes where !n.files.isEmpty {
+            out.append(DocGroup(id: "note-\(n.id)", title: n.title.isEmpty ? "Note" : n.title, detail: "Note", route: .record(v.id, "note", n.id), files: n.files))
+        }
+        return out
+    }
+}
+
 /// Everything attached to a car's records and notes, by record.
 struct DocumentsView: View {
     let vehicleId: Int
@@ -49,11 +71,7 @@ struct DocumentsView: View {
 
     var body: some View {
         if let v = model.garage.vehicle(vehicleId) {
-            let groups = v.documents.map { d in (id: d.id, title: d.description.isEmpty ? Kinds.of(d.kind).one : d.description,
-                                                  detail: [Kinds.of(d.kind).one, Due.shortDate(d.date), d.odometer > 0 ? Due.distance(d.odometer, v.unit) : ""].filter { !$0.isEmpty }.joined(separator: " · "),
-                                                  route: Route.record(v.id, d.kind, d.recordId), files: d.files) }
-                + v.notes.filter { !$0.files.isEmpty }.map { n in (id: "note-\(n.id)", title: n.title.isEmpty ? "Note" : n.title, detail: "Note",
-                                                                   route: Route.record(v.id, "note", n.id), files: n.files) }
+            let groups = DocGroup.all(v)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     if groups.isEmpty {

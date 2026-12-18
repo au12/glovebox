@@ -117,7 +117,7 @@ struct RecordsView: View {
             .card()
         } else if kind == "plan" {
             let groups = [("Backlog", "Planned"), ("InProgress", "Doing"), ("Testing", "Testing"), ("Done", "Done")]
-            ForEach(groups, id: \.0) { g in
+            ForEach(Array(groups.enumerated()), id: \.offset) { _, g in
                 let rows = shown.filter { $0.str("progress") == g.0 }
                 if !rows.isEmpty {
                     Text("\(g.1) · \(rows.count)").font(.gbSub).foregroundStyle(GB.text2).padding(.top, 6)
@@ -233,25 +233,25 @@ struct RecordRow: View {
             figure = ""
         case "plan":
             detail = [r.str("type") == "RepairRecord" ? "Repair" : r.str("type") == "UpgradeRecord" ? "Upgrade" : "Service"]
-            pill = r.str("priority") == "Critical" ? ("Critical", .overdue) : r.str("priority") == "Low" ? ("Low", nil) : nil
+            if r.str("priority") == "Critical" { pill = ("Critical", DueStatus.overdue) } else if r.str("priority") == "Low" { pill = ("Low", nil) }
         case "supply":
             detail = [r.num("partQuantity").map { "× \(Numbers.plain($0))" }, r.str("partNumber").isEmpty ? nil : r.str("partNumber"), r.str("partSupplier").isEmpty ? nil : r.str("partSupplier")].compactMap { $0 }
         case "equipment":
             detail = [Markdown.plain(r.str("notes"), max: 60)].filter { !$0.isEmpty }
-            pill = r.bool("isEquipped") ? ("On the car", .ok) : ("Stored", nil)
+            pill = r.bool("isEquipped") ? ("On the car", DueStatus.ok) : ("Stored", nil)
             figure = ""
         case "inspection":
             detail = [odometer].compactMap { $0 }
-            pill = r.bool("failed") ? ("Failed", .overdue) : ("Passed", .ok)
+            pill = r.bool("failed") ? ("Failed", DueStatus.overdue) : ("Passed", DueStatus.ok)
         default:
             detail = [odometer, r.tags.isEmpty ? nil : r.tags.map { "#\($0)" }.joined(separator: " ")].compactMap { $0 }
         }
         return HStack(spacing: 12) {
             if !r.date.isEmpty {
-                let (day, year) = Due.monthDay(r.date)
+                let md = Due.monthDay(r.date)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(day).font(.gbSub).monospacedDigit().foregroundStyle(GB.text).lineLimit(1)
-                    Text(year).font(.gbFootnote).monospacedDigit().foregroundStyle(GB.text2)
+                    Text(md.0).font(.gbSub).monospacedDigit().foregroundStyle(GB.text).lineLimit(1)
+                    Text(md.1).font(.gbFootnote).monospacedDigit().foregroundStyle(GB.text2)
                 }
                 .frame(width: 54, alignment: .leading)
             } else {

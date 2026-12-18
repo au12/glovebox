@@ -309,7 +309,8 @@ struct EditRecordView: View {
             if editing {
                 if !picked.isEmpty {
                     let up = try await GloveboxClient().upload(picked.map { ($0.name, URL(fileURLWithPath: $0.path)) })
-                    record["files"] = ((record["files"] as? [[String: Any]]) ?? []) + up.map { ["name": $0.name, "url": $0.url] }
+                    let added: [[String: Any]] = up.map { ["name": $0.name, "url": $0.url] }
+                    record["files"] = ((record["files"] as? [[String: Any]]) ?? []) + added
                 }
                 try await GloveboxClient().updateRecord(vehicleId: vehicleId, kind: kind, id: id, body: record)
                 discardPicked()
@@ -351,7 +352,7 @@ struct EditRecordView: View {
             switch f.type {
             case "boolean": m[f.name] = GarageParser.bool(raw) ? "true" : "false"
             case "number": m[f.name] = Numbers.plain(GarageParser.dbl(raw))
-            case "integer": m[f.name] = GarageParser.intOrNil(raw).map(String.init) ?? ""
+            case "integer": m[f.name] = GarageParser.intOrNil(raw).map { String($0) } ?? ""
             case "date": m[f.name] = Due.parseDate(GarageParser.str(raw)) != nil ? String(GarageParser.str(raw).prefix(10)) : ""
             case "tags": m[f.name] = GarageParser.strings(raw).joined(separator: " ")
             default: m[f.name] = GarageParser.str(raw)

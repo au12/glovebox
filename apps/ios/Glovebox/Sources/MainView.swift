@@ -156,7 +156,7 @@ struct GarageView: View {
     }
 
     @ViewBuilder private func tallyItems(_ shown: [(DueStatus, Int, String)], _ vehicles: Int) -> some View {
-        ForEach(shown, id: \.2) { s in
+        ForEach(Array(shown.enumerated()), id: \.offset) { _, s in
             HStack(spacing: 5) { Dot(status: s.0); Text("\(s.1) \(s.2)").font(.gbBody).foregroundStyle(GB.text2) }
         }
         if shown.isEmpty && vehicles > 0 { HStack(spacing: 5) { Dot(status: .ok); Text("Nothing needs attention right now").font(.gbBody).foregroundStyle(GB.text2) } }
