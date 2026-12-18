@@ -78,6 +78,9 @@ android {
             it.systemProperty("screenshots.dir", rootProject.file("../../docs/screenshots").absolutePath)
             // ./gradlew :app:testDebugUnitTest -PrecordScreenshots  -> refresh docs/screenshots/*.png
             it.systemProperty("screenshots.record", project.hasProperty("recordScreenshots").toString())
+            // ./gradlew :app:testDebugUnitTest --tests '*FuzzTest' -PfuzzSeconds=600  -> a long fuzzing run (CI runs a short one)
+            it.systemProperty("fuzz.seconds", (project.findProperty("fuzzSeconds") ?: "8").toString())
+            (project.findProperty("fuzzSeed"))?.let { seed -> it.systemProperty("fuzz.seed", seed.toString()) }
         }
     }
 

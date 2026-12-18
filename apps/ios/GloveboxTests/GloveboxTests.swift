@@ -80,8 +80,10 @@ final class GarageTests: XCTestCase {
         XCTAssertNil(g.vehicles[1].canaryDevice)
         XCTAssertEqual(bmw.due[0].urgency, .pastDue)
         XCTAssertEqual(bmw.due[0].dueOdometer, 61000)
-        XCTAssertEqual(bmw.notes[0].files.count, 1) // only files on the server
-        XCTAssertEqual(dueWords(bmw.due[0], unit: "mi"), "234 mi over")
+        XCTAssertEqual(bmw.notes[0].files.count, 2) // the stored file and the web link
+        XCTAssertTrue(bmw.notes[0].files[1].isLink)
+        XCTAssertEqual(Due.headline(bmw.due[0], unit: "mi"), "Overdue by 234 mi")
+        XCTAssertFalse(g.full)
     }
 
     func testReadsTheLinkCode() {
@@ -90,5 +92,302 @@ final class GarageTests: XCTestCase {
         XCTAssertNil(Links.parse("glovebox://link?server=javascript%3Aalert(1)&token=0123456789abcdef0123"))
         XCTAssertNil(Links.parse("glovebox://link?server=https%3A%2F%2Fa.example&token=short"))
         XCTAssertEqual(Links.normalise("cars.example.com/"), "https://cars.example.com")
+    }
+}
+
+
+final class DueTests: XCTestCase {
+    private func day(_ iso: String) -> Date { Due.date(iso)! }
+
+    private func item(_ d: String, _ s: DueStatus, date: String? = nil, odo: Int? = nil, days: Int = 0, dist: Int = 0, est: Int? = nil) -> GDue {
+        GDue(id: 1, description: d, urgency: s == .overdue ? .pastDue : s == .urgent ? .veryUrgent : s == .soon ? .urgent : .notUrgent,
+             dueDate: date, dueOdometer: odo, dueDays: days, dueDistance: dist, notes: "", status: s, estimatedDays: est)
+    }
+
+    private func car(_ due: [GDue]) -> GVehicle {
+        GVehicle(id: 1, year: 2018, make: "VW", model: "Tiguan", plate: "", image: nil, odometer: 51500, odometerUnit: "mi", usesHours: false,
+                 canEdit: true, canary: false, canaryDevice: nil, due: due, notes: [], documents: [])
+    }
+
+    /// The bug that started this: the garage showed the most urgent kind of reminder, not the one due soonest.
+    func testSoonestFirstWhateverItIsDueBy() {
+        let v = car([
+            item("Tires", .ok, odo: 55000, dist: 3500, est: 140),
+            item("Wipers", .ok, date: "2027-02-01", days: 45, est: 45),
+            item("Oil", .info, odo: 52300, dist: 800, est: 32),
+            item("Inspection", .overdue, date: "2026-12-15", days: -3, est: -3),
+            item("Coolant", .soon, odo: 51560, dist: 60, est: 2),
+        ]).today(day("2026-12-18"))
+        XCTAssertEqual(v.due.map(\.description), ["Inspection", "Coolant", "Oil", "Wipers", "Tires"])
+    }
+
+    func testCountsFromTodayAfterAnOldSync() {
+        let d = Due.live(item("Wipers", .soon, date: "2026-12-15", days: 5, est: 5), odometer: 51500, today: day("2026-12-18"))
+        XCTAssertEqual(d.dueDays, -3)
+        XCTAssertEqual(d.status, .overdue)
+        XCTAssertEqual(Due.headline(d, unit: "mi"), "Overdue by 3 days")
+        let today = Due.live(item("Plates", .soon, date: "2026-12-18", days: 1), odometer: 0, today: day("2026-12-18"))
+        XCTAssertEqual(Due.headline(today, unit: "mi"), "Due today")
+        let ahead = Due.live(item("Oil", .ok, odo: 52300, dist: 1200, est: 48), odometer: 51500, today: day("2026-12-18"))
+        XCTAssertEqual(Due.headline(ahead, unit: "mi"), "Due in 800 mi")
+        XCTAssertEqual(Due.pace(ahead), "about 7 weeks at your pace")
+    }
+
+    func testWords() {
+        XCTAssertEqual(Due.inDays(1), "tomorrow")
+        XCTAssertEqual(Due.inDays(21), "in 3 weeks")
+        XCTAssertEqual(Due.inDays(913), "in 2.5 years")
+        XCTAssertEqual(Due.span(16), "2 weeks")
+        XCTAssertNil(Due.parseDate("2026-02-30"))
+        XCTAssertNil(Due.parseDate("12/01/2026"))
+    }
+}
+
+final class MarkdownTests: XCTestCase {
+    func testBlocks() {
+        let b = Markdown.parse("# Tires\n\n- [x] rotated\n- [ ] balanced\n1. first\n\n| Axle | Size |\n|---|---|\n| Front | 225/40R19 |\n\n---\n> quoted")
+        XCTAssertEqual(b[0], .heading(1, [.text("Tires")]))
+        XCTAssertEqual(b[1], .item(0, false, 0, true, [.text("rotated")]))
+        XCTAssertEqual(b[2], .item(0, false, 0, false, [.text("balanced")]))
+        XCTAssertEqual(b[3], .item(0, true, 1, nil, [.text("first")]))
+        if case .table(let h, let rows) = b[4] { XCTAssertEqual(h.count, 2); XCTAssertEqual(rows[0][1], [.text("225/40R19")]) } else { XCTFail("no table") }
+        XCTAssertEqual(b[5], .rule)
+    }
+
+    func testInline() {
+        let i = Markdown.inline("**bold** *it* ~~gone~~ `code` [web](https://example.com) a_b_c")
+        XCTAssertEqual(i[0], .bold([.text("bold")]))
+        XCTAssertEqual(i[2], .italic([.text("it")]))
+        XCTAssertEqual(i[4], .strike([.text("gone")]))
+        XCTAssertEqual(i[6], .code("code"))
+        XCTAssertEqual(i[8], .link([.text("web")], "https://example.com"))
+        XCTAssertEqual(i[9], .text(" a_b_c"))
+        XCTAssertEqual(Markdown.inline("***both***"), [.bold([.italic([.text("both")])])])
+        XCTAssertEqual(Markdown.inline("[x](javascript:alert(1))"), [.text("[x](javascript:alert(1))")])
+        XCTAssertEqual(Markdown.plain("# Tires\n- **rotated** and *balanced*"), "Tires rotated and balanced")
+    }
+}
+
+final class RecordsTests: XCTestCase {
+    func testNumbers() {
+        XCTAssertEqual(Numbers.parse("41,07", decimalComma: false), 41.07)
+        XCTAssertEqual(Numbers.parse("1,250", decimalComma: false), 1250)
+        XCTAssertEqual(Numbers.parse("1,250", decimalComma: true), 1.25)
+        XCTAssertEqual(Numbers.parse("1.234,5"), 1234.5)
+        XCTAssertNil(Numbers.parse("12.3.4"))
+        XCTAssertNil(Numbers.parse("4-2"))
+        XCTAssertEqual(Numbers.whole("61,207"), 61207)
+        XCTAssertEqual(Numbers.plain(12.5), "12.5")
+    }
+
+    func testFileNames() {
+        XCTAssertEqual(DocumentNames.displayName("Insurance card", "/documents/3f1e_card.pdf"), "Insurance card.pdf")
+        XCTAssertEqual(DocumentNames.displayName("a/b", "/documents/x.jpg"), "a_b.jpg")
+        XCTAssertEqual(DocumentNames.cacheName("/documents/abc_tires.jpg"), "abc_tires.jpg")
+        XCTAssertNotEqual(DocumentNames.cacheName("/documents/réçu 1.pdf"), DocumentNames.cacheName("/documents/réçu 2.pdf"))
+        XCTAssertEqual(DocumentNames.kindOf("/documents/a.PDF?x=1"), "pdf")
+        XCTAssertFalse(DocumentNames.plausible(Data("<!DOCTYPE html>".utf8), size: 15, url: "/documents/a.pdf"))
+        XCTAssertTrue(DocumentNames.plausible(Data("%PDF-1.7".utf8), size: 8, url: "/documents/a.pdf"))
+    }
+
+    /// What Glovebox 0.5 and 0.6 left on the phone still goes to the server after the update.
+    func testReadsAnOlderOutbox() {
+        let old = Data("""
+        [{"id":5,"kind":"fuel","vehicleId":2,"fields":{"date":"2026-12-02","odometer":"61207","fuel":"11.5","cost":"41.07","full":"true","notes":"x"}},
+         {"id":6,"kind":"note","vehicleId":2,"fields":{"description":"Trouble codes cleared","text":"P0300","tags":"canary"}},
+         {"id":7,"kind":"","vehicleId":2,"fields":{}}]
+        """.utf8)
+        let items = OutboxItem.parse(old)
+        XCTAssertEqual(items.count, 2)
+        XCTAssertEqual(GarageParser.int(items[0].body["odometer"]), 61207)
+        XCTAssertEqual(GarageParser.dbl(items[0].body["cost"]), 41.07)
+        XCTAssertEqual(items[1].body["noteText"] as? String, "P0300")
+        let back = OutboxItem.parse(OutboxItem.write(items))
+        XCTAssertEqual(back.map(\.id), items.map(\.id))
+    }
+}
+
+/// Throws random and half-broken input at everything the app reads from outside, as the Android app's FuzzTest
+/// does. FUZZ_SECONDS sets how long (5 by default); a failure prints the seed, and FUZZ_SEED replays it.
+final class FuzzTests: XCTestCase {
+    private var seconds: Double { Double(ProcessInfo.processInfo.environment["FUZZ_SECONDS"] ?? "") ?? 5 }
+
+    private struct Rng: RandomNumberGenerator {
+        var state: UInt64
+        mutating func next() -> UInt64 { state &+= 0x9E3779B97F4A7C15; var z = state; z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9; z = (z ^ (z >> 27)) &* 0x94D049BB133111EB; return z ^ (z >> 31) }
+    }
+
+    private let pieces = ["*", "**", "***", "_", "__", "~~", "`", "```", "[", "]", "(", ")", "![", "<", ">", "&", "&amp;", "&#x1F697;", "&#99999999;",
+        "#", "## ", "- ", "- [ ] ", "- [x] ", "1. ", "> ", "|", "|---|", "\n", "\n\n", "    ", "\t", "\\", "https://example.com/a", "javascript:x", "<br>",
+        "<https://x.y>", "word", " ", "é", "🚗", "\u{0}", "\r", "\u{202E}", "---", "===", "x", "a_b", "[t](https://e.com)", "](", "e\u{301}"]
+
+    private func soup(_ r: inout Rng, _ max: Int) -> String {
+        var s = ""
+        for _ in 0..<Int.random(in: 0..<max, using: &r) {
+            switch Int.random(in: 0..<10, using: &r) {
+            case 0: if let u = Unicode.Scalar(UInt32.random(in: 0x20..<0x2FFFF, using: &r)) { s.unicodeScalars.append(u) }
+            case 1: s += String(repeating: pieces.randomElement(using: &r)!, count: Int.random(in: 1..<40, using: &r))
+            default: s += pieces.randomElement(using: &r)!
+            }
+        }
+        return s
+    }
+
+    private func value(_ r: inout Rng, _ depth: Int) -> Any {
+        switch Int.random(in: 0..<(depth > 3 ? 6 : 9), using: &r) {
+        case 0: return NSNull()
+        case 1: return Bool.random(using: &r)
+        case 2: return [0, -1, 1, Int(Int32.max), Int(Int32.min), Int.random(in: -1_000_000...1_000_000, using: &r)].randomElement(using: &r)!
+        case 3: return [0.5, -1e308, 1e308, 3.14159, -0.0].randomElement(using: &r)!
+        case 4: return ["", "2026-12-01", "9999-99-99", "/documents/a.pdf", "https://x.y/z", "//evil", "NaN", "1e999", "-5", "PastDue", "overdue", "Both"].randomElement(using: &r)!
+        case 5: return soup(&r, 4)
+        case 6: return (0..<Int.random(in: 0..<4, using: &r)).map { _ in value(&r, depth + 1) }
+        default:
+            var o: [String: Any] = [:]
+            for _ in 0..<Int.random(in: 0..<5, using: &r) { o[["id", "url", "name", "files", "due", "text", "x"].randomElement(using: &r)!] = value(&r, depth + 1) }
+            return o
+        }
+    }
+
+    private func mutate(_ r: inout Rng, _ node: Any, _ depth: Int = 0) -> Any {
+        if Int.random(in: 0..<14, using: &r) == 0 { return value(&r, depth) }
+        if let o = node as? [String: Any] {
+            var out: [String: Any] = [:]
+            for (k, v) in o where Int.random(in: 0..<25, using: &r) != 0 { out[k] = mutate(&r, v, depth + 1) }
+            return out
+        }
+        if let a = node as? [Any] { return a.map { mutate(&r, $0, depth + 1) } }
+        return node
+    }
+
+    private let realSync = """
+    {"version":"3f2a","server":{"glovebox":"0.7.0","canary":true,"locale":"en-US","currency":"$"},
+     "account":{"name":"adam","permissions":["View","Edit"],"sections":["service","fuel"],"hideCosts":false},
+     "vehicles":[{"id":1,"year":2016,"make":"BMW","model":"435i","plate":"ABC","identifier":"ABC","image":"/images/a.jpg","odometer":103017,"odometerDate":"2026-12-10",
+       "odometerUnit":"mi","dailyDistance":31.5,"usesHours":false,"electric":false,"canEdit":true,"canDelete":false,"canary":true,
+       "canaryDevice":{"id":"w","name":"n","linkCode":"482913","firmware":"0.3.0"},
+       "due":[{"id":4,"description":"Oil","urgency":"Urgent","status":"soon","dueDate":null,"dueOdometer":105005,"dueDays":0,"dueDistance":1988,
+               "estimatedDays":63,"progress":0.8,"headsUpMark":0.9,"headsUpDistance":1000,"headsUpDays":30,"recurring":true,"muted":false,"notes":"","tags":["a"]}],
+       "notes":[{"id":7,"title":"T","text":"# x","pinned":true,"tags":[],"files":[{"name":"t.jpg","url":"/documents/t.jpg","kind":"image"}]}],
+       "documents":[{"kind":"service","recordId":12,"date":"2026-11-03","odometer":102400,"description":"B","files":[{"name":"i.pdf","url":"/documents/i.pdf","kind":"pdf"}]}],
+       "history":[{"kind":"service","id":12,"date":"2026-11-03","odometer":102400,"description":"B","cost":412.5,"files":1}],
+       "counts":{"service":12},"stats":{"fuelEconomy":"24.6","fuelEconomyUnit":"mpg","costTotal":5123.4},
+       "fillUps":[{"tripId":"t1","date":"2026-12-01","odometer":61000,"from":12,"to":96}],
+       "recalls":[{"campaign":"26V1","component":"Brakes","summary":"s","remedy":"r","date":"2026-01-01","parkIt":false}]}]}
+    """
+
+    private func fuzz(_ name: String, _ share: Double, _ body: (inout Rng) throws -> String) rethrows {
+        let fixed = ProcessInfo.processInfo.environment["FUZZ_SEED"].flatMap(UInt64.init)
+        let until = Date().addingTimeInterval(seconds * share)
+        var seed = fixed ?? UInt64(Date().timeIntervalSince1970 * 1000)
+        var runs = 0
+        repeat {
+            var r = Rng(state: seed)
+            let input = try body(&r)
+            if Thread.current.threadDictionary["fuzzFailed"] != nil { XCTFail("\(name) failed with seed \(seed) (replay with FUZZ_SEED=\(seed)); input: \(input.prefix(600))"); return }
+            runs += 1
+            seed &+= 1
+        } while fixed == nil && Date() < until
+        print("fuzz \(name): \(runs) runs")
+    }
+
+    /// JSON for a mutated tree; JSONSerialization traps on anything that isn't JSON, so that is checked first.
+    private func json(_ v: Any) -> Data { JSONSerialization.isValidJSONObject(v) ? ((try? JSONSerialization.data(withJSONObject: v)) ?? Data()) : Data() }
+
+    private func check(_ ok: Bool) { if !ok { Thread.current.threadDictionary["fuzzFailed"] = true } }
+
+    func testEverything() throws {
+        let base = try JSONSerialization.jsonObject(with: Data(realSync.utf8))
+        let today = Due.date("2026-12-18")!
+        fuzz("sync", 0.3) { r in
+            let data: Data
+            switch Int.random(in: 0..<5, using: &r) {
+            case 0: data = Data(soup(&r, 30).utf8)
+            case 1:
+                let cut = Int.random(in: 0..<realSync.count, using: &r)
+                data = Data((String(realSync.prefix(cut)) + soup(&r, 3) + String(realSync.dropFirst(cut))).utf8)
+            default: data = json(mutate(&r, base))
+            }
+            guard let g = try? GarageParser.parse(data) else { return String(decoding: data, as: UTF8.self) }
+            let t = g.today(today)
+            _ = t.attention()
+            for v in t.vehicles {
+                _ = (v.name, v.unit, v.plateText, v.pressing, v.documentCount)
+                check(zip(v.due, v.due.dropFirst()).allSatisfy { $0.sortKey <= $1.sortKey })
+                for d in v.due {
+                    _ = (Due.headline(d, unit: v.unit), Due.short(d, unit: v.unit), Due.target(d, unit: v.unit), Due.pace(d), Due.headsUp(d, unit: v.unit))
+                    if let p = d.progress { check((0...1).contains(p)) }
+                }
+                for f in v.documents.flatMap(\.files) + v.notes.flatMap(\.files) {
+                    check((f.url.hasPrefix("/") && !f.url.hasPrefix("//")) || f.isLink)
+                    _ = (f.title, f.type, f.cacheName)
+                }
+                if let i = v.image { check(i.hasPrefix("/") && !i.hasPrefix("//")) }
+                _ = Due.monthDay(v.odometerDate)
+                _ = t.money(v.stats.costTotal)
+            }
+            return String(decoding: data, as: UTF8.self)
+        }
+        fuzz("markdown", 0.3) { r in
+            let text = Int.random(in: 0..<20, using: &r) == 0 ? String(repeating: soup(&r, 4), count: Int.random(in: 1..<1500, using: &r)) : soup(&r, 120)
+            let start = Date()
+            let blocks = Markdown.parse(text)
+            _ = Markdown.plain(text)
+            check(Date().timeIntervalSince(start) < 3)
+            func inl(_ n: [MdInline]) {
+                for x in n {
+                    switch x {
+                    case .link(let c, let u): check(Markdown.safeUrl(u) == u); inl(c)
+                    case .image(_, let u): check(Markdown.safeUrl(u) == u)
+                    case .bold(let c), .italic(let c), .strike(let c): inl(c)
+                    default: break
+                    }
+                }
+            }
+            func walk(_ bs: [MdBlock]) {
+                for b in bs {
+                    switch b {
+                    case .heading(let l, let t): check((1...6).contains(l)); inl(t)
+                    case .paragraph(let t): inl(t)
+                    case .item(let indent, _, _, _, let t): check((0...6).contains(indent)); inl(t)
+                    case .quote(let inner): walk(inner)
+                    case .table(let h, let rows): check(rows.allSatisfy { $0.count == h.count })
+                    default: break
+                    }
+                }
+            }
+            walk(blocks)
+            let plain = text.filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
+            if !plain.isEmpty && plain.count <= Markdown.maxInput && !plain.lowercased().hasPrefix("http") { check(Markdown.parse(plain) == [.paragraph([.text(plain)])]) }
+            return text
+        }
+        fuzz("files", 0.15) { r in
+            let url = ["/documents/", "/images/", "https://e.com/", "", "//", "/"].randomElement(using: &r)! + soup(&r, 6) + ["", ".pdf", ".JPG", ".", "..", "?a=.pdf", "#x"].randomElement(using: &r)!
+            let name = soup(&r, 5)
+            let cache = DocumentNames.cacheName(url)
+            check(!cache.isEmpty && cache.count <= 130 && cache.allSatisfy { ($0.isASCII && ($0.isLetter || $0.isNumber)) || "._-".contains($0) } && cache != "." && cache != "..")
+            let shown = DocumentNames.displayName(name, url)
+            check(!shown.trimmingCharacters(in: .whitespaces).isEmpty && !shown.contains(where: { "/\\:*?\"<>|".contains($0) }) && shown.count <= 110)
+            let ext = DocumentNames.extension_(url)
+            if !ext.isEmpty { check(shown.hasSuffix("." + ext)) }
+            _ = DocumentNames.plausible(Data(soup(&r, 8).utf8), size: 10, url: url)
+            return name + " | " + url
+        }
+        fuzz("numbers and outbox", 0.25) { r in
+            let text = String((0..<Int.random(in: 0..<14, using: &r)).map { _ in Array("0123456789,.-' \u{00A0}e+x").randomElement(using: &r)! })
+            if let v = Numbers.parse(text, decimalComma: true) { check(v.isFinite) }
+            if let v = Numbers.parse(text, decimalComma: false) { check(v.isFinite) }
+            if let w = Numbers.whole(text) { check(w >= 0) }
+            let n = Double.random(in: -1e9...1e9, using: &r)
+            if let back = Numbers.parse(Numbers.plain(n), decimalComma: Bool.random(using: &r)) { check(abs(back - n) < 1e-5) } else { check(false) }
+            _ = Money.format(n, locale: ["en-US", "de-DE", "", "xx", "!!"].randomElement(using: &r)!, symbol: ["$", "€", "", "¤"].randomElement(using: &r)!)
+            let sample = OutboxItem(id: 1, kind: "fuel", vehicleId: 2, body: ["date": "2026-12-01", "odometer": 5], attachments: [.init(name: "a", path: "/x")], reminderId: 3)
+            let data = Bool.random(using: &r) ? Data(soup(&r, 20).utf8)
+                : json([mutate(&r, (try? JSONSerialization.jsonObject(with: OutboxItem.write([sample]))) ?? [])])
+            let items = OutboxItem.parse(data)
+            items.forEach { check($0.vehicleId > 0 && !$0.kind.isEmpty); _ = $0.summary }
+            check(OutboxItem.parse(OutboxItem.write(items)).map(\.id) == items.map(\.id))
+            return text
+        }
     }
 }

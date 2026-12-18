@@ -7,7 +7,9 @@ import android.companion.CompanionDeviceManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -67,6 +69,9 @@ class ScreensTest {
                         path.startsWith("/api/vehicle/odometerrecords/latest") -> "61207"
                         path.startsWith("/api/app/sync") -> SYNC
                         path.startsWith("/api/app/canary") -> CANARY
+                        path.startsWith("/api/app/vehicles/1/records/service") -> SERVICE
+                        path.startsWith("/api/app/vehicles/1/records/note") -> NOTES
+                        path.startsWith("/api/app/vehicles/") -> "{\"ok\":true,\"records\":[]}"
                         else -> "[]"
                     }.toByteArray()
                     c.getOutputStream().apply {
@@ -138,9 +143,21 @@ class ScreensTest {
 
     @Test @Config(qualifiers = "+night") fun garageDark() = shoot("garage-dark", waitFor = "Registration")
 
-    @Test fun vehicle() = shoot("vehicle", open = "2016 BMW 435i xDrive Gran Coupe", waitFor = "Due")
+    @Test fun vehicle() = shoot("vehicle", open = CAR, waitFor = "Coming up")
 
-    @Test fun canary() = shoot("canary", open = "2016 BMW 435i xDrive Gran Coupe", tab = "CANary", waitFor = "Worth a look")
+    @Test @Config(qualifiers = "+night") fun vehicleDark() = shoot("vehicle-dark", open = CAR, waitFor = "Coming up")
+
+    @Test fun service() = shoot("service", open = CAR, tile = "Service", waitFor = "Brake pads and rotors")
+
+    @Test fun serviceRecord() = shoot("service-record", open = CAR, tile = "Service", then = "Brake pads and rotors", waitFor = "Documents")
+
+    @Test fun notes() = shoot("notes", open = CAR, tile = "Notes", waitFor = "Tire sizes")
+
+    @Test fun documents() = shoot("documents", open = CAR, tile = "Documents", waitFor = "invoice.pdf")
+
+    @Test fun addFuel() = shoot("add-fuel", open = CAR, then = "Log fuel-up", waitFor = "Filled to full")
+
+    @Test fun canary() = shoot("canary", open = CAR, tile = "CANary", waitFor = "Worth a look")
 
     @Test fun dashboardLight() = shoot("dashboard-light", tab = "Drive")
 
@@ -153,12 +170,23 @@ class ScreensTest {
     @Test @Config(qualifiers = "+night")
     fun settingsDark() = shoot("settings-dark", tab = "Settings", waitFor = "Signed in")
 
-    private fun shoot(name: String, tab: String? = null, waitFor: String? = null, open: String? = null) {
+    private fun shoot(name: String, tab: String? = null, waitFor: String? = null, open: String? = null, tile: String? = null, then: String? = null) {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             compose.waitForIdle()
             if (open != null) {
                 compose.waitUntil(10_000) { compose.onAllNodes(hasText(open)).fetchSemanticsNodes().isNotEmpty() }
                 compose.onAllNodesWithText(open)[0].performClick()
+                compose.waitForIdle()
+            }
+            if (tile != null) {
+                // the record tiles sit at the foot of the car's page
+                compose.onAllNodes(hasScrollToNodeAction())[0].performScrollToNode(hasText(tile))
+                compose.onAllNodesWithText(tile)[0].performClick()
+                compose.waitForIdle()
+            }
+            if (then != null) {
+                compose.waitUntil(10_000) { compose.onAllNodes(hasText(then)).fetchSemanticsNodes().isNotEmpty() }
+                compose.onAllNodesWithText(then)[0].performClick()
                 compose.waitForIdle()
             }
             if (tab != null) compose.onAllNodesWithText(tab)[0].performClick()
@@ -182,19 +210,35 @@ class ScreensTest {
     }
 
     companion object {
-        /** Made-up data in the shape Glovebox's /api/app/sync returns. */
-        val SYNC = """{"version":"3f2a9c01aa77b0de","server":{"glovebox":"0.5.0","canary":true},"vehicles":[
-          {"id":1,"year":2016,"make":"BMW","model":"435i xDrive Gran Coupe","plate":"","image":null,"odometer":61207,"odometerUnit":"mi",
-           "usesHours":false,"canEdit":true,"canary":true,
-           "due":[{"id":2,"description":"Registration","urgency":"PastDue","dueDate":"2026-12-01","dueOdometer":null,"dueDays":-16,"dueDistance":0,"notes":""},
-                  {"id":4,"description":"Oil service (counted by the car)","urgency":"Urgent","dueDate":null,"dueOdometer":63195,"dueDays":0,"dueDistance":1988,"notes":""},
-                  {"id":5,"description":"Brake fluid","urgency":"NotUrgent","dueDate":"2027-06-01","dueOdometer":null,"dueDays":166,"dueDistance":0,"notes":""}],
-           "notes":[{"id":7,"title":"Tire sizes","text":"Front 225/40R19, rear 255/35R19","pinned":true,"files":[]}],
-           "documents":[{"kind":"service","recordId":12,"date":"2026-11-03","odometer":60900,"description":"Brake pads","files":[{"name":"invoice.pdf","url":"/documents/9f_invoice.pdf"}]}]},
-          {"id":2,"year":2018,"make":"Volkswagen","model":"Tiguan","plate":"","image":null,"odometer":48120,"odometerUnit":"mi",
-           "usesHours":false,"canEdit":true,"canary":false,
-           "due":[{"id":9,"description":"Tire rotation","urgency":"NotUrgent","dueDate":null,"dueOdometer":50000,"dueDays":0,"dueDistance":1880,"notes":""}],
-           "notes":[],"documents":[]}]}"""
+        const val CAR = "BMW 435i xDrive Gran Coupe"
+
+        /** Made-up data in the shape Glovebox 0.7's /api/app/sync returns. */
+        val SYNC = """{"version":"3f2a9c01aa77b0de","server":{"glovebox":"0.7.0","canary":true},"locale":"en-US","currency":"$",
+          "account":{"name":"adam","permissions":["View","Edit"],"sections":[],"hideCosts":false},"vehicles":[
+          {"id":1,"year":2016,"make":"BMW","model":"435i xDrive Gran Coupe","plate":"","identifier":"GBX 435","image":null,"odometer":61207,"odometerUnit":"mi",
+           "odometerDate":"2026-12-16","dailyDistance":31.5,"usesHours":false,"canEdit":true,"canDelete":false,"canary":true,"electric":false,"tags":[],
+           "due":[{"id":2,"description":"Registration","urgency":"PastDue","status":"overdue","dueDate":"2026-12-01","dueOdometer":null,"dueDays":-16,"dueDistance":0,"estimatedDays":-16,"notes":"","recurring":true,"progress":1.0},
+                  {"id":4,"description":"Oil service (counted by the car)","urgency":"Urgent","status":"soon","dueDate":null,"dueOdometer":63195,"dueDays":0,"dueDistance":1988,"estimatedDays":63,"notes":"","recurring":true,"progress":0.8,"headsUpMark":0.7,"headsUpDistance":1500},
+                  {"id":5,"description":"Brake fluid","urgency":"NotUrgent","status":"ok","dueDate":"2027-06-01","dueOdometer":null,"dueDays":166,"dueDistance":0,"estimatedDays":166,"notes":"","recurring":true,"progress":0.55,"headsUpMark":0.92,"headsUpDays":30}],
+           "notes":[{"id":7,"title":"Tire sizes","text":"Front **225/40R19**, rear **255/35R19**\n\n- [x] Winter set in the garage\n- [ ] Rotate in spring","pinned":true,"files":[],"tags":["tires"]}],
+           "documents":[{"kind":"service","recordId":12,"date":"2026-11-03","odometer":60900,"description":"Brake pads and rotors","files":[{"name":"invoice.pdf","url":"/documents/9f_invoice.pdf","kind":"pdf"},{"name":"Old pads","url":"/documents/2c_pads.jpg","kind":"image"}]}],
+           "history":[{"kind":"service","recordId":12,"date":"2026-11-03","odometer":60900,"description":"Brake pads and rotors","cost":612.40,"files":2},
+                      {"kind":"service","recordId":11,"date":"2026-08-21","odometer":57110,"description":"Oil service","cost":148.00,"files":0},
+                      {"kind":"upgrade","recordId":3,"date":"2026-06-02","odometer":54300,"description":"Stage 1 tune","cost":595.00,"files":1}],
+           "counts":{"reminder":3,"service":2,"repair":0,"upgrade":1,"fuel":24,"odometer":40,"tax":1,"note":1,"plan":2,"supply":3,"equipment":1,"inspection":0},
+           "stats":{"fuelEconomy":"24.1","fuelEconomyUnit":"mpg","lastFuelDate":"2026-12-12","openPlans":2,"costThisYear":2314.85,"costTotal":6120.10,"costPerDistance":0.11},
+           "fillUps":[],"recalls":[]},
+          {"id":2,"year":2018,"make":"Volkswagen","model":"Tiguan","plate":"","identifier":"","image":null,"odometer":48120,"odometerUnit":"mi",
+           "usesHours":false,"canEdit":true,"canary":false,"dailyDistance":22.0,
+           "due":[{"id":9,"description":"Tire rotation","urgency":"NotUrgent","status":"info","dueDate":null,"dueOdometer":50000,"dueDays":0,"dueDistance":1880,"estimatedDays":85,"notes":"","recurring":true,"progress":0.75,"headsUpMark":0.7}],
+           "notes":[],"documents":[],"history":[],"counts":{},"stats":{}}]}"""
+
+        val SERVICE = """{"ok":true,"records":[
+          {"id":12,"date":"2026-11-03","odometer":60900,"description":"Brake pads and rotors","cost":612.40,"notes":"Front and rear. **Pagid** pads, Zimmermann rotors.\n\n- Wear sensors replaced too","tags":["brakes"],
+           "files":[{"name":"invoice.pdf","url":"/documents/9f_invoice.pdf"},{"name":"Old pads","url":"/documents/2c_pads.jpg"}],"extraFields":[]},
+          {"id":11,"date":"2026-08-21","odometer":57110,"description":"Oil service","cost":148.00,"notes":"","tags":["oil"],"files":[],"extraFields":[]}]}"""
+
+        val NOTES = """{"ok":true,"records":[{"id":7,"description":"Tire sizes","noteText":"Front **225/40R19**, rear **255/35R19**\n\n- [x] Winter set in the garage\n- [ ] Rotate in spring","pinned":true,"tags":["tires"],"files":[]}]}"""
 
         val CANARY = """{"ok":true,"week":"2026-12-14","worst":"advisory","stats":{"drives":9,"distance":"212 mi","duration":"5 h 40 min","economy":"24.1 mpg"},
           "tuned":false,"findings":[{"id":"timing_one_cylinder","title":"Ignition timing","headline":"One cylinder pulls timing","severity":"advisory",

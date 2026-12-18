@@ -10,7 +10,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.DirectionsCar
-import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.MonitorHeart
 import androidx.compose.runtime.LaunchedEffect
@@ -32,6 +31,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.au12.glovebox.data.EventLog
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.background
+import androidx.compose.animation.togetherWith
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -148,87 +152,118 @@ private fun Root(activity: MainActivity) {
     }
     LaunchedEffect(Unit) { SyncWorker.now(ctx); SyncWorker.schedulePeriodic(ctx) }
     var tab by rememberSaveable { mutableStateOf(Tab.GARAGE) }
-    var vehicleId by rememberSaveable { mutableStateOf<Int?>(null) }
-    var webPage by rememberSaveable { mutableStateOf<String?>(null) }
     var canaryOpen by rememberSaveable { mutableStateOf(false) }
+    val stack = rememberSaveable(saver = ScreenStackSaver) { androidx.compose.runtime.mutableStateListOf<Screen>() }
+    val nav = androidx.compose.runtime.remember(stack) { Navigator(stack) }
     val garage by Garage.get(ctx).flow.collectAsStateWithLifecycle()
-    val open = vehicleId?.let { garage.vehicle(it) }
-    BackHandler(enabled = webPage == null && tab == Tab.GARAGE && vehicleId != null) { vehicleId = null }
-    BackHandler(enabled = webPage == null && !canaryOpen && tab != Tab.GARAGE) { tab = Tab.GARAGE }
+    val top = nav.top
+    BackHandler(enabled = tab == Tab.GARAGE && top != null && top !is Screen.Web) { nav.pop() }
+    BackHandler(enabled = !canaryOpen && tab != Tab.GARAGE) { tab = Tab.GARAGE }
+    // screens that take the whole window: no tab bar while they are open
+    val full = tab == Tab.GARAGE && (top is Screen.Edit || top is Screen.Viewer || top is Screen.Web)
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
+            if (tab != Tab.GARAGE) TopAppBar(
                 navigationIcon = {
-                    if (webPage != null || canaryOpen || (tab == Tab.GARAGE && vehicleId != null)) {
-                        IconButton(onClick = { if (webPage != null) webPage = null else if (canaryOpen) canaryOpen = false else vehicleId = null }) {
-                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back")
-                        }
-                    }
+                    if (canaryOpen && tab == Tab.CAR) IconButton(onClick = { canaryOpen = false }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
                 },
                 title = {
                     when {
-                        webPage != null -> Text("Glovebox")
-                        canaryOpen -> Text("CANary on this phone")
-                        tab == Tab.GARAGE && open != null -> Column {
-                            Text(open.name, style = MaterialTheme.typography.titleLarge, maxLines = 1,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                            if (open.plate.isNotBlank()) Text(open.plate, style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
+                        canaryOpen && tab == Tab.CAR -> Text("CANary on this phone")
                         tab == Tab.CAR -> Column {
                             Text("Drive", style = MaterialTheme.typography.titleLarge)
-                            if (settings.vehicleName.isNotBlank()) {
-                                Text(settings.vehicleName, style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
+                            if (settings.vehicleName.isNotBlank()) Text(settings.vehicleName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        else -> Text(tab.label)
+                        else -> Text(tab.label, style = MaterialTheme.typography.titleLarge)
                     }
                 },
                 actions = {
-                    if (tab == Tab.ACTIVITY && webPage == null) {
+                    if (tab == Tab.ACTIVITY) {
                         IconButton(onClick = { shareLog(ctx) }) { Icon(Icons.Outlined.Share, "Share log") }
                         IconButton(onClick = { EventLog.clear() }) { Icon(Icons.Outlined.DeleteSweep, "Clear log") }
                     }
                     if (tab == Tab.CAR && !canaryOpen && (settings.phoneCanary || settings.canaryMac != null)) {
                         IconButton(onClick = { canaryOpen = true }) { Icon(Icons.Outlined.MonitorHeart, "CANary") }
                     }
-                    if (tab == Tab.GARAGE && webPage == null && open != null && open.canary) {
-                        IconButton(onClick = { webPage = "/Canary/Handoff?vehicleId=${open.id}" }) {
-                            Icon(Icons.Outlined.Build, "For the mechanic")
-                        }
-                    }
-                    if (tab == Tab.GARAGE && webPage == null) {
-                        IconButton(onClick = { webPage = if (open != null) "/Vehicle/Index?vehicleId=${open.id}" else "/" }) {
-                            Icon(Icons.Outlined.Language, "Open the full page")
-                        }
-                    }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
             )
         },
         bottomBar = {
-            if (webPage == null && !canaryOpen) NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+            if (!full && !(canaryOpen && tab == Tab.CAR)) NavigationBar(containerColor = gb.surface, tonalElevation = 0.dp) {
                 Tab.entries.forEach { t ->
                     NavigationBarItem(
-                        selected = tab == t, onClick = { if (tab == t && t == Tab.GARAGE) vehicleId = null; tab = t },
+                        selected = tab == t, onClick = { if (tab == t && t == Tab.GARAGE) nav.home(); tab = t },
                         icon = { Icon(t.icon, null) }, label = { Text(t.label) },
+                        colors = androidx.compose.material3.NavigationBarItemDefaults.colors(indicatorColor = gb.sunken, selectedIconColor = gb.text, selectedTextColor = gb.text,
+                            unselectedIconColor = gb.text3, unselectedTextColor = gb.text3),
                     )
                 }
             }
         },
     ) { pad ->
-        Box(Modifier.fillMaxSize().padding(pad)) {
-            val page = webPage
-            when {
-                page != null -> WebScreen(page) { webPage = null }
-                canaryOpen -> CanaryDeviceScreen { canaryOpen = false }
-                tab == Tab.GARAGE && vehicleId != null -> VehicleScreen(vehicleId!!)
-                tab == Tab.GARAGE -> GarageScreen { vehicleId = it.id }
-                tab == Tab.CAR -> DashboardScreen(activity, onOpenSettings = { tab = Tab.SETTINGS })
-                tab == Tab.ACTIVITY -> ActivityScreen()
-                else -> SettingsScreen(activity)
+        // the garage's own screens draw under the status bar (the car photo reaches the top); the rest sit below it
+        val insets = if (tab == Tab.GARAGE) Modifier.padding(bottom = pad.calculateBottomPadding()) else Modifier.padding(pad)
+        Box(Modifier.fillMaxSize().then(insets)) {
+            when (tab) {
+                Tab.GARAGE -> GarageStack(nav, garage)
+                Tab.CAR -> if (canaryOpen) CanaryDeviceScreen { canaryOpen = false } else DashboardScreen(activity, onOpenSettings = { tab = Tab.SETTINGS })
+                Tab.ACTIVITY -> ActivityScreen()
+                Tab.SETTINGS -> SettingsScreen(activity)
+            }
+        }
+    }
+}
+
+/** The garage and everything under it, sliding in from the right as you go deeper and back out as you return. */
+@Composable
+private fun GarageStack(nav: Navigator, garage: com.au12.glovebox.data.GarageData) {
+    val depth = nav.stack.size
+    androidx.compose.animation.AnimatedContent(
+        targetState = depth to nav.top,
+        transitionSpec = {
+            val forward = targetState.first >= initialState.first
+            val enter = androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(280)) { w -> if (forward) w / 4 else -w / 4 } +
+                androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220))
+            val exit = androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(280)) { w -> if (forward) -w / 6 else w / 4 } +
+                androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(180))
+            enter togetherWith exit
+        },
+        contentKey = { it.second?.encode()?.toString() ?: "garage" },
+        label = "garage",
+    ) { (_, screen) ->
+        Box(Modifier.fillMaxSize().background(gb.bg)) {
+            when (screen) {
+                null -> Box(Modifier.statusBarsPadding()) { GarageScreen(nav) }
+                is Screen.Vehicle -> VehicleScreen(screen.id, nav)
+                is Screen.Records -> Column(Modifier.statusBarsPadding()) {
+                    GbTopBar(Kinds.of(screen.kind).many, onBack = { nav.pop() }) {
+                        IconButton(onClick = { nav.push(Screen.Web("/Vehicle/Index?vehicleId=${screen.vehicleId}&tab=${webTab(screen.kind)}")) }) {
+                            Icon(Icons.Outlined.Language, "Open on the web")
+                        }
+                    }
+                    RecordsScreen(screen.vehicleId, screen.kind, nav)
+                }
+                is Screen.Record -> Column(Modifier.statusBarsPadding()) {
+                    GbTopBar(Kinds.of(screen.kind).one, garage.vehicle(screen.vehicleId)?.name, onBack = { nav.pop() })
+                    RecordScreen(screen.vehicleId, screen.kind, screen.id, nav)
+                }
+                is Screen.Edit -> Box(Modifier.statusBarsPadding().navigationBarsPadding()) { EditScreen(screen, nav) }
+                is Screen.Documents -> Column(Modifier.statusBarsPadding()) {
+                    GbTopBar("Documents", onBack = { nav.pop() })
+                    DocumentsScreen(screen.vehicleId, nav)
+                }
+                is Screen.Viewer -> Box(Modifier.statusBarsPadding().navigationBarsPadding()) { ViewerScreen(screen, nav) }
+                is Screen.Canary -> Column(Modifier.statusBarsPadding()) {
+                    val v = garage.vehicle(screen.vehicleId)
+                    GbTopBar("CANary", v?.name, onBack = { nav.pop() })
+                    if (v != null) CanaryPanel(v) else EmptyState("This vehicle is no longer in your garage", "")
+                }
+                is Screen.Web -> Column(Modifier.statusBarsPadding().navigationBarsPadding()) {
+                    GbTopBar("Glovebox", onBack = { nav.pop() })
+                    WebScreen(screen.page) { nav.pop() }
+                }
             }
         }
     }

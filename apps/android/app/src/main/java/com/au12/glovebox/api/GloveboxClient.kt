@@ -50,16 +50,83 @@ class GloveboxClient(baseUrl: String, private val token: String) {
 
     fun guide(): String = request("GET", "/api/app/guide")
 
-    /** Downloads a document (a /documents/... address from the sync) to [target]. */
+    /** The record kinds, their fields and the units in use (from Glovebox 0.6). */
+    fun meta(): String = request("GET", "/api/app/meta")
+
+    /** A car's records of one kind, newest first. */
+    fun records(vehicleId: Int, kind: String): String = request("GET", "/api/app/vehicles/$vehicleId/records/${enc(kind)}")
+
+    /**
+     * Downloads a file the server keeps (a /documents/… or /images/… address) to [target]. The file gets its
+     * name only once all of it has arrived and it isn't a web page sent in its place, so there is never
+     * half a document, or a sign-in page, sitting on the phone under a document's name.
+     */
     fun download(path: String, target: File) {
+        require(path.startsWith("/") && !path.startsWith("//")) { "Not a file on the Glovebox server" }
         val conn = open("GET", path, auth = true)
+        conn.setRequestProperty("Accept", "*/*")
+        val tmp = File(target.path + ".part")
         try {
             val code = conn.responseCode
-            if (code !in 200..299) throw HttpError(code, "HTTP $code while downloading")
+            if (code in 300..399 || code == 401 || code == 403) throw HttpError(401, "Signed out on the server. Sign in again.")
+            if (code == 404) throw HttpError(404, "The server no longer has this file.")
+            if (code !in 200..299) throw HttpError(code, "The server answered $code for this file.")
             target.parentFile?.mkdirs()
-            val tmp = File(target.path + ".part")
-            conn.inputStream.use { input -> tmp.outputStream().use { input.copyTo(it) } }
+            val expected = conn.contentLengthLong
+            var total = 0L
+            conn.inputStream.use { input -> tmp.outputStream().use { out -> total = input.copyTo(out) } }
+            if (expected >= 0 && total != expected) throw IOException("The download stopped early. Try again.")
+            val head = tmp.inputStream().use { s -> ByteArray(1024).let { b -> val n = s.read(b); if (n <= 0) ByteArray(0) else b.copyOf(n) } }
+            if (!com.au12.glovebox.data.DocumentNames.plausible(head, total, path)) {
+                throw if (total == 0L) IOException("The server sent an empty file.") else HttpError(401, "The server sent a web page instead of the file. Sign in again.")
+            }
+            if (target.exists()) target.delete()
             if (!tmp.renameTo(target)) throw IOException("Could not save ${target.name}")
+        } finally {
+            tmp.delete()
+            conn.disconnect()
+        }
+    }
+
+    /**
+     * Stores files on the server (photos of receipts, PDFs) and returns what to put in a record's "files".
+     * Each pair is the name to give the file and the file itself.
+     */
+    fun upload(files: List<Pair<String, File>>): List<com.au12.glovebox.data.GFile> {
+        if (files.isEmpty()) return emptyList()
+        val boundary = "glovebox" + java.util.UUID.randomUUID().toString().replace("-", "")
+        val parts = files.map { (name, file) ->
+            val safe = name.map { if (it == '"' || it == '\\' || it.isISOControl()) '_' else it }.joinToString("").ifBlank { file.name }
+            val header = "--$boundary\r\nContent-Disposition: form-data; name=\"documents\"; filename=\"$safe\"\r\n" +
+                "Content-Type: ${com.au12.glovebox.data.DocumentNames.mime(safe)}\r\n\r\n"
+            header.toByteArray(Charsets.UTF_8) to file
+        }
+        val closing = "--$boundary--\r\n".toByteArray()
+        val length = parts.sumOf { it.first.size + it.second.length() + 2 } + closing.size
+        val conn = open("POST", "/api/app/files", auth = true)
+        try {
+            conn.doOutput = true
+            conn.readTimeout = 120_000
+            conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+            conn.setFixedLengthStreamingMode(length)
+            conn.outputStream.use { out ->
+                for ((header, file) in parts) {
+                    out.write(header)
+                    file.inputStream().use { it.copyTo(out) }
+                    out.write("\r\n".toByteArray())
+                }
+                out.write(closing)
+            }
+            val code = conn.responseCode
+            val text = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code in 300..399) throw HttpError(401, "Signed out on the server. Sign in again.")
+            val json = runCatching { JSONObject(text) }.getOrNull()
+            if (code !in 200..299) throw HttpError(code, json?.optString("error").orEmpty().ifBlank {
+                when (code) { 401, 403 -> "This phone isn't allowed to add files."; 404 -> "This server can't take files from the app. Is it Glovebox 0.6 or later?"; 413 -> "The file is too big for the server."; else -> "HTTP $code" }
+            })
+            val stored = com.au12.glovebox.data.GarageParser.files(json ?: JSONObject())
+            if (stored.size != files.size) throw IOException("The server kept ${stored.size} of ${files.size} files.")
+            return stored
         } finally {
             conn.disconnect()
         }
@@ -69,45 +136,58 @@ class GloveboxClient(baseUrl: String, private val token: String) {
     fun webUrl(page: String): String = "$base/api/app/web?to=${enc(page)}"
     fun webHeaders(): Map<String, String> = mapOf("x-api-key" to token)
 
-    fun addOdometer(vehicleId: Int, odometer: Long, notes: String, tags: String, date: Date = Date()): String =
-        add("odometer", vehicleId,
-            JSONObject().put("date", day(date)).put("odometer", odometer).put("notes", notes).put("tags", tagList(tags)),
-            "/api/vehicle/odometerrecords/add?vehicleId=$vehicleId", JSONObject()
-                .put("date", day(date)).put("odometer", odometer.toString()).put("notes", notes).put("tags", tags))
-
-    fun addFuel(vehicleId: Int, odometer: Long, fuel: Double, cost: Double, full: Boolean, missed: Boolean, notes: String, date: Date = Date()): String =
-        add("fuel", vehicleId,
-            JSONObject().put("date", day(date)).put("odometer", odometer).put("fuelConsumed", fuel).put("cost", cost)
-                .put("isFillToFull", full).put("missedFuelUp", missed).put("notes", notes),
-            "/api/vehicle/gasrecords/add?vehicleId=$vehicleId", JSONObject()
-                .put("date", day(date)).put("odometer", odometer.toString()).put("fuelConsumed", num(fuel)).put("cost", num(cost))
-                .put("isFillToFull", full.toString()).put("missedFuelUp", missed.toString()).put("notes", notes))
-
-    fun addService(vehicleId: Int, odometer: Long, description: String, cost: Double, notes: String, date: Date = Date()): String =
-        add("service", vehicleId,
-            JSONObject().put("date", day(date)).put("odometer", odometer).put("description", description).put("cost", cost).put("notes", notes),
-            "/api/vehicle/servicerecords/add?vehicleId=$vehicleId", JSONObject()
-                .put("date", day(date)).put("odometer", odometer.toString()).put("description", description).put("cost", num(cost)).put("notes", notes))
-
-    fun addNote(vehicleId: Int, description: String, text: String, tags: String): String =
-        add("note", vehicleId,
-            JSONObject().put("description", description).put("noteText", text).put("tags", tagList(tags)).put("pinned", false),
-            "/api/vehicle/notes/add?vehicleId=$vehicleId", JSONObject()
-                .put("description", description).put("noteText", text).put("tags", tags).put("pinned", "false"))
-
     /**
-     * Adds a record through /api/app, where a number is a number: upstream's API reads "41.07" with the
-     * server's language, and a server set to German or French stored it as 4107. A server older than
-     * Glovebox 0.6 doesn't have /api/app's records (404) and gets upstream's API as before.
+     * Adds a record of any kind through /api/app, where a number is a number: upstream's API reads "41.07"
+     * with the server's language, and a server set to German or French stored it as 4107. Returns the stored
+     * record when the server sends it. A server older than Glovebox 0.6 doesn't have /api/app's records
+     * (404); it gets upstream's API for the four kinds the app could add then.
      */
-    private fun add(kind: String, vehicleId: Int, typed: JSONObject, legacyPath: String, legacy: JSONObject): String {
+    fun addRecord(vehicleId: Int, kind: String, body: JSONObject): JSONObject? {
         try {
-            request("POST", "/api/app/vehicles/$vehicleId/records/$kind", typed.toString())
-            return "Saved"
+            val reply = request("POST", "/api/app/vehicles/$vehicleId/records/${enc(kind)}", body.toString())
+            return runCatching { JSONObject(reply).optJSONObject("record") }.getOrNull()
         } catch (e: HttpError) {
             if (e.code != 404 && e.code != 405) throw e
+            val legacy = legacy(kind, body) ?: throw HttpError(e.code, "This server is too old for that. Update Glovebox to 0.6 or later.")
+            post("${legacy.first}?vehicleId=$vehicleId", legacy.second)
+            return null
         }
-        return post(legacyPath, legacy)
+    }
+
+    /** Changes a record: only the fields in [body] change. */
+    fun updateRecord(vehicleId: Int, kind: String, id: Int, body: JSONObject): JSONObject? {
+        val reply = request("PUT", "/api/app/vehicles/$vehicleId/records/${enc(kind)}/$id", body.toString())
+        return runCatching { JSONObject(reply).optJSONObject("record") }.getOrNull()
+    }
+
+    fun deleteRecord(vehicleId: Int, kind: String, id: Int) {
+        request("DELETE", "/api/app/vehicles/$vehicleId/records/${enc(kind)}/$id")
+    }
+
+    /** Moves a repeating reminder on to its next interval, counted from the work that was just logged. */
+    fun reminderDone(vehicleId: Int, id: Int, date: String?, odometer: Long?) {
+        val body = JSONObject()
+        if (!date.isNullOrBlank()) body.put("date", date)
+        if (odometer != null && odometer > 0) body.put("odometer", odometer)
+        request("POST", "/api/app/vehicles/$vehicleId/reminders/$id/done", body.toString())
+    }
+
+    /** The same record for upstream's API, which reads every value as text. Null for kinds it can't add. */
+    private fun legacy(kind: String, b: JSONObject): Pair<String, JSONObject>? {
+        fun n(key: String) = num(b.optDouble(key, 0.0).takeIf { it.isFinite() } ?: 0.0)
+        fun tags() = (b.optJSONArray("tags")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList()).joinToString(" ")
+        return when (kind) {
+            "odometer" -> "/api/vehicle/odometerrecords/add" to JSONObject().put("date", b.optString("date")).put("odometer", b.optLong("odometer").toString())
+                .put("notes", b.optString("notes")).put("tags", tags())
+            "fuel" -> "/api/vehicle/gasrecords/add" to JSONObject().put("date", b.optString("date")).put("odometer", b.optLong("odometer").toString())
+                .put("fuelConsumed", n("fuelConsumed")).put("cost", n("cost")).put("isFillToFull", b.optBoolean("isFillToFull", true).toString())
+                .put("missedFuelUp", b.optBoolean("missedFuelUp", false).toString()).put("notes", b.optString("notes"))
+            "service" -> "/api/vehicle/servicerecords/add" to JSONObject().put("date", b.optString("date")).put("odometer", b.optLong("odometer").toString())
+                .put("description", b.optString("description")).put("cost", n("cost")).put("notes", b.optString("notes"))
+            "note" -> "/api/vehicle/notes/add" to JSONObject().put("description", b.optString("description")).put("noteText", b.optString("noteText"))
+                .put("tags", tags()).put("pinned", b.optBoolean("pinned", false).toString())
+            else -> null
+        }
     }
 
     private fun post(path: String, body: JSONObject): String {

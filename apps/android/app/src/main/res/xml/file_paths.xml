@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <files-path name="documents" path="documents/" />
+    <!-- Photos taken for a record, until the record has gone to the server. -->
+    <files-path name="outbox" path="outbox-files/" />
+    <!-- Copies under the document's own name, for sharing and "open with". -->
+    <cache-path name="shared" path="shared/" />
 </paths>

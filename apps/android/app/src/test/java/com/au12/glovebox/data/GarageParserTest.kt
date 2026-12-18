@@ -1,6 +1,5 @@
 package com.au12.glovebox.data
 
-import com.au12.glovebox.ui.dueWords
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -52,12 +51,43 @@ class GarageParserTest {
 
     @Test fun describesWhenThingsAreDue() {
         val bmw = GarageParser.parse(sample).vehicle(1)!!
-        assertEquals("in 1,988 mi", dueWords(bmw.due[0], bmw))
-        assertEquals("16 days ago", dueWords(bmw.due[1], bmw))
+        assertEquals("Due in 1,988 mi", Due.headline(bmw.due[0], bmw.unit))
+        assertEquals("Overdue by 2 weeks", Due.headline(bmw.due[1], bmw.unit))
+        assertEquals("in 1,988 mi", Due.short(bmw.due[0], bmw.unit))
     }
 
-    @Test fun ignoresFilesThatArentOnTheServer() {
-        val g = GarageParser.parse(sample.replace("/documents/9f_invoice.pdf", "https://elsewhere.example/x.pdf"))
-        assertTrue(g.vehicle(1)!!.documents[0].files.isEmpty())
+    @Test fun keepsWebLinksAndDropsAddressesThatGoNowhere() {
+        val linked = GarageParser.parse(sample.replace("/documents/9f_invoice.pdf", "https://elsewhere.example/x.pdf"))
+        val f = linked.vehicle(1)!!.documents[0].files.single()
+        assertTrue(f.isLink)
+        assertEquals("link", f.type)
+        for (bad in listOf("//elsewhere.example/x.pdf", "javascript:alert(1)", "file:///etc/passwd", "")) {
+            val g = GarageParser.parse(sample.replace("/documents/9f_invoice.pdf", bad))
+            assertTrue(bad, g.vehicle(1)!!.documents.isEmpty())
+        }
+    }
+
+    @Test fun anOlderServerStillParses() {
+        val g = GarageParser.parse(sample)
+        assertEquals(false, g.full)
+        assertTrue(g.account.canEdit)
+        assertEquals(0.0, g.vehicle(1)!!.dailyDistance, 0.0)
+    }
+
+    @Test fun readsTheFiguresOfA07Server() {
+        val newer = sample.replace("\"vehicles\":[", "\"account\":{\"name\":\"adam\",\"permissions\":[\"View\",\"Edit\"],\"sections\":[\"service\",\"fuel\"],\"hideCosts\":true},\"vehicles\":[")
+            .replace("\"odometerUnit\":\"mi\",", "\"odometerUnit\":\"mi\",\"odometerDate\":\"2026-12-10\",\"dailyDistance\":31.5,\"identifier\":\"ABC 123\",\"counts\":{\"service\":12,\"fuel\":40},\"stats\":{\"fuelEconomy\":\"24.6\",\"fuelEconomyUnit\":\"mpg\",\"costTotal\":5123.4},\"history\":[{\"kind\":\"service\",\"id\":12,\"date\":\"2026-11-03\",\"odometer\":102400,\"description\":\"Brake pads\",\"cost\":null,\"files\":1}],")
+        val g = GarageParser.parse(newer)
+        assertTrue(g.full)
+        assertEquals(false, g.account.canDelete)
+        assertEquals(listOf("service", "fuel"), g.account.sections)
+        assertTrue(g.account.hideCosts)
+        val bmw = g.vehicle(1)!!
+        assertEquals("ABC 123", bmw.plateText)
+        assertEquals(31.5, bmw.dailyDistance, 0.0)
+        assertEquals(12, bmw.count("service"))
+        assertEquals("24.6", bmw.stats.fuelEconomy)
+        assertNull(bmw.history.single().cost)
+        assertEquals("", g.money(12.5))
     }
 }

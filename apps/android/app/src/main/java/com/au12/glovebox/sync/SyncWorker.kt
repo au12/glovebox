@@ -12,11 +12,13 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.au12.glovebox.api.GloveboxClient
+import com.au12.glovebox.data.DocumentStore
 import com.au12.glovebox.data.EventLog
 import com.au12.glovebox.data.Garage
 import com.au12.glovebox.data.GarageData
 import com.au12.glovebox.data.LiveStatus
 import com.au12.glovebox.data.Outbox
+import com.au12.glovebox.data.RecordStore
 import com.au12.glovebox.data.Settings
 import com.au12.glovebox.data.TripPhase
 import kotlinx.coroutines.Dispatchers
@@ -38,10 +40,16 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         val garage = Garage.get(applicationContext)
         val client = GloveboxClient(settings)
         try {
-            Outbox.get(applicationContext).flush(client)
+            val sent = Outbox.get(applicationContext).flush(client)
             val text = client.sync(garage.current.version.ifBlank { null })
             if (text != null) garage.store(text) else garage.touched()
+            val records = RecordStore.get(applicationContext)
+            // What the server's records look like, kept so that adding works offline. A server older than 0.6 has none.
+            runCatching { records.refreshMeta(client) }
+            if (sent > 0 || text != null) records.changed()
             if (garage.current.canaryOnServer) refreshGuide(applicationContext, client)
+            DocumentStore.prune(applicationContext, garage.current)
+            fetchPhotos(applicationContext, client, garage.current)
             if (settings.offlineDocs) fetchDocuments(applicationContext, client, garage.current)
             // Drives CANary recorded on the phone that haven't gone up yet.
             com.au12.glovebox.canary.PhoneCanary.start(applicationContext)
@@ -80,7 +88,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             WorkManager.getInstance(context).cancelUniqueWork(PERIODIC)
         }
 
-        fun documentsDir(context: Context) = File(context.filesDir, "documents")
+        fun documentsDir(context: Context) = DocumentStore.dir(context)
         fun guideFile(context: Context) = File(context.filesDir, "guide.json")
 
         private fun refreshGuide(context: Context, client: GloveboxClient) {
@@ -91,17 +99,27 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             }
         }
 
-        /** Downloads attachments not yet on the phone, and deletes copies the server no longer lists. */
+        /** The cars' photos: few and small enough to always keep. */
+        private fun fetchPhotos(context: Context, client: GloveboxClient, data: GarageData) {
+            for (image in data.vehicles.mapNotNull { it.image }.distinct()) {
+                if (LiveStatus.current.phase == TripPhase.ACTIVE) return
+                runCatching { DocumentStore.fetch(client, image, DocumentStore.photo(context, image)) }
+                    .onFailure { EventLog.log("A car's photo was not downloaded: ${it.message}") }
+            }
+        }
+
+        /** Downloads the attachments that aren't on the phone yet (copies the server no longer lists were deleted just before). */
         private fun fetchDocuments(context: Context, client: GloveboxClient, data: GarageData) {
-            val dir = documentsDir(context)
-            val wanted = data.vehicles.flatMap { v -> v.documents.flatMap { it.files } + v.notes.flatMap { it.files } }
-            val names = wanted.map { it.cacheName() }.toSet()
-            dir.listFiles()?.filter { it.name !in names && !it.name.endsWith(".part") }?.forEach { it.delete() }
+            val wanted = data.vehicles.flatMap { v -> v.documents.flatMap { it.files } + v.notes.flatMap { it.files } }.filter { !it.isLink }.distinctBy { it.url }
+            var failures = 0
             for (f in wanted) {
                 if (LiveStatus.current.phase == TripPhase.ACTIVE) return
-                val target = File(dir, f.cacheName())
-                if (target.exists() && target.length() > 0) continue
-                runCatching { client.download(f.url, target) }.onFailure { EventLog.log("Document ${f.name} not downloaded: ${it.message}") }
+                if (DocumentStore.has(context, f)) continue
+                runCatching { DocumentStore.fetch(context, client, f) }.onFailure {
+                    EventLog.log("Document ${f.title} not downloaded: ${it.message}")
+                    // signed out, or no connection: the rest would fail the same way
+                    if (++failures >= 3) return
+                }
             }
         }
     }

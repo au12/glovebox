@@ -48,12 +48,65 @@ struct GloveboxClient {
     func canary(vehicleId: Int) async throws -> Data { try await request("GET", "/api/app/canary?vehicleId=\(vehicleId)") }
     func guide() async throws -> Data { try await request("GET", "/api/app/guide") }
 
+    func meta() async throws -> Data { try await request("GET", "/api/app/meta") }
+    func records(vehicleId: Int, kind: String) async throws -> Data { try await request("GET", "/api/app/vehicles/\(vehicleId)/records/\(enc(kind))") }
+
+    /// Downloads a file the server keeps (/documents/…, /images/…). It gets its name only once all of it has arrived and it
+    /// isn't a web page sent in its place, so there is never half a document, or a sign-in page, under a document's name.
     func download(_ path: String, to target: URL) async throws {
-        let (tmp, resp) = try await URLSession.shared.download(for: urlRequest("GET", path, auth: true))
+        guard path.hasPrefix("/"), !path.hasPrefix("//") else { throw HttpError(code: 0, message: "Not a file on the Glovebox server") }
+        var r = try urlRequest("GET", path, auth: true)
+        r.timeoutInterval = 120
+        r.setValue("*/*", forHTTPHeaderField: "Accept")
+        let (tmp, resp) = try await NoRedirect.session.download(for: r)
+        defer { try? FileManager.default.removeItem(at: tmp) }
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200..<300).contains(code) else { throw HttpError(code: code, message: "HTTP \(code) while downloading") }
+        if (300..<400).contains(code) || code == 401 || code == 403 { throw HttpError(code: 401, message: "Signed out on the server. Sign in again.") }
+        if code == 404 { throw HttpError(code: 404, message: "The server no longer has this file.") }
+        guard (200..<300).contains(code) else { throw HttpError(code: code, message: "The server answered \(code) for this file.") }
+        let size = (try? FileManager.default.attributesOfItem(atPath: tmp.path)[.size] as? Int) ?? 0
+        let expected = resp.expectedContentLength
+        if expected >= 0 && Int64(size) != expected { throw HttpError(code: 0, message: "The download stopped early. Try again.") }
+        let head = (try? FileHandle(forReadingFrom: tmp).readData(ofLength: 1024)) ?? Data()
+        guard DocumentNames.plausible(head, size: size, url: path) else {
+            throw HttpError(code: size == 0 ? 0 : 401, message: size == 0 ? "The server sent an empty file." : "The server sent a web page instead of the file. Sign in again.")
+        }
+        try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? FileManager.default.removeItem(at: target)
         try FileManager.default.moveItem(at: tmp, to: target)
+    }
+
+    /// Stores files on the server (photos of receipts, PDFs) and returns what to put in a record's "files".
+    func upload(_ files: [(name: String, url: URL)]) async throws -> [GFile] {
+        if files.isEmpty { return [] }
+        let boundary = "glovebox" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
+        var body = Data()
+        for f in files {
+            let safe = String(f.name.map { $0 == "\"" || $0 == "\\" || $0.isNewline ? "_" : $0 })
+            body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"documents\"; filename=\"\(safe.isEmpty ? "file" : safe)\"\r\nContent-Type: application/octet-stream\r\n\r\n".utf8))
+            body.append(try Data(contentsOf: f.url))
+            body.append(Data("\r\n".utf8))
+        }
+        body.append(Data("--\(boundary)--\r\n".utf8))
+        var r = try urlRequest("POST", "/api/app/files", auth: true)
+        r.timeoutInterval = 120
+        r.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        let (data, resp) = try await NoRedirect.session.upload(for: r, from: body)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        guard (200..<300).contains(code) else {
+            throw HttpError(code: code, message: (json?["error"] as? String) ?? {
+                switch code {
+                case 300..<400, 401, 403: return "This phone isn't allowed to add files."
+                case 404: return "This server can't take files from the app. Is it Glovebox 0.6 or later?"
+                case 413: return "The file is too big for the server."
+                default: return "HTTP \(code)"
+                }
+            }())
+        }
+        let stored = GarageParser.files(json?["files"])
+        if stored.count != files.count { throw HttpError(code: 0, message: "The server kept \(stored.count) of \(files.count) files.") }
+        return stored
     }
 
     /// The address that opens a web page inside the app, signed in (send the token header with it).
@@ -65,49 +118,57 @@ struct GloveboxClient {
 
     // MARK: records
     //
-    // Added through /api/app, where a number is a number: upstream's API reads "41.07" with the server's
-    // language, and a server set to German or French stored it as 4107. Numbers go as text written with a
-    // decimal point, which /api/app also takes, so no floating-point tail can creep in on the way.
-    // A server older than Glovebox 0.6 doesn't have /api/app's records (404) and gets upstream's API as before.
+    // Added and changed through /api/app, where a number is a number: upstream's API reads "41.07" with the server's
+    // language, and a server set to German or French stored it as 4107. A server older than Glovebox 0.6 doesn't have
+    // /api/app's records (404); it gets upstream's API for the four kinds the app could add then.
 
-    func addOdometer(vehicleId: Int, odometer: Int, notes: String, tags: String, date: Date) async throws {
-        try await add("odometer", vehicleId,
-                      ["date": day(date), "odometer": odometer, "notes": notes, "tags": tagList(tags)],
-                      "/api/vehicle/odometerrecords/add?vehicleId=\(vehicleId)",
-                      ["date": day(date), "odometer": String(odometer), "notes": notes, "tags": tags])
-    }
-
-    func addFuel(vehicleId: Int, odometer: Int, fuel: Double, cost: Double, full: Bool, notes: String, date: Date) async throws {
-        try await add("fuel", vehicleId,
-                      ["date": day(date), "odometer": odometer, "fuelConsumed": num(fuel), "cost": num(cost),
-                       "isFillToFull": full, "missedFuelUp": false, "notes": notes],
-                      "/api/vehicle/gasrecords/add?vehicleId=\(vehicleId)",
-                      ["date": day(date), "odometer": String(odometer), "fuelConsumed": num(fuel), "cost": num(cost),
-                       "isFillToFull": full ? "true" : "false", "missedFuelUp": "false", "notes": notes])
-    }
-
-    func addService(vehicleId: Int, odometer: Int, description: String, cost: Double, notes: String, date: Date) async throws {
-        try await add("service", vehicleId,
-                      ["date": day(date), "odometer": odometer, "description": description, "cost": num(cost), "notes": notes],
-                      "/api/vehicle/servicerecords/add?vehicleId=\(vehicleId)",
-                      ["date": day(date), "odometer": String(odometer), "description": description, "cost": num(cost), "notes": notes])
-    }
-
-    func addNote(vehicleId: Int, description: String, text: String, tags: String) async throws {
-        try await add("note", vehicleId,
-                      ["description": description, "noteText": text, "tags": tagList(tags), "pinned": false],
-                      "/api/vehicle/notes/add?vehicleId=\(vehicleId)",
-                      ["description": description, "noteText": text, "tags": tags, "pinned": "false"])
-    }
-
-    private func add(_ kind: String, _ vehicleId: Int, _ typed: [String: Any], _ legacyPath: String, _ legacy: [String: String]) async throws {
+    /// Adds a record of any kind.
+    func addRecord(vehicleId: Int, kind: String, body: [String: Any]) async throws {
         do {
-            _ = try await request("POST", "/api/app/vehicles/\(vehicleId)/records/\(kind)", body: try JSONSerialization.data(withJSONObject: typed))
-            return
+            _ = try await request("POST", "/api/app/vehicles/\(vehicleId)/records/\(enc(kind))", body: try json(body))
         } catch let e as HttpError where e.code == 404 || e.code == 405 {
-            // an older server: fall through to upstream's API
+            guard let legacy = legacy(kind, vehicleId, body) else { throw HttpError(code: e.code, message: "This server is too old for that. Update Glovebox to 0.6 or later.") }
+            try await post(legacy.0, legacy.1)
         }
-        try await post(legacyPath, legacy)
+    }
+
+    /// Changes a record: only the fields in `body` change.
+    func updateRecord(vehicleId: Int, kind: String, id: Int, body: [String: Any]) async throws {
+        _ = try await request("PUT", "/api/app/vehicles/\(vehicleId)/records/\(enc(kind))/\(id)", body: try json(body))
+    }
+
+    func deleteRecord(vehicleId: Int, kind: String, id: Int) async throws {
+        _ = try await request("DELETE", "/api/app/vehicles/\(vehicleId)/records/\(enc(kind))/\(id)")
+    }
+
+    /// Moves a repeating reminder on to its next interval, counted from the work that was just logged.
+    func reminderDone(vehicleId: Int, id: Int, date: String?, odometer: Int?) async throws {
+        var body: [String: Any] = [:]
+        if let date, !date.isEmpty { body["date"] = date }
+        if let odometer, odometer > 0 { body["odometer"] = odometer }
+        _ = try await request("POST", "/api/app/vehicles/\(vehicleId)/reminders/\(id)/done", body: try json(body))
+    }
+
+    /// JSONSerialization stops the app outright on anything that isn't JSON, so the body is checked first.
+    private func json(_ body: [String: Any]) throws -> Data {
+        guard JSONSerialization.isValidJSONObject(body) else { throw HttpError(code: 0, message: "Something in this record can't be sent. Check the numbers.") }
+        return try JSONSerialization.data(withJSONObject: body)
+    }
+
+    /// The same record for upstream's API, which reads every value as text. Nil for kinds it can't add.
+    private func legacy(_ kind: String, _ vehicleId: Int, _ b: [String: Any]) -> (String, [String: String])? {
+        func s(_ k: String) -> String { GarageParser.str(b[k]) }
+        func n(_ k: String) -> String { num(GarageParser.dbl(b[k]) ?? 0) }
+        let tags = GarageParser.strings(b["tags"]).joined(separator: " ")
+        let odo = String(GarageParser.int(b["odometer"]))
+        switch kind {
+        case "odometer": return ("/api/vehicle/odometerrecords/add?vehicleId=\(vehicleId)", ["date": s("date"), "odometer": odo, "notes": s("notes"), "tags": tags])
+        case "fuel": return ("/api/vehicle/gasrecords/add?vehicleId=\(vehicleId)", ["date": s("date"), "odometer": odo, "fuelConsumed": n("fuelConsumed"), "cost": n("cost"),
+                                                                                    "isFillToFull": GarageParser.bool(b["isFillToFull"]) ? "true" : "false", "missedFuelUp": GarageParser.bool(b["missedFuelUp"]) ? "true" : "false", "notes": s("notes")])
+        case "service": return ("/api/vehicle/servicerecords/add?vehicleId=\(vehicleId)", ["date": s("date"), "odometer": odo, "description": s("description"), "cost": n("cost"), "notes": s("notes")])
+        case "note": return ("/api/vehicle/notes/add?vehicleId=\(vehicleId)", ["description": s("description"), "noteText": s("noteText"), "tags": tags, "pinned": GarageParser.bool(b["pinned"]) ? "true" : "false"])
+        default: return nil
+        }
     }
 
     /// "oil diy" → ["oil", "diy"]: /api/app takes tags as a list.
@@ -117,7 +178,7 @@ struct GloveboxClient {
     }
 
     private func post(_ path: String, _ fields: [String: String]) async throws {
-        let data = try await request("POST", path, body: try JSONSerialization.data(withJSONObject: fields))
+        let data = try await request("POST", path, body: try json(fields))
         if let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let ok = j["success"] as? Bool, !ok {
             throw HttpError(code: 400, message: (j["message"] as? String) ?? "The server refused it")
         }
@@ -125,7 +186,7 @@ struct GloveboxClient {
 
     // MARK: plumbing
 
-    private func urlRequest(_ method: String, _ path: String, body: Data? = nil, auth: Bool) throws -> URLRequest {
+    func urlRequest(_ method: String, _ path: String, body: Data? = nil, auth: Bool) throws -> URLRequest {
         guard base.hasPrefix("http"), let url = URL(string: base + path) else {
             throw HttpError(code: 0, message: "The server address must start with http:// or https://")
         }

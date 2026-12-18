@@ -168,7 +168,7 @@ final class Bridge: NSObject, WKURLSchemeHandler, WKScriptMessageHandlerWithRepl
         let text = "Cleared from the Glovebox app with CANary on \(when)" +
             (codes.isEmpty ? ". No stored codes were listed at the time." : ": \(codes.joined(separator: ", ")).") +
             " Permanent codes stay until the car has re-tested itself."
-        AppModel.shared.queue("note", vehicleId: vehicle, fields: ["description": "Trouble codes cleared", "text": text, "tags": "canary"])
+        AppModel.shared.queue("note", vehicleId: vehicle, body: ["description": "Trouble codes cleared", "noteText": text, "tags": ["canary"], "pinned": false])
         Task { await AppModel.shared.sync() }
     }
 }

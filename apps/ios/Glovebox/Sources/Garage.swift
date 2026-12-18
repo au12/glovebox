@@ -1,13 +1,54 @@
 import Foundation
 
-/// What the server's /api/app/sync returns, kept on the phone for offline use (docs/apps.md).
+// What the server's /api/app/sync returns, kept on the phone for offline use (docs/apps.md).
+// The same model as the Android app's data/Garage.kt; change both together. No UIKit in here, so it is
+// tested and fuzzed on its own.
+
 struct GarageData {
     var version = ""
     var canaryOnServer = false
     var serverVersion = ""
+    /// The server's language tag and currency sign, for writing money the way the web pages do.
+    var locale = ""
+    var currency = ""
+    var account = GAccount()
     var vehicles: [GVehicle] = []
 
     func vehicle(_ id: Int) -> GVehicle? { vehicles.first { $0.id == id } }
+
+    /// A server older than Glovebox 0.7 doesn't say who is signed in; its cars have no figures, photos or history.
+    var full: Bool { account.known }
+
+    /// Every car's pressing items in one list, soonest first: the garage's "Needs attention".
+    func attention(limit: Int = 6) -> [(vehicle: GVehicle, due: GDue)] {
+        let all = vehicles.flatMap { v in v.due.filter { $0.status != .ok }.map { (vehicle: v, due: $0) } }
+        return Array(all.sorted { a, b in a.due.sortKey != b.due.sortKey ? a.due.sortKey < b.due.sortKey : a.due.description < b.due.description }.prefix(limit))
+    }
+
+    /// Money the way this server writes it; empty when costs are hidden.
+    func money(_ value: Double?, decimals: Int = 2) -> String {
+        guard let value, !account.hideCosts else { return "" }
+        return Money.format(value, locale: locale, symbol: currency, decimals: decimals)
+    }
+
+    /// The cars with what's due as it stands today, soonest first.
+    func today(_ day: Date = Date()) -> GarageData {
+        var g = self
+        g.vehicles = vehicles.map { $0.today(day) }
+        return g
+    }
+}
+
+/// Who the phone is signed in as, and what its token may do.
+struct GAccount {
+    var known = false
+    var name = ""
+    var permissions: Set<String> = ["View", "Edit"]
+    /// The record kinds switched on in Settings > Vehicles on the web. Empty on a new server: then the app shows them all.
+    var sections: [String] = []
+    var hideCosts = false
+    var canEdit: Bool { permissions.contains("Edit") }
+    var canDelete: Bool { permissions.contains("Delete") }
 }
 
 enum Urgency: String, Comparable {
@@ -18,30 +59,66 @@ enum Urgency: String, Comparable {
     static func < (a: Urgency, b: Urgency) -> Bool { a.rank < b.rank }
 }
 
-struct GDue: Identifiable {
-    let id: Int
-    let description: String
-    let urgency: Urgency
-    let dueDate: String?
-    let dueOdometer: Int?
-    let dueDays: Int
-    let dueDistance: Int
-    let notes: String
+/// How a due item looks: the same five states, colours and order as the web pages.
+enum DueStatus: Int, Comparable {
+    case overdue = 0, urgent, soon, info, ok
+
+    var label: String {
+        switch self { case .overdue: "Overdue"; case .urgent: "Urgent"; case .soon: "Due soon"; case .info: "Heads-up"; case .ok: "Upcoming" }
+    }
+    static func parse(_ s: String) -> DueStatus? {
+        switch s.lowercased() { case "overdue": .overdue; case "urgent": .urgent; case "soon": .soon; case "info": .info; case "ok": .ok; default: nil }
+    }
+    static func of(_ u: Urgency) -> DueStatus {
+        switch u { case .pastDue: .overdue; case .veryUrgent: .urgent; case .urgent: .soon; case .notUrgent: .ok }
+    }
+    static func < (a: DueStatus, b: DueStatus) -> Bool { a.rawValue < b.rawValue }
+}
+
+struct GDue: Identifiable, Equatable {
+    var id: Int
+    var description: String
+    var urgency: Urgency
+    var dueDate: String?
+    var dueOdometer: Int?
+    var dueDays: Int
+    var dueDistance: Int
+    var notes: String
+    /// The colour the web page gives it: overdue, urgent, soon, info (inside its heads-up window) or ok.
+    var status: DueStatus
+    /// Roughly how many days until it is due, with distance counted at the car's own pace.
+    var estimatedDays: Int? = nil
+    /// How much of its interval is used up (0...1), for reminders that repeat.
+    var progress: Double? = nil
+    var headsUpMark: Double? = nil
+    var headsUpDistance = 0
+    var headsUpDays = 0
+    var recurring = false
+    var muted = false
+    var tags: [String] = []
+
+    var hasDate: Bool { dueDate != nil }
+    var hasOdometer: Bool { dueOdometer != nil }
+    /// Lower is sooner: the same order as the web garage.
+    var sortKey: Double { Double(status.rawValue) * 1_000_000 + Double(estimatedDays ?? 99_999) }
 }
 
 struct GFile: Identifiable, Hashable {
     let name: String
     let url: String
+    var kind = ""
     var id: String { url }
+    /// A web link rather than a file kept on the Glovebox server.
+    var isLink: Bool { url.hasPrefix("http://") || url.hasPrefix("https://") }
     /// Where the downloaded copy lives on the phone.
-    var cacheName: String {
-        let last = url.split(separator: "/").last.map(String.init) ?? ""
-        let clean = last.filter { $0.isLetter || $0.isNumber || "._-".contains($0) }
-        return clean.isEmpty ? "file" : clean
-    }
+    var cacheName: String { DocumentNames.cacheName(url) }
+    /// image, pdf, video, audio, text, markdown, csv, link or other: what opens it.
+    var type: String { isLink ? "link" : (kind.isEmpty ? DocumentNames.kindOf(url) : kind) }
+    /// The name to show and to save it under, always with the file's real ending.
+    var title: String { DocumentNames.displayName(name, url) }
 }
 
-struct GNote: Identifiable { let id: Int; let title: String; let text: String; let pinned: Bool; let files: [GFile] }
+struct GNote: Identifiable { let id: Int; let title: String; let text: String; let pinned: Bool; let files: [GFile]; var tags: [String] = [] }
 
 struct GDocument: Identifiable {
     let kind: String
@@ -51,6 +128,29 @@ struct GDocument: Identifiable {
     let description: String
     let files: [GFile]
     var id: String { "\(kind)-\(recordId)" }
+}
+
+/// A line of the car's recent history: a service, repair or upgrade.
+struct GHistory: Identifiable {
+    let kind: String
+    let recordId: Int
+    let date: String
+    let odometer: Int
+    let description: String
+    let cost: Double?
+    let files: Int
+    var id: String { "\(kind)-\(recordId)" }
+}
+
+/// The web overview's "At a glance".
+struct GStats {
+    var fuelEconomy = ""
+    var fuelEconomyUnit = ""
+    var lastFuelDate: String?
+    var openPlans = 0
+    var costThisYear: Double?
+    var costTotal: Double?
+    var costPerDistance: Double?
 }
 
 struct GCanaryDevice { let id: String; let name: String; let linkCode: String?; let firmware: String }
@@ -74,18 +174,45 @@ struct GVehicle: Identifiable {
     let canEdit: Bool
     let canary: Bool
     let canaryDevice: GCanaryDevice?
-    let due: [GDue]
+    var due: [GDue]
     let notes: [GNote]
     let documents: [GDocument]
     var fillUps: [GFillUp] = []
     var recalls: [GRecall] = []
+    var identifier = ""
+    var tags: [String] = []
+    var electric = false
+    var canDelete = false
+    /// The day of the last odometer reading (yyyy-MM-dd).
+    var odometerDate: String?
+    /// How far the car goes in a day lately; 0 when there isn't enough history to say.
+    var dailyDistance = 0.0
+    var history: [GHistory] = []
+    var counts: [String: Int] = [:]
+    var stats = GStats()
 
     var name: String {
         let parts = [year > 0 ? String(year) : "", make, model].filter { !$0.isEmpty }
         return parts.isEmpty ? "Vehicle \(id)" : parts.joined(separator: " ")
     }
-    /// Past due, very urgent and urgent: what the garage shows first.
+    var title: String {
+        let parts = [make, model].filter { !$0.isEmpty }
+        return parts.isEmpty ? "Vehicle \(id)" : parts.joined(separator: " ")
+    }
+    var unit: String { usesHours ? "h" : (odometerUnit.isEmpty ? "mi" : odometerUnit) }
+    var plateText: String { identifier.isEmpty ? plate : identifier }
+    /// Past due, very urgent and urgent reminders.
     var pressing: [GDue] { due.filter { $0.urgency != .notUrgent } }
+    func count(_ kind: String) -> Int { counts[kind] ?? 0 }
+    var documentCount: Int { documents.reduce(0) { $0 + $1.files.count } + notes.reduce(0) { $0 + $1.files.count } }
+
+    /// What's due as it stands today, soonest first.
+    func today(_ day: Date = Date()) -> GVehicle {
+        var v = self
+        v.due = due.map { Due.live($0, odometer: odometer, today: day) }
+            .sorted { a, b in a.sortKey != b.sortKey ? a.sortKey < b.sortKey : a.description < b.description }
+        return v
+    }
 }
 
 enum GarageParser {
@@ -94,8 +221,14 @@ enum GarageParser {
             throw NSError(domain: "Glovebox", code: 1, userInfo: [NSLocalizedDescriptionKey: "The server sent something that isn't a garage"])
         }
         let server = root["server"] as? [String: Any] ?? [:]
+        var account = GAccount()
+        if let a = root["account"] as? [String: Any] {
+            account = GAccount(known: true, name: str(a["name"]), permissions: Set(strings(a["permissions"])), sections: strings(a["sections"]), hideCosts: bool(a["hideCosts"]))
+        }
+        var seen = Set<Int>()
         return GarageData(version: str(root["version"]), canaryOnServer: bool(server["canary"]), serverVersion: str(server["glovebox"]),
-                          vehicles: list(root["vehicles"]).map(vehicle))
+                          locale: str(server["locale"]), currency: str(server["currency"]), account: account,
+                          vehicles: list(root["vehicles"]).map(vehicle).filter { seen.insert($0.id).inserted })
     }
 
     private static func vehicle(_ o: [String: Any]) -> GVehicle {
@@ -103,65 +236,93 @@ enum GarageParser {
         if let d = o["canaryDevice"] as? [String: Any] {
             let code = str(d["linkCode"])
             device = GCanaryDevice(id: str(d["id"]), name: str(d["name"]),
-                                   linkCode: code.count == 6 && code.allSatisfy(\.isNumber) ? code : nil, firmware: str(d["firmware"]))
+                                   linkCode: code.count == 6 && code.allSatisfy { $0.isASCII && $0.isNumber } ? code : nil, firmware: str(d["firmware"]))
         }
         let image = str(o["image"])
+        let stats = o["stats"] as? [String: Any] ?? [:]
+        var counts: [String: Int] = [:]
+        for (k, v) in o["counts"] as? [String: Any] ?? [:] { counts[k] = max(0, int(v)) }
+        var dues = Set<Int>(), noteIds = Set<Int>(), docIds = Set<String>(), recallIds = Set<String>(), fillIds = Set<String>()
         return GVehicle(
             id: int(o["id"]), year: int(o["year"]), make: str(o["make"]), model: str(o["model"]), plate: str(o["plate"]),
-            image: image.isEmpty ? nil : image, odometer: int(o["odometer"]), odometerUnit: str(o["odometerUnit"], "mi"),
+            image: image.hasPrefix("/") && !image.hasPrefix("//") ? image : nil, odometer: max(0, int(o["odometer"])),
+            odometerUnit: str(o["odometerUnit"], "mi").isEmpty ? "mi" : str(o["odometerUnit"], "mi"),
             usesHours: bool(o["usesHours"]), canEdit: bool(o["canEdit"]), canary: bool(o["canary"]), canaryDevice: device,
-            due: list(o["due"]).map { d in
-                let date = str(d["dueDate"])
-                return GDue(id: int(d["id"]), description: str(d["description"]), urgency: .of(str(d["urgency"])),
-                            dueDate: date.isEmpty ? nil : date, dueOdometer: d["dueOdometer"] is NSNumber ? int(d["dueOdometer"]) : nil,
-                            dueDays: int(d["dueDays"]), dueDistance: int(d["dueDistance"]), notes: str(d["notes"]))
-            },
+            due: list(o["due"]).map(due).filter { dues.insert($0.id).inserted },
             notes: list(o["notes"]).map { n in
-                GNote(id: int(n["id"]), title: str(n["title"]), text: str(n["text"]), pinned: bool(n["pinned"]), files: files(n["files"]))
-            },
+                GNote(id: int(n["id"]), title: str(n["title"]), text: str(n["text"]), pinned: bool(n["pinned"]), files: files(n["files"]), tags: strings(n["tags"]))
+            }.filter { noteIds.insert($0.id).inserted },
             documents: list(o["documents"]).map { d in
                 GDocument(kind: str(d["kind"]), recordId: int(d["recordId"]), date: str(d["date"]), odometer: int(d["odometer"]),
                           description: str(d["description"]), files: files(d["files"]))
-            },
+            }.filter { !$0.files.isEmpty && docIds.insert($0.id).inserted },
             fillUps: list(o["fillUps"]).map { f in
-                GFillUp(tripId: str(f["tripId"]), date: str(f["date"]), odometer: f["odometer"] is NSNumber ? int(f["odometer"]) : nil,
-                        from: int(f["from"]), to: int(f["to"]))
-            },
+                GFillUp(tripId: str(f["tripId"]), date: str(f["date"]), odometer: intOrNil(f["odometer"]), from: int(f["from"]), to: int(f["to"]))
+            }.filter { fillIds.insert($0.id).inserted },
             recalls: list(o["recalls"]).map { r in
                 GRecall(campaign: str(r["campaign"]), component: str(r["component"]), summary: str(r["summary"]), remedy: str(r["remedy"]),
                         date: str(r["date"]), parkIt: bool(r["parkIt"]))
-            })
+            }.filter { recallIds.insert($0.id).inserted },
+            identifier: str(o["identifier"]),
+            tags: strings(o["tags"]),
+            electric: bool(o["electric"]),
+            canDelete: bool(o["canDelete"]),
+            odometerDate: str(o["odometerDate"]).isEmpty ? nil : str(o["odometerDate"]),
+            dailyDistance: min(max(dbl(o["dailyDistance"]) ?? 0, 0), 100_000),
+            history: list(o["history"]).map { h in
+                GHistory(kind: str(h["kind"]), recordId: int(h["id"]), date: str(h["date"]), odometer: int(h["odometer"]), description: str(h["description"]),
+                         cost: dbl(h["cost"]), files: int(h["files"]))
+            },
+            counts: counts,
+            stats: GStats(fuelEconomy: str(stats["fuelEconomy"]), fuelEconomyUnit: str(stats["fuelEconomyUnit"]),
+                          lastFuelDate: str(stats["lastFuelDate"]).isEmpty ? nil : str(stats["lastFuelDate"]), openPlans: int(stats["openPlans"]),
+                          costThisYear: dbl(stats["costThisYear"]), costTotal: dbl(stats["costTotal"]), costPerDistance: dbl(stats["costPerDistance"])))
     }
 
-    private static func files(_ a: Any?) -> [GFile] {
-        list(a).map { GFile(name: str($0["name"]), url: str($0["url"])) }.filter { $0.url.hasPrefix("/") }
+    static func due(_ d: [String: Any]) -> GDue {
+        let urgency = Urgency.of(str(d["urgency"]))
+        let date = str(d["dueDate"])
+        return GDue(id: int(d["id"]), description: str(d["description"]), urgency: urgency,
+                    dueDate: date.isEmpty ? nil : date, dueOdometer: intOrNil(d["dueOdometer"]),
+                    dueDays: int(d["dueDays"]), dueDistance: int(d["dueDistance"]), notes: str(d["notes"]),
+                    status: DueStatus.parse(str(d["status"])) ?? .of(urgency), estimatedDays: intOrNil(d["estimatedDays"]),
+                    progress: dbl(d["progress"]).map { min(max($0, 0), 1) }, headsUpMark: dbl(d["headsUpMark"]).map { min(max($0, 0), 1) },
+                    headsUpDistance: max(0, int(d["headsUpDistance"])), headsUpDays: max(0, int(d["headsUpDays"])),
+                    recurring: bool(d["recurring"]) || bool(d["isRecurring"]), muted: bool(d["muted"]), tags: strings(d["tags"]))
     }
+
+    /// Stored files and web links; anything else (another site's path, a script) is left out.
+    static func files(_ a: Any?) -> [GFile] {
+        var seen = Set<String>()
+        return list(a).map { GFile(name: str($0["name"]), url: str($0["url"]), kind: str($0["kind"])) }
+            .filter { ($0.url.hasPrefix("/") && !$0.url.hasPrefix("//")) || $0.isLink }
+            .filter { seen.insert($0.url).inserted }
+    }
+
+    // Reading what a server sent without ever failing: a missing or wrong-typed value reads as empty, 0 or false.
 
     static func list(_ a: Any?) -> [[String: Any]] { (a as? [Any])?.compactMap { $0 as? [String: Any] } ?? [] }
+    static func strings(_ a: Any?) -> [String] { ((a as? [Any]) ?? []).compactMap { $0 as? String }.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty } }
     static func str(_ v: Any?, _ fallback: String = "") -> String {
         if let s = v as? String { return s }
-        if let n = v as? NSNumber { return n.stringValue }
+        if let n = v as? NSNumber, !isBool(n) { return n.stringValue }
         return fallback
     }
-    static func int(_ v: Any?) -> Int { (v as? NSNumber)?.intValue ?? Int(str(v)) ?? 0 }
-    static func bool(_ v: Any?) -> Bool { (v as? NSNumber)?.boolValue ?? (str(v).lowercased() == "true") }
-}
-
-/// How a due item reads: "In 12 days", "In 1,988 mi", "Past due".
-func dueWords(_ d: GDue, unit: String) -> String {
-    let f = NumberFormatter()
-    f.numberStyle = .decimal
-    func n(_ v: Int) -> String { f.string(from: NSNumber(value: v)) ?? String(v) }
-    var parts: [String] = []
-    if d.dueDate != nil {
-        if d.dueDays < 0 { parts.append("\(n(-d.dueDays)) \(-d.dueDays == 1 ? "day" : "days") ago") }
-        else if d.dueDays == 0 { parts.append("Today") }
-        else { parts.append("In \(n(d.dueDays)) \(d.dueDays == 1 ? "day" : "days")") }
+    /// JSON's true and false arrive as numbers; this tells them apart from 1 and 0.
+    static func isBool(_ n: NSNumber) -> Bool { let t = String(cString: n.objCType); return t == "c" || t == "B" }
+    static func dbl(_ v: Any?) -> Double? {
+        let d: Double?
+        if let n = v as? NSNumber, !isBool(n) { d = n.doubleValue } else if let s = v as? String { d = Double(s.trimmingCharacters(in: .whitespaces)) } else { d = nil }
+        guard let d, d.isFinite else { return nil }
+        return d
     }
-    if d.dueOdometer != nil {
-        if d.dueDistance < 0 { parts.append("\(n(-d.dueDistance)) \(unit) over") }
-        else { parts.append("In \(n(d.dueDistance)) \(unit)") }
+    static func intOrNil(_ v: Any?) -> Int? {
+        guard let d = dbl(v) else { return nil }
+        return Int(min(max(d.rounded(), Double(Int32.min)), Double(Int32.max)))
     }
-    if parts.isEmpty { return d.urgency == .pastDue ? "Past due" : "" }
-    return parts.joined(separator: " or ")
+    static func int(_ v: Any?) -> Int { intOrNil(v) ?? 0 }
+    static func bool(_ v: Any?) -> Bool {
+        if let n = v as? NSNumber { return isBool(n) ? n.boolValue : false }
+        return (v as? String)?.lowercased() == "true"
+    }
 }

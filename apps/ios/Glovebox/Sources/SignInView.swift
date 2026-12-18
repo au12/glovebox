@@ -26,9 +26,10 @@ struct SignInView: View {
         NavigationStack {
             Form {
                 Section {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Glovebox").font(.largeTitle.bold())
-                        Text("Your cars, what's due and your documents, on the phone and offline.").foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 8) {
+                        BrandMark().frame(width: 96, height: 70)
+                        Text("Glovebox").font(.display(38, relativeTo: .largeTitle))
+                        Text("Your cars, what's due and your documents, on the phone and offline.").font(.gbBody).foregroundStyle(GB.text2)
                     }
                     .listRowBackground(Color.clear)
                 }

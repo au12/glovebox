@@ -169,7 +169,8 @@ private class Bridge(private val context: Context, private val api: CanaryApi) {
         val text = "Cleared from the Glovebox app with CANary on " + DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date()) +
             (if (list.isEmpty()) ". No stored codes were listed at the time." else ": ${list.joinToString(", ")}.") +
             " Permanent codes stay until the car has re-tested itself."
-        Outbox.get(context).add("note", s.vehicleId, JSONObject().put("description", "Trouble codes cleared").put("text", text).put("tags", "canary"))
+        Outbox.get(context).add("note", s.vehicleId, JSONObject().put("description", "Trouble codes cleared").put("noteText", text)
+            .put("tags", org.json.JSONArray().put("canary")).put("pinned", false))
         SyncWorker.now(context)
         EventLog.log("CANary: trouble codes cleared${if (list.isEmpty()) "" else " (${list.joinToString(" ")})"}")
     }

@@ -1,237 +1,343 @@
-import QuickLook
 import SwiftUI
 
+/// A car's overview, like the web's: its photo and rolling odometer, the quick actions, what's coming up, recent
+/// history, the figures at a glance, pinned notes, and every kind of record one tap away.
 struct VehicleView: View {
     let vehicleId: Int
     @EnvironmentObject private var model: AppModel
-    @EnvironmentObject private var settings: AppSettings
-    @State private var tab = 0
-    @State private var adding = false
-    @State private var fillUp: GFillUp?
-    @State private var preview: URL?
-    @State private var webPage: String?
-
-    private var vehicle: GVehicle? { model.garage.vehicle(vehicleId) }
+    @EnvironmentObject private var presenter: Presenter
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
-        Group {
-            if let v = vehicle {
-                List {
-                    Picker("", selection: $tab) {
-                        Text("Due").tag(0)
-                        Text("Notes").tag(1)
-                        Text("Documents").tag(2)
-                        if v.canary && model.garage.canaryOnServer { Text("CANary").tag(3) }
+        let data = model.garage
+        if let raw = data.vehicle(vehicleId) {
+            let v = raw.today()
+            let canAdd = v.canEdit && data.account.canEdit
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    hero(v)
+                    VStack(alignment: .leading, spacing: 16) {
+                        if canAdd { actions(v).reveal(0) }
+                        if canAdd { ForEach(v.fillUps) { f in fillUpCard(f, v) } }
+                        ForEach(v.recalls) { r in RecallCard(recall: r) }
+                        comingUp(v, canLog: canAdd).reveal(1)
+                        if !v.history.isEmpty { history(v, data).reveal(2) }
+                        if data.full { glance(v, data).reveal(3) }
+                        let pinned = v.notes.filter(\.pinned)
+                        if !pinned.isEmpty { pinnedNotes(pinned, v).reveal(4) }
+                        tiles(v, data).reveal(5)
+                        Button { presenter.open(.web("/Vehicle/Index?vehicleId=\(v.id)")) } label: { Label("Open the full page", systemImage: "globe") }
+                            .buttonStyle(QuietButtonStyle())
                     }
-                    .pickerStyle(.segmented)
-                    .listRowBackground(Color.clear)
-                    switch tab {
-                    case 1: notes(v)
-                    case 2: documents(v)
-                    case 3: CanaryReportView(vehicleId: v.id)
-                    default: due(v)
-                    }
+                    .padding(.horizontal, 16)
                 }
-                .navigationTitle(v.name)
-                .toolbar {
-                    ToolbarItem(placement: .primaryAction) {
-                        Menu {
-                            if v.canEdit { Button { adding = true } label: { Label("Add a record", systemImage: "plus") } }
-                            if v.canary && model.garage.canaryOnServer {
-                                Button { webPage = "/Canary/Handoff?vehicleId=\(v.id)" } label: { Label("For the mechanic", systemImage: "wrench.and.screwdriver") }
-                                Button { webPage = "/Canary/MileageLog?vehicleId=\(v.id)" } label: { Label("Mileage log", systemImage: "book.closed") }
+                .padding(.bottom, 28)
+            }
+            .background(GB.bg)
+            .ignoresSafeArea(edges: .top)
+            .refreshable { await model.sync(force: true) }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        if canAdd { ForEach(addable(v)) { k in Button { presenter.open(.edit(vehicleId: v.id, kind: k.name)) } label: { Label(k.add, systemImage: k.symbol) } } }
+                        if v.canary && data.canaryOnServer {
+                            Section {
+                                Button { presenter.open(.web("/Canary/Handoff?vehicleId=\(v.id)")) } label: { Label("For the mechanic", systemImage: "wrench.and.screwdriver") }
+                                Button { presenter.open(.web("/Canary/MileageLog?vehicleId=\(v.id)")) } label: { Label("Mileage log", systemImage: "book.closed") }
                             }
-                            Button { webPage = "/Vehicle/Index?vehicleId=\(v.id)" } label: { Label("Open the full page", systemImage: "globe") }
-                        } label: { Image(systemName: "ellipsis.circle") }
-                    }
+                        }
+                        Button { presenter.open(.web("/Vehicle/Index?vehicleId=\(v.id)")) } label: { Label("Open the full page", systemImage: "globe") }
+                    } label: { Image(systemName: "ellipsis").font(.body.weight(.semibold)).foregroundStyle(.white).frame(width: 34, height: 34).background(.black.opacity(0.45), in: Circle()) }
                 }
-                .sheet(isPresented: $adding) { QuickAddView(vehicle: v) }
-                .sheet(item: $fillUp) { f in QuickAddView(vehicle: v, fillUp: f) }
-                .sheet(item: Binding(get: { webPage.map { WebPage(path: $0) } }, set: { webPage = $0?.path })) { WebPageView(page: $0.path) }
-                .quickLookPreview($preview)
-            } else {
-                Text("This vehicle is no longer in your garage.").foregroundStyle(.secondary)
             }
+        } else {
+            EmptyState(title: "This vehicle is no longer in your garage", text: "It may have been deleted or shared with someone else on the web.", symbol: "car.side")
         }
     }
 
-    @ViewBuilder private func due(_ v: GVehicle) -> some View {
-        if v.canEdit {
-            ForEach(v.fillUps) { f in
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Filled up on \(f.date)?").font(.body.weight(.medium))
-                        Text("CANary saw the tank go from \(f.from) % to \(f.to) %\(f.odometer.map { " at \($0) \(v.odometerUnit)" } ?? ""). No fuel record yet.")
-                            .font(.footnote).foregroundStyle(.secondary)
+    private func addable(_ v: GVehicle) -> [KindInfo] {
+        Kinds.all.filter { k in (model.meta.kind(k.name)?.writable ?? false) && shown(k.name) }
+    }
+
+    /// The kinds switched on for this server (Settings > Vehicles on the web); all of them on a server that doesn't say.
+    private func shown(_ kind: String) -> Bool {
+        let sections = model.garage.account.sections
+        return sections.isEmpty || sections.contains(kind) || kind == "reminder" && sections.contains("reminders")
+    }
+
+    // MARK: the top
+
+    private func hero(_ v: GVehicle) -> some View {
+        ZStack(alignment: .bottomLeading) {
+            VehiclePhoto(image: v.image, iconSize: 80)
+            LinearGradient(colors: [.black.opacity(0.45), .clear], startPoint: .top, endPoint: .init(x: 0.5, y: 0.35)).allowsHitTesting(false)
+            PhotoShade(strong: true)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    if v.year > 0 { Text(String(v.year)).font(.barlow(15, .semibold)).foregroundStyle(.white.opacity(0.8)) }
+                    if !v.plateText.isEmpty { PlateBadge(text: v.plateText) }
+                    if v.canary && model.garage.canaryOnServer { Pill(text: "CANary", onPhoto: true, lamp: false) }
+                }
+                Text(v.title).font(.display(34, relativeTo: .largeTitle)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.7)
+                if v.odometer > 0 {
+                    HStack(alignment: .bottom, spacing: 10) {
+                        Odometer(value: v.odometer, unit: v.unit, size: .large, roll: true, onPhoto: true)
+                        if let d = v.odometerDate, Due.parseDate(d) != nil {
+                            Text("as of \(Due.shortDate(d))").font(.gbFootnote).foregroundStyle(.white.opacity(0.75)).padding(.bottom, 4)
+                        }
                     }
-                    Spacer()
-                    Button("Add") { fillUp = f }.buttonStyle(.borderless)
                 }
             }
+            .padding(16)
         }
-        ForEach(v.recalls) { r in
-            DisclosureGroup {
-                Text(r.summary).font(.footnote)
-                if !r.remedy.isEmpty { Text("Remedy: \(r.remedy)").font(.footnote) }
-                Text("For this model and year; a dealer can tell from the VIN whether it was already done on this car.").font(.caption).foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity)
+        .frame(height: 330)
+        .clipped()
+    }
+
+    private func actions(_ v: GVehicle) -> some View {
+        HStack(spacing: 10) {
+            if shown("fuel") && model.meta.kind("fuel")?.writable == true {
+                Button { presenter.open(.edit(vehicleId: v.id, kind: "fuel")) } label: { Label(v.electric ? "Log a charge" : "Log fuel-up", systemImage: v.electric ? "bolt.car" : "fuelpump") }
+                    .buttonStyle(InkButtonStyle())
+            }
+            Button { presenter.open(.edit(vehicleId: v.id, kind: "odometer")) } label: { Label("Odometer", systemImage: "gauge.with.dots.needle.33percent") }
+                .buttonStyle(QuietButtonStyle())
+            Menu {
+                ForEach(addable(v)) { k in Button { presenter.open(.edit(vehicleId: v.id, kind: k.name)) } label: { Label(k.add, systemImage: k.symbol) } }
             } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Label("Recall: \(r.component)", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                    Text("\(r.date) · \(r.campaign)\(r.parkIt ? " · park it until repaired" : "")").font(.caption).foregroundStyle(.secondary)
-                }
+                Image(systemName: "plus").font(.body.weight(.semibold)).foregroundStyle(GB.text).frame(width: 46, height: 46)
+                    .background(GB.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(GB.lineStrong))
             }
+            .accessibilityLabel("Add a record")
         }
-        if v.due.isEmpty { Text("No reminders.").foregroundStyle(.secondary) }
-        ForEach(v.due.sorted { $0.urgency > $1.urgency }) { d in
+        .labelStyle(.titleAndIcon)
+    }
+
+    private func fillUpCard(_ f: GFillUp, _ v: GVehicle) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            IconChip(symbol: "fuelpump")
             VStack(alignment: .leading, spacing: 3) {
-                HStack {
-                    Circle().fill(color(d.urgency)).frame(width: 8, height: 8)
-                    Text(d.description).font(.body.weight(.medium))
+                Text("Filled up on \(Due.shortDate(f.date))?").font(.gbHeadline)
+                Text("CANary saw the tank go from \(f.from) % to \(f.to) %\(f.odometer.map { " at \(Due.distance($0, v.unit))" } ?? ""). There's no fuel record yet.")
+                    .font(.gbFootnote).foregroundStyle(GB.text2)
+            }
+            Spacer(minLength: 4)
+            Button("Add") {
+                var p: [String: String] = ["odometer": String(f.odometer ?? v.odometer), "notes": "Fill-up noticed by CANary (\(f.from) % to \(f.to) %)"]
+                if Due.parseDate(f.date) != nil { p["date"] = String(f.date.prefix(10)) }
+                presenter.open(.edit(vehicleId: v.id, kind: "fuel", prefill: p))
+            }
+            .font(.gbSub).buttonStyle(.bordered).tint(GB.text)
+        }
+        .padding(14).card()
+    }
+
+    // MARK: what's due
+
+    private func comingUp(_ v: GVehicle, canLog: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            BlockHead(title: "Coming up", action: shown("reminder") ? "All reminders" : nil) { presenter.push(.records(v.id, "reminder")) }
+            if v.due.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("No reminders yet").font(.gbHeadline)
+                    Text("Track oil changes, inspections and renewals so nothing sneaks up on you.").font(.gbFootnote).foregroundStyle(GB.text2)
+                    if canLog {
+                        Button { presenter.open(.edit(vehicleId: v.id, kind: "reminder")) } label: { Label("Add reminder", systemImage: "bell") }
+                            .buttonStyle(QuietButtonStyle()).frame(maxWidth: 220).padding(.top, 4)
+                    }
                 }
-                Text(dueWords(d, unit: v.odometerUnit)).font(.subheadline).foregroundStyle(.secondary)
-                if !d.notes.isEmpty { Text(d.notes).font(.footnote).foregroundStyle(.secondary) }
-            }
-        }
-    }
-
-    @ViewBuilder private func notes(_ v: GVehicle) -> some View {
-        if v.notes.isEmpty { Text("No notes.").foregroundStyle(.secondary) }
-        ForEach(v.notes.sorted { $0.pinned && !$1.pinned }) { n in
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    if n.pinned { Image(systemName: "pin.fill").foregroundStyle(.orange) }
-                    Text(n.title).font(.body.weight(.medium))
-                }
-                if !n.text.isEmpty { Text(n.text).font(.subheadline).foregroundStyle(.secondary) }
-                ForEach(n.files) { f in fileButton(f) }
-            }
-        }
-    }
-
-    @ViewBuilder private func documents(_ v: GVehicle) -> some View {
-        if v.documents.isEmpty { Text("No documents on this vehicle's records.").foregroundStyle(.secondary) }
-        ForEach(v.documents) { d in
-            VStack(alignment: .leading, spacing: 4) {
-                Text(d.description.isEmpty ? d.kind.capitalized : d.description).font(.body.weight(.medium))
-                Text("\(d.kind.capitalized) · \(d.date)").font(.footnote).foregroundStyle(.secondary)
-                ForEach(d.files) { f in fileButton(f) }
-            }
-        }
-    }
-
-    private func fileButton(_ f: GFile) -> some View {
-        Button {
-            let target = Files.documents.appendingPathComponent(f.cacheName)
-            if FileManager.default.fileExists(atPath: target.path) {
-                preview = target
+                .padding(16).frame(maxWidth: .infinity, alignment: .leading).card()
             } else {
-                Task {
-                    try? await GloveboxClient().download(f.url, to: target)
-                    if FileManager.default.fileExists(atPath: target.path) { preview = target }
+                VStack(spacing: 0) {
+                    ForEach(Array(v.due.prefix(5).enumerated()), id: \.element.id) { i, d in
+                        if i > 0 { Divider().overlay(GB.line) }
+                        DueItemRow(due: d, vehicle: v, canLog: canLog)
+                    }
+                }
+                .card()
+                if v.due.count > 5 {
+                    NavigationLink(value: Route.records(v.id, "reminder")) {
+                        Text("\(v.due.count - 5) more").font(.gbSub).foregroundStyle(GB.text2)
+                    }
                 }
             }
-        } label: {
-            Label(f.name.isEmpty ? "Document" : f.name, systemImage: "doc")
         }
-        .buttonStyle(.borderless)
     }
 
-    private func color(_ u: Urgency) -> Color {
-        switch u {
-        case .pastDue: return .red
-        case .veryUrgent: return .orange
-        case .urgent: return .yellow
-        case .notUrgent: return .green
+    private func history(_ v: GVehicle, _ data: GarageData) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            BlockHead(title: "Recent history", action: "Service log") { presenter.push(.records(v.id, "service")) }
+            VStack(spacing: 0) {
+                ForEach(Array(v.history.enumerated()), id: \.element.id) { i, h in
+                    if i > 0 { Divider().overlay(GB.line) }
+                    NavigationLink(value: Route.record(v.id, h.kind, h.recordId)) {
+                        HStack(spacing: 12) {
+                            IconChip(symbol: Kinds.of(h.kind).symbol)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(h.description.isEmpty ? Kinds.of(h.kind).one : h.description).font(.gbSub).foregroundStyle(GB.text).lineLimit(2).multilineTextAlignment(.leading)
+                                Text([Due.shortDate(h.date), h.odometer > 0 ? Due.distance(h.odometer, v.unit) : ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                                    .font(.gbFootnote).monospacedDigit().foregroundStyle(GB.text3)
+                            }
+                            Spacer(minLength: 6)
+                            if h.files > 0 { Image(systemName: "paperclip").font(.footnote).foregroundStyle(GB.text3) }
+                            if let c = h.cost, c != 0 { Text(data.money(c)).font(.gbSub).monospacedDigit().foregroundStyle(GB.text) }
+                        }
+                        .padding(.horizontal, 14).padding(.vertical, 11).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .card()
+        }
+    }
+
+    private func glance(_ v: GVehicle, _ data: GarageData) -> some View {
+        let s = v.stats
+        var rows: [(String, String)] = []
+        if !s.fuelEconomy.isEmpty { rows.append(("Fuel economy", "\(s.fuelEconomy) \(s.fuelEconomyUnit)")) }
+        if let d = s.lastFuelDate, !d.isEmpty { rows.append(("Last fill-up", Due.shortDate(d))) }
+        if v.dailyDistance > 0 { rows.append(("Usual pace", "\(Due.distance(Int((v.dailyDistance * 7).rounded()), v.unit)) a week")) }
+        let year = data.money(s.costThisYear), total = data.money(s.costTotal)
+        if !year.isEmpty { rows.append(("Spent this year", year)) }
+        if !total.isEmpty { rows.append(("Spent in all", total)) }
+        if let per = s.costPerDistance, per > 0, !data.account.hideCosts { rows.append(("Cost per \(v.unit)", data.money(per, decimals: 2))) }
+        if s.openPlans > 0 { rows.append(("Open plans", String(s.openPlans))) }
+        return Group {
+            if !rows.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    BlockHead(title: "At a glance")
+                    VStack(spacing: 0) {
+                        ForEach(Array(rows.enumerated()), id: \.offset) { i, r in
+                            if i > 0 { Divider().overlay(GB.line) }
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(r.0).font(.barlow(15, .medium)).foregroundStyle(GB.text2)
+                                Spacer()
+                                Text(r.1).font(.gbSub).monospacedDigit().foregroundStyle(GB.text)
+                            }
+                            .padding(.horizontal, 16).padding(.vertical, 11)
+                        }
+                    }
+                    .card()
+                }
+            }
+        }
+    }
+
+    private func pinnedNotes(_ notes: [GNote], _ v: GVehicle) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            BlockHead(title: "Pinned notes", action: "All notes") { presenter.push(.records(v.id, "note")) }
+            ForEach(notes) { n in
+                NavigationLink(value: Route.record(v.id, "note", n.id)) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Image(systemName: "pin.fill").font(.footnote).foregroundStyle(GB.amber)
+                            Text(n.title.isEmpty ? "Note" : n.title).font(.gbHeadline).foregroundStyle(GB.text).lineLimit(2)
+                            Spacer()
+                            if !n.files.isEmpty { Image(systemName: "paperclip").font(.footnote).foregroundStyle(GB.text3) }
+                        }
+                        NotePreview(text: n.text, maxHeight: 110)
+                    }
+                    .padding(14).frame(maxWidth: .infinity, alignment: .leading).card()
+                }
+                .buttonStyle(PressStyle())
+            }
+        }
+    }
+
+    private func tiles(_ v: GVehicle, _ data: GarageData) -> some View {
+        struct Tile: Identifiable { let id: String; let label: String; let symbol: String; let count: Int?; let route: Route }
+        var list = Kinds.all.filter { shown($0.name) && model.meta.kind($0.name)?.visible != false }
+            .map { k in Tile(id: k.name, label: k.many, symbol: k.symbol, count: data.full ? v.count(k.name) : nil, route: .records(v.id, k.name)) }
+        list.append(Tile(id: "documents", label: "Documents", symbol: "folder", count: v.documentCount, route: .documents(v.id)))
+        if v.canary && data.canaryOnServer { list.append(Tile(id: "canary", label: "CANary", symbol: "waveform.path.ecg", count: nil, route: .canary(v.id))) }
+        return VStack(alignment: .leading, spacing: 10) {
+            BlockHead(title: "Records")
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 10)], spacing: 10) {
+                ForEach(list) { t in
+                    NavigationLink(value: t.route) {
+                        VStack(spacing: 5) {
+                            Image(systemName: t.symbol).font(.title3).foregroundStyle(GB.text2).frame(height: 26)
+                            Text(t.label).font(.barlow(14, .semibold)).foregroundStyle(GB.text).lineLimit(1).minimumScaleFactor(0.8)
+                            if let c = t.count { Text(String(c)).font(.gbFootnote).monospacedDigit().foregroundStyle(GB.text3) }
+                        }
+                        .padding(.vertical, 12).frame(maxWidth: .infinity, minHeight: 86).card(radius: 14)
+                    }
+                    .buttonStyle(PressStyle())
+                }
+            }
         }
     }
 }
 
-struct WebPage: Identifiable { let path: String; var id: String { path } }
-
-struct QuickAddView: View {
+/// A reminder the way the web's overview shows it: its telltale, when it is due in words, the target, how far through
+/// its interval it is, and a button that logs the work and moves it on.
+struct DueItemRow: View {
+    let due: GDue
     let vehicle: GVehicle
-    var fillUp: GFillUp? = nil
-    @Environment(\.dismiss) private var dismiss
-    @EnvironmentObject private var model: AppModel
-    @State private var kind = "fuel"
-    @State private var odometer = ""
-    @State private var fuel = ""
-    @State private var cost = ""
-    @State private var full = true
-    @State private var description = ""
-    @State private var notes = ""
-    @State private var date = Date()
+    let canLog: Bool
+    @EnvironmentObject private var presenter: Presenter
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Picker("Record", selection: $kind) {
-                    Text("Fuel").tag("fuel")
-                    Text("Odometer").tag("odometer")
-                    Text("Service").tag("service")
+        let d = due, v = vehicle
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 8) {
+                Pill(text: d.status.label, status: d.status)
+                if d.recurring { Image(systemName: "arrow.triangle.2.circlepath").font(.footnote).foregroundStyle(GB.text3).accessibilityLabel("Repeats") }
+                if d.muted { Image(systemName: "bell.slash").font(.footnote).foregroundStyle(GB.text3).accessibilityLabel("Notifications muted") }
+                Spacer()
+                if canLog {
+                    Button {
+                        presenter.open(.edit(vehicleId: v.id, kind: "service", prefill: ["description": d.description], reminderId: d.recurring ? d.id : 0))
+                    } label: { Label("Log it", systemImage: "checkmark").font(.barlow(14, .semibold)) }
+                        .buttonStyle(.bordered).tint(GB.text).controlSize(.small)
                 }
-                .pickerStyle(.segmented)
-                DatePicker("Date", selection: $date, displayedComponents: .date)
-                TextField("Odometer (\(vehicle.odometerUnit))", text: $odometer).keyboardType(.numberPad)
-                if kind == "fuel" {
-                    TextField("Fuel", text: $fuel).keyboardType(.decimalPad)
-                    TextField("Cost", text: $cost).keyboardType(.decimalPad)
-                    Toggle("Filled to full", isOn: $full)
-                }
-                if kind == "service" {
-                    TextField("What was done", text: $description)
-                    TextField("Cost", text: $cost).keyboardType(.decimalPad)
-                }
-                TextField("Notes", text: $notes, axis: .vertical)
             }
-            .navigationTitle("Add to \(vehicle.name)")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Save", action: save).disabled(!valid) }
+            Text(d.description).font(.barlow(18, .semibold)).foregroundStyle(GB.text).fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(Due.headline(d, unit: v.unit)).font(.gbSub).monospacedDigit().foregroundStyle(GB.status(d.status).text)
+                let target = Due.target(d, unit: v.unit)
+                if !target.isEmpty { Text("· \(target)").font(.gbFootnote).monospacedDigit().foregroundStyle(GB.text3) }
             }
-            .onAppear {
-                if let f = fillUp {
-                    kind = "fuel"
-                    if let o = f.odometer { odometer = String(o) } else if vehicle.odometer > 0 { odometer = String(vehicle.odometer) }
-                    let p = DateFormatter()
-                    p.locale = Locale(identifier: "en_US_POSIX")
-                    p.dateFormat = "yyyy-MM-dd"
-                    if let d = p.date(from: f.date) { date = d }
-                    notes = "Fill-up noticed by CANary (\(f.from) % to \(f.to) %)"
-                } else if vehicle.odometer > 0 {
-                    odometer = String(vehicle.odometer)
+            if let p = d.progress { Gauge(progress: p, status: d.status, mark: d.headsUpMark).padding(.top, 2) }
+            if let pace = Due.pace(d) { Text(pace.prefix(1).uppercased() + pace.dropFirst()).font(.gbFootnote).foregroundStyle(GB.text3) }
+            else if let h = Due.headsUp(d, unit: v.unit) { Text(h).font(.gbFootnote).foregroundStyle(GB.text3) }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 14)
+        .contentShape(Rectangle())
+        .onTapGesture { presenter.push(.record(v.id, "reminder", d.id)) }
+    }
+}
+
+/// A safety recall for the car's model and year.
+struct RecallCard: View {
+    let recall: GRecall
+    @State private var open = false
+    var body: some View {
+        let r = recall
+        VStack(alignment: .leading, spacing: 6) {
+            Button { withAnimation(.easeInOut(duration: 0.2)) { open.toggle() } } label: {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(GB.orange)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Recall: \(r.component)").font(.gbHeadline).foregroundStyle(GB.text).multilineTextAlignment(.leading)
+                        Text([Due.shortDate(r.date), r.campaign, r.parkIt ? "park it until repaired" : ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                            .font(.gbFootnote).foregroundStyle(r.parkIt ? GB.redText : GB.text3)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.down").rotationEffect(.degrees(open ? 180 : 0)).foregroundStyle(GB.text3)
                 }
+            }
+            .buttonStyle(.plain)
+            if open {
+                Text(r.summary).font(.gbFootnote).foregroundStyle(GB.text)
+                if !r.remedy.isEmpty { Text("Remedy: \(r.remedy)").font(.gbFootnote).foregroundStyle(GB.text) }
+                Text("For this model and year; a dealer can tell from the VIN whether it was already done on this car.").font(.caption).foregroundStyle(GB.text3)
             }
         }
-    }
-
-    private var valid: Bool {
-        guard Int(odometer) != nil else { return false }
-        if kind == "fuel" { return Double(fuel.replacingOccurrences(of: ",", with: ".")) != nil }
-        if kind == "service" { return !description.isEmpty }
-        return true
-    }
-
-    private func save() {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "yyyy-MM-dd"
-        var fields = ["date": f.string(from: date), "odometer": odometer, "notes": notes]
-        switch kind {
-        case "fuel":
-            fields["fuel"] = fuel.replacingOccurrences(of: ",", with: ".")
-            fields["cost"] = cost.replacingOccurrences(of: ",", with: ".")
-            fields["full"] = full ? "true" : "false"
-        case "service":
-            fields["description"] = description
-            fields["cost"] = cost.replacingOccurrences(of: ",", with: ".")
-        default:
-            fields["tags"] = "app"
-        }
-        // Through the outbox, so it is never lost offline; the sync sends it straight away.
-        model.queue(kind, vehicleId: vehicle.id, fields: fields)
-        Task { await model.sync() }
-        dismiss()
+        .padding(14).background(GB.orangeSoft, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 }

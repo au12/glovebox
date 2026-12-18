@@ -13,6 +13,16 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
+                    HStack(spacing: 12) {
+                        BrandMark().frame(width: 52, height: 38)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Glovebox").font(.display(22))
+                            Text(settings.accountName.isEmpty ? "Signed in" : settings.accountName).font(.gbFootnote).foregroundStyle(GB.text2)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                Section {
                     LabeledContent("Server", value: settings.server.replacingOccurrences(of: "https://", with: ""))
                     if !settings.accountName.isEmpty { LabeledContent("Signed in as", value: settings.accountName) }
                     LabeledContent("Last synced", value: model.lastSync.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "Never")
@@ -40,11 +50,14 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("Settings")
+            .scrollContentBackground(.hidden)
+            .background(GB.bg)
             .confirmationDialog("Sign out of Glovebox?", isPresented: $confirmSignOut, titleVisibility: .visible) {
                 Button("Sign out", role: .destructive) {
                     Task {
                         await GloveboxClient().signOut()
                         model.signedOut()
+                        PhotoCache.shared.clear()
                         settings.token = ""
                         settings.accountName = ""
                     }

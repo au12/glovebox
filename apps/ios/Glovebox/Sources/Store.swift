@@ -79,4 +79,17 @@ enum Files {
         return u
     }
     static func canary(_ vehicleId: Int) -> URL { root.appendingPathComponent("canary-\(vehicleId).json") }
+    static var meta: URL { root.appendingPathComponent("meta.json") }
+    private static func dir(_ name: String) -> URL {
+        let u = root.appendingPathComponent(name, isDirectory: true)
+        try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+        return u
+    }
+    static var photos: URL { dir("photos") }
+    static var recordsDir: URL { dir("records") }
+    /// Photos and files picked for a record, until the record has gone to the server.
+    static var outboxFiles: URL { dir("outbox-files") }
+    /// Copies under a document's own name, for sharing and saving.
+    static var shared: URL { dir("shared") }
+    static func records(_ vehicleId: Int, _ kind: String) -> URL { recordsDir.appendingPathComponent("\(vehicleId)-\(kind.filter(\.isLetter)).json") }
 }

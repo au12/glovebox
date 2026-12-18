@@ -192,9 +192,11 @@ private fun ServerSection(store: Settings, trips: TripStore) {
                     scope.launch {
                         withContext(Dispatchers.IO) { runCatching { GloveboxClient(store.current).signOut() } }
                         SyncWorker.cancel(ctx)
-                        Outbox.get(ctx).items.value.forEach { Outbox.get(ctx).discard(it.id) }
+                        Outbox.get(ctx).clear()
                         garage.clear()
-                        SyncWorker.documentsDir(ctx).deleteRecursively()
+                        com.au12.glovebox.data.DocumentStore.clear(ctx)
+                        com.au12.glovebox.data.RecordStore.get(ctx).clear()
+                        Photos.forget()
                         store.update { putString("apiKey", ""); putString("accountName", "") }
                     }
                 }) { Text("Sign out") }

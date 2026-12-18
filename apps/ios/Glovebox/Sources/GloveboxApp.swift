@@ -30,6 +30,7 @@ struct GloveboxApp: App {
             .environmentObject(settings)
             .environmentObject(model)
             .environmentObject(link)
+            .tint(GB.text)
             .onOpenURL { url in
                 // glovebox://link?server=…&token=… from "Link a phone"
                 if let l = Links.parse(url.absoluteString) {

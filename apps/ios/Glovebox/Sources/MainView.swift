@@ -1,12 +1,60 @@
 import SwiftUI
 
+/// Where the Garage tab can go.
+enum Route: Hashable {
+    case vehicle(Int)
+    case records(Int, String)
+    case record(Int, String, Int)
+    case documents(Int)
+    case canary(Int)
+}
+
+/// Sheets over everything: adding or changing a record, a document, a web page.
+enum Sheet: Identifiable {
+    case edit(vehicleId: Int, kind: String, id: Int = 0, prefill: [String: String] = [:], reminderId: Int = 0)
+    case viewer(GFile)
+    case web(String)
+
+    var id: String {
+        switch self {
+        case .edit(let v, let k, let i, _, let r): "edit-\(v)-\(k)-\(i)-\(r)"
+        case .viewer(let f): "viewer-\(f.url)"
+        case .web(let p): "web-\(p)"
+        }
+    }
+}
+
+/// Opens sheets from anywhere below the garage.
+@MainActor
+final class Presenter: ObservableObject {
+    @Published var sheet: Sheet?
+    @Published var path = NavigationPath()
+    func open(_ s: Sheet) { sheet = s }
+    func push(_ r: Route) { path.append(r) }
+
+    /// A link tapped in a note: a file on the Glovebox server opens in the viewer, a page of it inside the app, anything else in Safari.
+    func link(_ url: String, openURL: OpenURLAction) {
+        if url.hasPrefix("/documents/") || url.hasPrefix("/images/") {
+            sheet = .viewer(GFile(name: "", url: url))
+        } else if url.hasPrefix("/") && !url.hasPrefix("//") {
+            sheet = .web(url)
+        } else if let u = URL(string: url) {
+            openURL(u)
+        }
+    }
+
+    func file(_ f: GFile, openURL: OpenURLAction) {
+        if f.isLink { if let u = URL(string: f.url) { openURL(u) } } else { sheet = .viewer(f) }
+    }
+}
+
 struct MainView: View {
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var link: CanaryLink
 
     var body: some View {
         TabView {
-            GarageView()
+            GarageTab()
                 .tabItem { Label("Garage", systemImage: "car.2") }
             if settings.canaryPeripheral != nil {
                 NavigationStack { CanaryPagesView() }
@@ -15,61 +63,216 @@ struct MainView: View {
             SettingsView()
                 .tabItem { Label("Settings", systemImage: "gearshape") }
         }
+        .tint(GB.text)
     }
 }
 
-struct GarageView: View {
+struct GarageTab: View {
     @EnvironmentObject private var model: AppModel
+    @StateObject private var presenter = Presenter()
 
     var body: some View {
-        NavigationStack {
-            List {
-                if !model.outbox.isEmpty {
-                    Section("Waiting to send") {
-                        ForEach(model.outbox) { item in
-                            VStack(alignment: .leading) {
-                                Text(item.summary)
-                                if let e = item.error { Text(e).font(.footnote).foregroundStyle(.red) }
-                            }
-                            .swipeActions { Button("Discard", role: .destructive) { model.discard(item) } }
+        NavigationStack(path: $presenter.path) {
+            GarageView()
+                .navigationDestination(for: Route.self) { route in
+                    switch route {
+                    case .vehicle(let id): VehicleView(vehicleId: id)
+                    case .records(let v, let k): RecordsView(vehicleId: v, kind: k)
+                    case .record(let v, let k, let id): RecordView(vehicleId: v, kind: k, id: id)
+                    case .documents(let v): DocumentsView(vehicleId: v)
+                    case .canary(let v): List { CanaryReportView(vehicleId: v) }.navigationTitle("CANary")
+                    }
+                }
+        }
+        .environmentObject(presenter)
+        .sheet(item: $presenter.sheet) { sheet in
+            switch sheet {
+            case .edit(let v, let k, let id, let prefill, let r):
+                EditRecordView(vehicleId: v, kind: k, id: id, prefill: prefill, reminderId: r).environmentObject(model)
+            case .viewer(let f): DocumentViewer(file: f).environmentObject(model)
+            case .web(let p): WebPageView(page: p)
+            }
+        }
+    }
+}
+
+/// Every car you can see, with what needs attention first: the same garage as on the web.
+struct GarageView: View {
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var presenter: Presenter
+
+    var body: some View {
+        let data = model.garage.today()
+        let all = data.vehicles.flatMap(\.due)
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 10) {
+                    BrandMark().frame(width: 46, height: 33)
+                    Text("Glovebox").font(.display(22))
+                    Spacer()
+                    Button { presenter.open(.web("/")) } label: { Image(systemName: "globe").font(.title3) }.accessibilityLabel("Open Glovebox on the web")
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Garage").font(.display(38, relativeTo: .largeTitle))
+                    tallies(all, vehicles: data.vehicles.count)
+                }
+                if let e = model.lastError {
+                    Notice(text: "Offline copy\(model.lastSync.map { " from \($0.ago)" } ?? ""). \(e)", symbol: "icloud.slash")
+                }
+                if !model.outbox.isEmpty { outboxCard }
+                if !data.full && !data.vehicles.isEmpty {
+                    Notice(text: "This server runs Glovebox \(data.serverVersion.isEmpty ? "0.6 or earlier" : data.serverVersion). Update it to 0.7 for photos, every kind of record and the rest of this app.",
+                           symbol: "arrow.down.app", tone: .info)
+                }
+                let attention = data.attention()
+                if !attention.isEmpty { attentionCard(attention).reveal(0) }
+                if data.vehicles.isEmpty {
+                    if model.syncing { ProgressView("Loading your garage…").frame(maxWidth: .infinity).padding(.top, 30) }
+                    else {
+                        EmptyState(title: "Your garage is empty", text: "Add a vehicle in Glovebox on the web, then pull down to refresh.") {
+                            Button { presenter.open(.web("/")) } label: { Label("Open Glovebox", systemImage: "globe") }.buttonStyle(QuietButtonStyle()).frame(maxWidth: 240)
                         }
                     }
                 }
-                ForEach(model.garage.vehicles) { v in
-                    NavigationLink(value: v.id) { VehicleRow(vehicle: v) }
-                }
-                if model.garage.vehicles.isEmpty {
-                    Text(model.syncing ? "Loading your garage…" : (model.lastError ?? "No vehicles yet.")).foregroundStyle(.secondary)
+                ForEach(Array(data.vehicles.enumerated()), id: \.element.id) { i, v in
+                    NavigationLink(value: Route.vehicle(v.id)) { VehicleCard(vehicle: v) }.buttonStyle(PressStyle()).reveal(i + 1)
                 }
             }
-            .navigationTitle("Garage")
-            .navigationDestination(for: Int.self) { id in VehicleView(vehicleId: id) }
-            .refreshable { await model.sync(force: true) }
-            .safeAreaInset(edge: .bottom) {
-                if let e = model.lastError, !model.garage.vehicles.isEmpty {
-                    Text(e).font(.footnote).padding(8).frame(maxWidth: .infinity).background(.bar)
+            .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 28)
+        }
+        .background(GB.bg)
+        .refreshable { await model.sync(force: true) }
+        .toolbar(.hidden, for: .navigationBar)
+    }
+
+    @ViewBuilder private func tallies(_ all: [GDue], vehicles: Int) -> some View {
+        let counts: [(DueStatus, Int, String)] = [(.overdue, all.filter { $0.status == .overdue }.count, "overdue"), (.urgent, all.filter { $0.status == .urgent }.count, "urgent"),
+                                                   (.soon, all.filter { $0.status == .soon }.count, "due soon"), (.info, all.filter { $0.status == .info }.count, "coming up")]
+        let shown = counts.filter { $0.1 > 0 }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 14) { tallyItems(shown, vehicles) }
+            VStack(alignment: .leading, spacing: 4) { tallyItems(shown, vehicles) }
+        }
+    }
+
+    @ViewBuilder private func tallyItems(_ shown: [(DueStatus, Int, String)], _ vehicles: Int) -> some View {
+        ForEach(shown, id: \.2) { s in
+            HStack(spacing: 5) { Dot(status: s.0); Text("\(s.1) \(s.2)").font(.gbBody).foregroundStyle(GB.text2) }
+        }
+        if shown.isEmpty && vehicles > 0 { HStack(spacing: 5) { Dot(status: .ok); Text("Nothing needs attention right now").font(.gbBody).foregroundStyle(GB.text2) } }
+        if vehicles > 0 { Text("\(vehicles) \(vehicles == 1 ? "vehicle" : "vehicles")").font(.gbBody).foregroundStyle(GB.text2) }
+    }
+
+    private var outboxCard: some View {
+        let refused = model.outbox.filter { $0.error != nil }
+        return VStack(alignment: .leading, spacing: 8) {
+            Notice(text: refused.isEmpty
+                   ? "\(model.outbox.count) \(model.outbox.count == 1 ? "record is" : "records are") saved on the phone and will go to the server when it can be reached."
+                   : "\(refused.count) of \(model.outbox.count) saved \(model.outbox.count == 1 ? "record" : "records") couldn't be sent.",
+                   symbol: "icloud.and.arrow.up", tone: refused.isEmpty ? nil : .urgent)
+            ForEach(refused) { item in
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.summary).font(.gbSub)
+                        Text(item.error ?? "").font(.gbFootnote).foregroundStyle(GB.redText)
+                    }
+                    Spacer()
+                    Button("Discard", role: .destructive) { model.discard(item) }.font(.gbSub)
                 }
+                .padding(12).card(radius: 12)
             }
         }
     }
+
+    private func attentionCard(_ items: [(vehicle: GVehicle, due: GDue)]) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Needs attention").font(.gbHeadline).padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 6)
+            ForEach(Array(items.enumerated()), id: \.offset) { i, item in
+                if i > 0 { Divider().overlay(GB.line) }
+                NavigationLink(value: Route.vehicle(item.vehicle.id)) {
+                    HStack(spacing: 10) {
+                        Dot(status: item.due.status, breathe: true)
+                        VehiclePhoto(image: item.vehicle.image, iconSize: 18, maxPixels: 256).frame(width: 46, height: 34).clipShape(RoundedRectangle(cornerRadius: 7))
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(item.due.description).font(.gbSub).foregroundStyle(GB.text).lineLimit(2).multilineTextAlignment(.leading)
+                            Text(item.vehicle.name).font(.gbFootnote).foregroundStyle(GB.text3).lineLimit(1)
+                        }
+                        Spacer(minLength: 8)
+                        Text(Due.headline(item.due, unit: item.vehicle.unit)).font(.barlow(13, .semibold)).monospacedDigit()
+                            .foregroundStyle(GB.status(item.due.status).text).multilineTextAlignment(.trailing)
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 10).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .card()
+    }
 }
 
-struct VehicleRow: View {
+/// A car as the web's garage card shows it: photo with plate and odometer, then the two things due soonest.
+struct VehicleCard: View {
     let vehicle: GVehicle
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(vehicle.name).font(.headline)
-            if let top = vehicle.due.max(by: { $0.urgency < $1.urgency }), top.urgency != .notUrgent {
-                Label("\(top.description): \(dueWords(top, unit: vehicle.odometerUnit))", systemImage: "exclamationmark.circle.fill")
-                    .font(.subheadline).foregroundStyle(top.urgency >= .veryUrgent ? .red : .orange)
-                if vehicle.pressing.count > 1 {
-                    Text("and \(vehicle.pressing.count - 1) more").font(.footnote).foregroundStyle(.secondary)
+        let v = vehicle
+        VStack(alignment: .leading, spacing: 0) {
+            ZStack {
+                VehiclePhoto(image: v.image)
+                PhotoShade(strong: v.image != nil)
+                VStack {
+                    HStack {
+                        if let f = flag { Pill(text: f.1, status: f.0, onPhoto: true) }
+                        Spacer()
+                        if v.canary { Image(systemName: "waveform.path.ecg").foregroundStyle(.white).accessibilityLabel("CANary") }
+                    }
+                    Spacer()
+                    HStack(alignment: .bottom) {
+                        if !v.plateText.isEmpty { PlateBadge(text: v.plateText) }
+                        Spacer()
+                        if v.odometer > 0 { Odometer(value: v.odometer, unit: v.unit, size: .small, onPhoto: true) }
+                    }
                 }
-            } else {
-                Text("Nothing due soon").font(.subheadline).foregroundStyle(.secondary)
+                .padding(12)
             }
+            // a car without a photo gets a lower frame, so two of them don't fill the screen with grey
+            .aspectRatio(v.image != nil ? 16 / 9 : 16 / 6.5, contentMode: .fit)
+            VStack(alignment: .leading, spacing: 2) {
+                if v.year > 0 { Text(String(v.year)).font(.barlow(13, .semibold)).foregroundStyle(GB.text3) }
+                Text(v.title).font(.display(23)).foregroundStyle(GB.text).lineLimit(1)
+                Divider().overlay(GB.line).padding(.vertical, 9)
+                if v.due.isEmpty { Text("No reminders yet").font(.gbCallout).foregroundStyle(GB.text3) }
+                ForEach(v.due.prefix(2)) { d in DueLine(due: d, unit: v.unit) }
+                if v.due.count > 2 { Text("and \(v.due.count - 2) more").font(.gbFootnote).foregroundStyle(GB.text3).padding(.top, 3) }
+            }
+            .padding(.horizontal, 16).padding(.top, 13).padding(.bottom, 15)
         }
-        .padding(.vertical, 2)
+        .card(radius: 22)
+    }
+
+    /// What the card's corner says, as on the web: the worst thing first.
+    private var flag: (DueStatus, String)? {
+        let due = vehicle.due
+        let overdue = due.filter { $0.status == .overdue }.count
+        if overdue > 0 { return (.overdue, "\(overdue) overdue") }
+        if due.contains(where: { $0.status == .urgent }) { return (.urgent, "Urgent") }
+        if due.contains(where: { $0.status == .soon }) { return (.soon, "Due soon") }
+        if due.contains(where: { $0.status == .info }) { return (.info, "Coming up") }
+        return due.isEmpty ? nil : (.ok, "All good")
+    }
+}
+
+/// ● Registration ............ overdue by 2 weeks
+struct DueLine: View {
+    let due: GDue
+    let unit: String
+    var body: some View {
+        HStack(spacing: 7) {
+            Dot(status: due.status)
+            Text(due.description).font(.gbSub).foregroundStyle(GB.text).lineLimit(1)
+            Spacer(minLength: 8)
+            Text(Due.short(due, unit: unit)).font(.gbCallout).monospacedDigit().foregroundStyle(GB.text2).lineLimit(1)
+        }
+        .padding(.vertical, 3)
     }
 }

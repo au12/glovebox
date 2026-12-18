@@ -28,6 +28,10 @@ targets:
       path: Glovebox/Info.plist
       properties:
         CFBundleDisplayName: Glovebox
+        # Barlow, the web pages' typeface (SIL Open Font License, Resources/Fonts/OFL.txt).
+        UIAppFonts: [Barlow-Regular.ttf, Barlow-Medium.ttf, Barlow-SemiBold.ttf, Barlow-Bold.ttf, Barlow-Italic.ttf,
+                     BarlowSemiCondensed-SemiBold.ttf, BarlowSemiCondensed-Bold.ttf, BarlowCondensed-SemiBold.ttf]
+        NSPhotoLibraryUsageDescription: Attach photos of receipts and paperwork to your vehicle's records.
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen:
@@ -37,7 +41,7 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
-        NSCameraUsageDescription: Scan the code from Glovebox's "Link a phone" to sign in.
+        NSCameraUsageDescription: Scan the code from Glovebox's "Link a phone" to sign in, and photograph receipts for your records.
         NSBluetoothAlwaysUsageDescription: Glovebox connects to the CANary device in your car over Bluetooth, to show its readings and carry its drives to your Glovebox server.
         NSLocalNetworkUsageDescription: Glovebox connects to your Glovebox server on your home network.
         # bluetooth-central: the link to CANary picks up when you get in the car, even with the app closed.
@@ -65,6 +69,9 @@ targets:
       # The parts with no UI, tested on their own.
       - path: Glovebox/Sources/LinkCodec.swift
       - path: Glovebox/Sources/Garage.swift
+      - path: Glovebox/Sources/Due.swift
+      - path: Glovebox/Sources/Markdown.swift
+      - path: Glovebox/Sources/Records.swift
       - path: Glovebox/Sources/Links.swift
     settings:
       base:
