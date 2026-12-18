@@ -356,9 +356,10 @@ jobs:
           # Notes: this version's section of CHANGELOG.md, without its heading.
           awk -v h="## v$V " 'index($0, h) == 1 { on = 1; next } on && /^## v/ { exit } on' CHANGELOG.md > notes.md
           [ -s notes.md ] || { echo "::error::Empty changelog section for v$V"; exit 1; }
-          apk="android/Glovebox-$V.apk"
-          [ -s "$apk" ] || { echo "::error::The Android app is missing from the release"; exit 1; }
-          ipa="ios/Glovebox-$V-unsigned.ipa"
-          [ -s "$ipa" ] || { echo "::error::The iPhone app is missing from the release"; exit 1; }
+          # the android artifact also holds the screenshots, so its files keep their repository paths
+          apk=$(find android -name "Glovebox-$V.apk" | head -1)
+          [ -n "$apk" ] && [ -s "$apk" ] || { echo "::error::The Android app is missing from the release"; exit 1; }
+          ipa=$(find ios -name "Glovebox-$V-unsigned.ipa" | head -1)
+          [ -n "$ipa" ] && [ -s "$ipa" ] || { echo "::error::The iPhone app is missing from the release"; exit 1; }
           gh release create "v$V" "$apk" "$ipa" --target "$GITHUB_SHA" --title "v$V" --notes-file notes.md
           gh release view "v$V" --json tagName,assets --jq '.tagName, (.assets[].name)'
