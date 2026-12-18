@@ -223,7 +223,10 @@ jobs:
     name: iPhone app
     needs: version
     if: needs.version.outputs.build == 'true'
-    runs-on: macos-26
+    # Intel Macs: GitHub's Apple-silicon pool (macos-26) is short of capacity, and a job it can't place
+    # is dropped after 15 minutes ("not acquired by Runner of type hosted"). On 2026-12-18 that cancelled
+    # every iPhone and TestFlight job for nine hours. Same image and Xcode, a separate pool.
+    runs-on: macos-26-intel
     timeout-minutes: 45
     defaults:
       run:
@@ -277,7 +280,10 @@ jobs:
     needs: [version, ios]
     if: needs.version.outputs.build == 'true'
     continue-on-error: true
-    runs-on: macos-26
+    # Intel Macs: GitHub's Apple-silicon pool (macos-26) is short of capacity, and a job it can't place
+    # is dropped after 15 minutes ("not acquired by Runner of type hosted"). On 2026-12-18 that cancelled
+    # every iPhone and TestFlight job for nine hours. Same image and Xcode, a separate pool.
+    runs-on: macos-26-intel
     timeout-minutes: 45
     defaults:
       run:

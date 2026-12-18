@@ -63,6 +63,7 @@ There is one workflow, [`.github/workflows/build.yml`](../.github/workflows/buil
 - **Build and test** runs the CANary self-test, builds, and runs the smoke test.
 - **Docker image** builds for `linux/amd64` and `linux/arm64` and publishes to `ghcr.io/au12/glovebox`, with provenance, a software bill of materials and a build attestation. A release publishes `latest`, `X.Y.Z` and `X.Y` (and `X` from 1.0 on). A run started by hand on a version that already has its tag publishes only a `sha-` tag, so `latest` is always the newest release.
 - **GitHub release** creates the tag and the release, with that version's changelog section as the notes.
+- **iPhone app** and **TestFlight** run on Intel Macs (`macos-26-intel`). GitHub's Apple-silicon Macs are short of capacity, and a job left waiting for one is dropped after 15 minutes with "The job was not acquired by Runner of type hosted even after multiple attempts". That is a capacity problem, not a build problem; retrying the same label doesn't help. A run started by hand uploads the current version to TestFlight with a new build number.
 
 If a release fails part-way, fix the cause and start the workflow by hand on `main`: the version still has no tag, so it is released again.
 
