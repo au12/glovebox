@@ -45,6 +45,7 @@
         ("supply", "bi-box-seam", "Supply", ImportMode.SupplyRecord),
         ("equipment", "bi-disc", "Equipment", ImportMode.EquipmentRecord)
     }.Where(x => visible.Contains(x.Mode)).ToList();
+    var hasFuelQuickAdd = quickAdd.Any(x => x.Tab == "gas");
 }
 @model Vehicle
 @{
@@ -195,7 +196,14 @@
     @if (quickAdd.Any())
     {
         <div class="gb-fab-slot d-flex align-items-center justify-content-center">
-            <button type="button" class="gb-fab" onclick="gbOpenSheet('gbAddSheet')" aria-label="@translator.Translate(userLanguage, "Add record")"><i class="bi bi-plus-lg"></i></button>
+            @if (hasFuelQuickAdd)
+            {
+                <button type="button" class="gb-fab" onclick="gbQuickAdd('gas')" aria-label="@translator.Translate(userLanguage, "Fuel-up")"><i class="bi bi-fuel-pump"></i></button>
+            }
+            else
+            {
+                <button type="button" class="gb-fab" onclick="gbOpenSheet('gbAddSheet')" aria-label="@translator.Translate(userLanguage, "Add record")"><i class="bi bi-plus-lg"></i></button>
+            }
         </div>
     }
     @if (bottomPicks.Count > 1)
@@ -220,6 +228,10 @@
         }
     </div>
     <div class="gb-sheet-list">
+        @if (quickAdd.Any())
+        {
+            <button type="button" onclick="gbCloseSheets(); gbOpenSheet('gbAddSheet')"><i class="bi bi-plus-lg"></i>@translator.Translate(userLanguage, "Add record")</button>
+        }
         <button type="button" onclick="gbCloseSheets(); editVehicle(@Model.Id)"><i class="bi bi-pencil"></i>@translator.Translate(userLanguage, "Edit vehicle")</button>
         <a href="/Home"><i class="bi bi-car-front"></i>@translator.Translate(userLanguage, "Back to garage")</a>
         <a href="/Home/Index?tab=settings"><i class="bi bi-gear"></i>@translator.Translate(userLanguage, "Settings")</a>

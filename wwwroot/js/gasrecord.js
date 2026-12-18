@@ -2,6 +2,10 @@
     $.get(`/Vehicle/GetAddGasRecordPartialView?vehicleId=${GetVehicleId().vehicleId}`, function (data) {
         if (data) {
             $("#gasRecordModalContent").html(data);
+            if (window.matchMedia("(max-width: 767.98px)").matches) {
+                $("#gasRecordModalContent details.gb-gas-optional").removeAttr("open");
+                $("#gasCostType").val("total");
+            }
             //initiate datepicker
             initDatePicker($('#gasRecordDate'));
             initTagSelector($("#gasRecordTag"));
