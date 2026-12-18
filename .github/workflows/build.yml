@@ -180,9 +180,21 @@ jobs:
           else
             echo "::warning::No ANDROID_KEYSTORE_BASE64 secret, so this APK is signed with a throwaway debug key and can't update an installed copy."
           fi
+      # Robolectric downloads Android's runtime jars from Maven Central on its own, outside Gradle's
+      # cache and retries; keep them between runs (they live in ~/.m2) so a flaky download can't fail a release.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-jars-v1
       - name: Tests and lint
         # -PrecordScreenshots also saves every screen as docs/screenshots/android-*.png (in the artifact).
-        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug -PrecordScreenshots
+        # A second try when the first fails on such a download.
+        run: |
+          ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug -PrecordScreenshots || {
+            echo "::warning::Android tests failed once; trying again in case it was a download"
+            sleep 30
+            ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug -PrecordScreenshots
+          }
       - name: Build
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
