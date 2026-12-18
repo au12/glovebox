@@ -11,6 +11,9 @@ using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.Extensions.FileProviders;
 using System.Globalization;
 
+//Glovebox: calendar dates read as the day that was entered, whatever zone the server is in today.
+CarCareTracker.Helper.CalendarDateMapper.Install();
+
 var builder = WebApplication.CreateBuilder(args);
 
 //Additional JsonFile

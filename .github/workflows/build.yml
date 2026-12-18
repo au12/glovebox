@@ -74,6 +74,10 @@ jobs:
       # Automatic odometer inserts keep the chain of readings in date order (#10).
       - name: Odometer regression checks
         run: dotnet run --project tools/odometer-regression/OdometerRegression.csproj -c Release
+      # A record's date is a calendar day: it must read as the day that was entered after the server's
+      # time zone changes, and be stored exactly the way upstream LubeLogger stores it (#11).
+      - name: Calendar date regression checks
+        run: dotnet run --project tools/calendar-date-regression/CalendarDateRegression.csproj -c Release
       - name: Build
         run: dotnet publish -c Release -o out
       # Starts the built app on an empty data folder and checks what a release must never break.

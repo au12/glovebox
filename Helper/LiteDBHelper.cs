@@ -25,10 +25,13 @@ public class LiteDBHelper: ILiteDBHelper
         }
         return db;
     }
-    //Glovebox: every open (start-up, and after a backup or restore replaces the file) gets the lookup indexes.
+    //Glovebox: every open (start-up, and after a backup or restore replaces the file) learns which time zones
+    //the file was written in, so dates read as the day that was entered, and gets the lookup indexes.
     private static LiteDatabase Open()
     {
+        CalendarDateMapper.Install();
         var opened = new LiteDatabase(StaticHelper.DbName);
+        CalendarDateMapper.LearnZones(opened);
         StorageTuning.Apply(opened);
         return opened;
     }

@@ -574,6 +574,11 @@ namespace CarCareTracker.Controllers
 
                 var userhouseholdrecords = new List<UserHousehold>();
                 var apikeyrecords = new List<APIKey>();
+                //Glovebox: read the dates as the days that were entered, using the zones this file was written in.
+                using (var db = new LiteDatabase(fullFileName))
+                {
+                    CalendarDateMapper.LearnZones(db, remember: false);
+                }
                 #region "Part1"
                 using (var db = new LiteDatabase(fullFileName))
                 {
