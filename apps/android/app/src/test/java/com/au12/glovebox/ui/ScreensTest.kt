@@ -149,7 +149,7 @@ class ScreensTest {
 
     @Test fun service() = shoot("service", open = CAR, tile = "Service", waitFor = "Brake pads and rotors")
 
-    @Test fun serviceRecord() = shoot("service-record", open = CAR, tile = "Service", then = "Brake pads and rotors", waitFor = "Documents")
+    @Test fun serviceRecord() = shoot("service-record", open = CAR, tile = "Service", then = "Brake pads and rotors", waitFor = "Wear sensors replaced too")
 
     @Test fun notes() = shoot("notes", open = CAR, tile = "Notes", waitFor = "Tire sizes")
 
@@ -213,7 +213,7 @@ class ScreensTest {
         const val CAR = "BMW 435i xDrive Gran Coupe"
 
         /** Made-up data in the shape Glovebox 0.7's /api/app/sync returns. */
-        val SYNC = """{"version":"3f2a9c01aa77b0de","server":{"glovebox":"0.7.0","canary":true},"locale":"en-US","currency":"$",
+        val SYNC = """{"version":"3f2a9c01aa77b0de","server":{"glovebox":"0.7.0","canary":true,"locale":"en-US","currency":"$"},
           "account":{"name":"adam","permissions":["View","Edit"],"sections":[],"hideCosts":false},"vehicles":[
           {"id":1,"year":2016,"make":"BMW","model":"435i xDrive Gran Coupe","plate":"","identifier":"GBX 435","image":null,"odometer":61207,"odometerUnit":"mi",
            "odometerDate":"2026-12-16","dailyDistance":31.5,"usesHours":false,"canEdit":true,"canDelete":false,"canary":true,"electric":false,"tags":[],

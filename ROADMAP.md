@@ -4,6 +4,7 @@ Where Glovebox is headed. Nothing here has a date. The device side has its own r
 
 ## Shipped
 
+- **0.7.0** The phone apps redone: the web's look with car photos and the drum odometer, every kind of record listed, opened, added and changed, notes as rich text written in markdown, documents viewed in the app with Share and Save, what's due soonest really first (server and apps), Log it for repeating reminders, fuzz tests for both apps.
 - **0.6.0** A sturdier base: a database that can't be reached is reported as that, never as an empty garage or a record "added" that wasn't; one PostgreSQL pool; an index so opening a car doesn't read every car's records; dates that stay on the day you entered after a time zone change. The full typed API under `/api/app`, which the apps now add records through (costs typed in the app were stored a hundredfold on servers that write decimals with a comma). A setting for the + button on a phone, a quicker fuel form, a pointer to the section switches on a new server.
 - **0.5.0** The Android app (replacing OdoSync) and the iPhone app; CANary over Bluetooth with CANary 0.3.0: its pages on the phone, drives carried home without Wi-Fi, critical alerts, clearing codes from the app; Check a car, a mileage log, safety recalls, a page for the mechanic, marked moments and noticed fill-ups.
 - **0.4.0** "What does this mean?" for every finding, reading and code; the car's own self-tests, freeze frames and battery health; service reminders that follow the car's own countdown; a tuned engine judged as one. With CANary 0.2.0: the BMW N55 and the Tiguan's full readings.
@@ -17,7 +18,8 @@ Where Glovebox is headed. Nothing here has a date. The device side has its own r
 - A used-car report to share (the Check a car page as a document), and the mileage stored in different control units compared, where a car exposes them.
 - Start and end places in the mileage log, from the phone.
 - Screenshots of the apps and the new pages in the README.
-- Native screens in the apps for the sections that still open a web page (planner, supplies, taxes), on the new API.
+- Trying the 0.7 apps on real phones, and the fixes that brings.
+- Native screens in the apps for what still opens a web page: reports, the vehicle's own settings, adding a vehicle, inspections' forms.
 - Writing inspections through the API, and deleting from the apps (a phone's token can view and edit only).
 - Dates in records imported from LubeLogger's file database into PostgreSQL carry a time zone offset and can still shift when the server's zone changes.
 

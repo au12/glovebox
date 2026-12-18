@@ -1,10 +1,31 @@
 # Phone apps
 
 The Glovebox apps for Android and iPhone, from 0.5.0, are built in this repository (`apps/android`,
-`apps/ios`) and come with every release: the APK is attached to it, the iPhone app goes to TestFlight. They keep your garage, what's due, notes and documents on the phone for offline use,
-add fuel, odometer and service records in a few taps, show the CANary report, and carry the
-CANary device's drives and odometer to the server. Everything else opens the web pages inside the
-app, already signed in. The Android app replaces OdoSync.
+`apps/ios`) and come with every release: the APK is attached to it, the iPhone app goes to TestFlight.
+From 0.7.0 they look like the web pages (the same instrument-cluster colours, the Barlow type, the car's
+photo and the drum odometer) and cover the same records:
+
+- **Garage:** every car with its photo, plate and odometer, the two things due soonest, and a
+  **Needs attention** list across all cars, soonest first. What's due is worked out for today on the
+  phone, so it stays right offline.
+- **A car's page:** the photo with the odometer rolling up, Log fuel-up, Odometer and + for any other
+  record, **Coming up** with each reminder's gauge and a **Log it** button (it adds the service and moves
+  a repeating reminder on, like **Done** on the web), recent history, the figures at a glance, pinned
+  notes, and a tile for every kind of record.
+- **Every kind of record:** service, repairs, upgrades, fuel, odometer, taxes, notes, reminders,
+  planner, supplies, equipment and inspections (read-only), with tag filters, each record in full,
+  and adding and changing them with the server's own fields, your extra fields, tags and attachments
+  (photos, the camera, files). A new record is saved straight away, or kept on the phone and sent
+  later when the server can't be reached; changing one needs a connection.
+- **Notes** always show as rich text (headings, lists, checkboxes, tables, links). You write them in
+  markdown, with a Preview and buttons for the common marks.
+- **Documents** open in the app: PDFs page by page, photos you can zoom, text and markdown. Share hands
+  the file on under its real name; Save keeps a copy (Downloads on Android, Files on iPhone). Every
+  car's documents are on one page, and the ones already on the phone say so.
+- **CANary** in the car over Bluetooth, the CANary report, and any other page of the web app, signed in.
+
+The apps work with an older server too, with what it sends: a 0.6 server gives no photos, history or
+figures, and a note at the top of the garage says so.
 
 Nothing here changes a server that no phone uses.
 
@@ -14,9 +35,8 @@ Nothing here changes a server that no phone uses.
 so everything OdoSync does carries over unchanged: the dash odometer over Bluetooth LE from a Veepeak
 or other ELM327 dongle, connecting only once the phone joins the car's Bluetooth, letting go of the
 dongle when you leave, no Wi-Fi or sound in the car, the trip notifications and the activity log.
-On top of that it has a **Garage** tab (every car, what's due, notes, documents kept offline, quick
-add for fuel, odometer and service, the CANary report) and opens any other page of the web app,
-signed in. Records added offline wait on the phone and go at the next sync.
+On top of that it has the **Garage** tab described above, and opens any other page of the web app,
+signed in. Records added offline wait on the phone, with their attachments, and go at the next sync.
 
 **CANary on the phone.** With **Run CANary's checks on the phone** switched on (Settings, under
 This phone's car; shown when CANary is on in Glovebox), the app runs CANary's own engine, the same C
@@ -60,7 +80,9 @@ Nothing here has been tried on a phone in a car; it has been built and tested in
 only.
 
 Tests: `./gradlew :app:testDebugUnitTest :app:lintDebug` in `apps/android`. The screen tests use
-Robolectric, which downloads an Android runtime on first use.
+Robolectric, which downloads an Android runtime on first use. Where that download isn't possible,
+`tools/plain-tests.sh` runs the tests that need no Android (parsers, what's due, markdown, numbers, file
+names, the outbox, the link codec, and the fuzz tests) straight on the JVM.
 
 <table>
   <tr>
@@ -78,11 +100,10 @@ keeps them in the Android artifact).
 `apps/ios` is a native SwiftUI app (iOS 17 and later, iPhone and iPad), `com.au12.glovebox`, built from
 an XcodeGen `project.yml`. It has the same native core as the Android app:
 
-- **Garage**: every car with what's due first, notes and the documents on records kept offline
-  (opened with Quick Look), the car's CANary week, and any other page of the web app, signed in.
-- **Quick add** for fuel, odometer and service. Records go through an outbox, so nothing is lost
-  offline, and are sent at the next sync. Syncs on opening the app and in the background when iOS
-  allows.
+- **The garage, a car's page, every kind of record, notes and documents** as described at the top.
+  Documents open with Quick Look; Save puts a copy in Files.
+- Records go through an outbox, so nothing is lost offline, and are sent at the next sync. Syncs on
+  opening the app and in the background when iOS allows.
 - **Sign-in** with a password, the QR code from **Link a phone** (camera), a tapped `glovebox://link`
   code, or an API key. The token is kept in the Keychain.
 - **CANary in the car over Bluetooth**, the same protocol and rules as on Android: pair from Settings
@@ -123,7 +144,7 @@ All routes take the token in the `x-api-key` header.
 | --- | --- |
 | `POST /api/app/signin` | `{"username", "password", "device"}` → `{"ok", "token", "user", "server"}`. No token needed. |
 | `POST /api/app/signout` | Deletes the token it was called with. |
-| `GET /api/app/sync?version=` | Everything kept offline, in one reply: the vehicles you can see (not sold), each with its odometer, what's due (urgency, due date and odometer), notes, and the documents attached to service, repair, upgrade and tax records. `version` changes whenever any of it does; pass the last one and an unchanged reply is just `{"version", "unchanged": true}`. |
+| `GET /api/app/sync?version=` | Everything kept offline, in one reply: who is signed in and what the token may do (`account`), the server's language and currency, and the vehicles you can see (not sold), each with its photo, plate, odometer and the day of that reading, its usual pace, what's due in the web garage's order (soonest first, with the same status, gauge and heads-up as the web), notes, the documents on every kind of record, recent history, how many records of each kind, and the figures at a glance (fuel economy, costs). `version` changes whenever any of it does; pass the last one and an unchanged reply is just `{"version", "unchanged": true}`. |
 | `GET /api/app/canary?vehicleId=&week=` | A vehicle's CANary week as data: findings with their sentence, causes and what to check first; trouble codes with their meaning and stored conditions; the car's own tests; the device's last check-in, battery and service counters. 404 while CANary is off. |
 | `GET /api/app/guide` | The "What does this mean?" guide, with an ETag so an unchanged copy isn't downloaded again. |
 | `GET /api/app/web?to=/path` | Opens a page of the web app inside the app: sets the normal sign-in cookie for the token's user and redirects to the page. Only app tokens, only pages of this server. |
@@ -161,6 +182,7 @@ webhooks, and who may do what.
 | `POST /api/app/vehicles/{id}/records/{kind}` | Adds a record; answers 201 with the stored record. |
 | `PUT /api/app/vehicles/{id}/records/{kind}/{recordId}` | Changes a record. Send only the fields that change; the rest keep their values. |
 | `DELETE /api/app/vehicles/{id}/records/{kind}/{recordId}` | Deletes a record. Needs the `Delete` permission. |
+| `POST /api/app/vehicles/{id}/reminders/{reminderId}/done` | From 0.7. Moves a repeating reminder on to its next due date, like **Done** on the web; optional `{"date", "odometer"}` of the work. 409 for a reminder that doesn't repeat. |
 | `POST /api/app/files` | Stores files (multipart form, field `documents`) and answers with `{"files": [{"name", "url"}]}` to put in a record's `files`. Same allowed extensions as the web page. |
 
 The kinds are `service`, `repair`, `upgrade`, `fuel`, `odometer`, `tax`, `note`, `reminder`, `plan`,
@@ -177,8 +199,11 @@ POST /api/app/vehicles/1/records/fuel
      "missedFuelUp": false, "fuelEconomy": 31.2, "unitCost": 3.327, "distance": 385, ...}}
 ```
 
-Fuel records also carry `fuelEconomy`, `unitCost` and `distance`, and reminders `urgency`, `dueDays`
-and `dueDistance`; those are worked out by the server and can't be written.
+Fuel records also carry `fuelEconomy`, `unitCost` and `distance`, and reminders `urgency`, `status`,
+`dueDays`, `dueDistance`, `estimatedDays`, `progress` and `headsUpMark`; those are worked out by the
+server and can't be written. A record's `files` keep web links as links (`https://…`) and stored files
+as server paths (`/documents/…`); a change that sends `files` keeps the links to other records that the
+web page adds.
 
 **A phone's token can view and edit, not delete.** That is how app tokens have been issued since 0.5,
 and it is unchanged: deleting from the app answers 403. A normal API key with the Delete permission,

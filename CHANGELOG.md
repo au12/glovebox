@@ -1,5 +1,32 @@
 # Changelog
 
+## v0.7.0 — 2026-12-18
+
+The phone apps grow up. They now look like Glovebox on the web, with your car's photo and the rolling drum odometer, and cover the same records: every kind can be listed, opened, added and changed, notes read as rich text, and documents open right in the app. What's due soonest now really comes first, on the phone and on the server.
+
+```
+ghcr.io/au12/glovebox:0.7.0
+```
+
+The Android app is `Glovebox-0.7.0.apk` below; the iPhone app is in TestFlight. Update the server with the apps: photos, history, figures and **Log it** need 0.7 on the server (the apps still work with 0.6, with less on the page). The apps were built and tested in CI and fuzz-tested on a computer, not tried on a phone.
+
+### Added
+- **The web's look in both apps.** The instrument-cluster colours in light and dark, the Barlow type, status pills and lamps, the reminder gauge with its heads-up mark, the licence plate, and the drum odometer, which rolls up to the car's reading when you open it. Lists ease in; nothing bounces.
+- **Car photos** on the garage cards and as the header of a car's page, kept on the phone for offline use.
+- **A car's page like the web overview:** Log fuel-up, Odometer and + for any other record; **Coming up** with each reminder's gauge and a **Log it** button that adds the service and moves a repeating reminder on; recent history; the figures at a glance (fuel economy, this year's and all-time cost, cost per mile); pinned notes; recalls and noticed fill-ups; and a tile for every kind of record with its count.
+- **Every kind of record in the apps.** Service, repairs, upgrades, fuel, odometer, taxes, notes, reminders, planner, supplies, equipment and inspections (read-only): lists with tag filters, each record in full, and forms for adding and changing them that use the server's own fields, your extra fields, tags, and attachments from photos, the camera or files. A record added offline keeps its attachments and goes with them later.
+- **Documents open in the app.** Tap one to see it: PDFs page by page, photos you can zoom, text and markdown. Share it under its real name, or save a copy to Downloads (Android) or Files (iPhone). A car's documents from every kind of record are on one page, marked when they are already on the phone.
+- **Notes as rich text everywhere in the apps:** headings, bold and italic, lists, checkboxes, quotes, code and tables. You write them in markdown, with a Preview and buttons for the common marks.
+- **`POST /api/app/vehicles/{id}/reminders/{id}/done`** moves a repeating reminder on, the same as **Done** on the web. The sync reply also carries the signed-in account, photos, plates, the usual pace, history, counts and figures. See [docs/apps.md](docs/apps.md).
+- **Fuzz tests for the apps.** Mutated sync replies, markdown, file names, numbers, outboxes and saved screens; a ten-minute run on Android made 73 million attempts without a failure.
+
+### Fixed
+- **The item due soonest wasn't always first in the garage.** The apps sorted by urgency alone (and the iPhone showed the most urgent rather than the soonest), so a reminder due by distance could sit behind one due months later. The server now sends what's due in the web garage's order, distance counted at the car's own pace, and the apps work it out again for today so it stays right offline.
+- **Documents not saved properly.** Web links attached to records were turned into broken addresses; changing a record through the API dropped its links to other records; a download that failed halfway or returned a sign-in page was kept as the document; and a file attached under a new name lost its file type. All four are fixed, and a damaged copy on the phone is fetched again.
+- **Notes showed their markdown** (`**`, `- [ ]`) instead of the formatting in the apps.
+- **Documents on every kind of record** reach the apps, not only service, repair, upgrade and tax.
+- **Two ways the iPhone app could stop:** money in a language tag the phone doesn't know, and a record holding a number JSON can't carry. Both were found by the fuzz tests.
+
 ## v0.6.0 — 2026-12-18
 
 A sturdier base under the same records, and the whole of Glovebox available as an API. Nothing about how records are stored changes: LubeLogger still reads and writes the same data.

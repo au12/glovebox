@@ -24,6 +24,10 @@
   <Screenshot>https://raw.githubusercontent.com/au12/glovebox/main/docs/screenshots/report-summary.png</Screenshot>
   <Date>2026-12-18</Date>
   <Changes>
+### 0.7.0 (2026-12-18)
+- Phone apps redone in the web's look: car photos, the drum odometer, every kind of record, notes as rich text
+- Documents open in the apps, with Share and Save; documents on records are saved properly
+- What's due soonest now really comes first, in the garage and the apps
 ### 0.6.0 (2026-12-18)
 - A database that can't be reached is reported as that, not shown as an empty garage; dates stay put after a time zone change
 - The full typed API under /api/app; the phone apps add records through it (fixes costs stored a hundredfold on comma-decimal servers)
