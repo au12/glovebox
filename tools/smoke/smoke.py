@@ -14,6 +14,8 @@ What it checks:
   - switching it off hides everything again and keeps the files
   - a backup carries CANary's files and a restore brings them back
   - a server that already holds CANary data starts with the switch on (the upgrade path)
+  - the phone apps' API: sign-in, sync, and /api/app's typed records, vehicles, summary and uploads,
+    for every record kind, including on a server whose language writes decimals with a comma
   - the Unraid template's two copies are identical
 
 Needs Python 3.9+ and nothing else. Exit code 0 means every check passed.
@@ -53,14 +55,15 @@ def free_port():
 
 
 class Server:
-    def __init__(self, app_dir):
+    def __init__(self, app_dir, env=None):
+        self.extra_env = env or {}
         self.app_dir = Path(app_dir)
         self.port = free_port()
         self.base = f"http://127.0.0.1:{self.port}"
         self.proc = None
 
     def start(self):
-        env = dict(os.environ, ASPNETCORE_URLS=self.base, DOTNET_NOLOGO="1")
+        env = dict(os.environ, ASPNETCORE_URLS=self.base, DOTNET_NOLOGO="1", **self.extra_env)
         exe = self.app_dir / "CarCareTracker"
         cmd = [str(exe)] if exe.exists() and os.access(exe, os.X_OK) and env.get("DOTNET_ROOT") else ["dotnet", str(self.app_dir / "CarCareTracker.dll")]
         self.log = open(self.app_dir / "smoke.log", "ab")
@@ -299,6 +302,74 @@ def main():
         check("the web pages open only on this server", status == 400)
         status, page = srv.request("GET", "/api/app/web?to=/", headers=app)
         check("the web pages open inside the app", status == 200 and b"<html" in page.lower()[:2000])
+        print("Full app API")
+        jh = dict(app, **{"Content-Type": "application/json"})
+
+        def api(method, path, body=None):
+            return srv.json(method, path, body=None if body is None else json.dumps(body).encode(), headers=jh)
+
+        status, meta = api("GET", "/api/app/meta")
+        kinds = {k["name"]: k for k in (meta or {}).get("kinds", [])}
+        check("/api/app/meta describes every record kind and its fields", status == 200 and len(kinds) == 12 and kinds["fuel"]["writable"] and not kinds["inspection"]["writable"]
+              and any(f["name"] == "fuelConsumed" and f["required"] for f in kinds["fuel"]["fields"]), f"{status} {str(meta)[:200]}")
+        records = f"/api/app/vehicles/{vehicle}/records"
+        samples = {
+            "service": {"date": "2026-12-01", "odometer": 61000, "description": "Oil change", "cost": 89.5, "notes": "5W-30", "tags": ["oil", "diy"]},
+            "repair": {"date": "2026-11-02", "odometer": 60500, "description": "Charge pipe", "cost": 210.25},
+            "upgrade": {"date": "2026-10-02", "odometer": 60000, "description": "Intake", "cost": 399.99},
+            "fuel": {"date": "2026-12-05", "odometer": 61200, "fuelConsumed": 12.345, "cost": 41.07, "isFillToFull": True, "missedFuelUp": False},
+            "odometer": {"date": "2026-12-06", "odometer": 61250, "notes": "trip"},
+            "tax": {"date": "2026-01-15", "description": "Registration", "cost": 120},
+            "note": {"description": "Tire size", "noteText": "225/45R18", "pinned": True},
+            "reminder": {"description": "Brake fluid", "metric": "Both", "dueDate": "2027-03-01", "dueOdometer": 65000},
+            "plan": {"description": "Walnut blast", "type": "ServiceRecord", "priority": "Normal", "progress": "Backlog", "cost": 450},
+            "supply": {"date": "2026-09-01", "description": "Oil filter", "partNumber": "HU6004x", "partSupplier": "FCP", "partQuantity": 2, "cost": 21.5},
+            "equipment": {"description": "Winter wheels", "isEquipped": False},
+        }
+        made, wrong = {}, []
+        for kind, body in samples.items():
+            status, reply = api("POST", f"{records}/{kind}", body)
+            record = (reply or {}).get("record") or {}
+            if status != 201 or any(record.get(k) != v for k, v in body.items()):
+                wrong.append(f"add {kind}: {status} {reply}")
+                continue
+            made[kind] = record["id"]
+            status, one = api("GET", f"{records}/{kind}/{record['id']}")
+            status2, listed = api("GET", f"{records}/{kind}")
+            if status != 200 or one["record"] != record or status2 != 200 or not any(r["id"] == record["id"] for r in listed["records"]):
+                wrong.append(f"read {kind}: {status} {one} / {status2}")
+        check("every kind can be added and reads back as sent: dates as dates, numbers as numbers, tags as a list", not wrong and len(made) == len(samples), "; ".join(wrong)[:600])
+        status, reply = api("PUT", f"{records}/service/{made.get('service', 0)}", {"cost": 95.75})
+        record = (reply or {}).get("record") or {}
+        check("a change sends only what changes and the rest is kept", status == 200 and record.get("cost") == 95.75 and record.get("description") == "Oil change"
+              and record.get("tags") == ["oil", "diy"] and record.get("date") == "2026-12-01", f"{status} {reply}")
+        status, upstream = srv.json("GET", f"/api/vehicle/servicerecords?vehicleId={vehicle}", headers=app)
+        check("upstream's API holds the same record", status == 200 and any(r["description"] == "Oil change" and r["odometer"] == "61000" for r in upstream), str(upstream)[:200])
+        status, reply = api("POST", f"{records}/service", {"date": "12/01/2026", "odometer": 1, "description": "x", "cost": 1})
+        check("a date that isn't yyyy-mm-dd is refused, not guessed", status == 400 and "date" in reply.get("error", ""), f"{status} {reply}")
+        status, reply = api("POST", f"{records}/service", {"date": "2026-12-01", "description": "x", "cost": 1})
+        check("a missing field is named", status == 400 and "odometer" in reply.get("error", ""), f"{status} {reply}")
+        status, reply = api("POST", f"{records}/plan", dict(samples["plan"], priority="Whenever"))
+        check("upstream's own validation comes through", status == 400 and "Priority" in reply.get("error", ""), f"{status} {reply}")
+        check("an unknown kind, record or vehicle is 404", api("GET", f"{records}/bogus")[0] == 404 and api("GET", f"{records}/service/99999")[0] == 404
+              and api("POST", "/api/app/vehicles/9999/records/service", samples["service"])[0] == 404)
+        check("inspections are read-only for now", api("POST", f"{records}/inspection", {"description": "x"})[0] == 405)
+        status, reply = api("GET", f"{records}/service?from=2026-12-01&to=2026-12-31&tag=oil&limit=1")
+        check("lists filter by date and tag and page", status == 200 and reply["total"] == 1 and len(reply["records"]) == 1, f"{status} {reply}")
+        status, reply = api("GET", f"/api/app/vehicles/{vehicle}/summary")
+        check("the summary counts and totals a car's records", status == 200 and reply["counts"]["service"] >= 1 and reply["totalCost"] > 700 and reply["vehicle"]["id"] == vehicle, f"{status} {str(reply)[:300]}")
+        status, reply = api("GET", "/api/app/vehicles")
+        check("the vehicle list is typed", status == 200 and any(v["id"] == vehicle and isinstance(v["odometer"], int) for v in reply["vehicles"]), f"{status} {str(reply)[:200]}")
+        boundary = "smokeboundary"
+        upload = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"documents\"; filename=\"receipt.pdf\"\r\nContent-Type: application/pdf\r\n\r\npaid\r\n--{boundary}--\r\n").encode()
+        status, reply = srv.json("POST", "/api/app/files", body=upload, headers=dict(app, **{"Content-Type": f"multipart/form-data; boundary={boundary}"}))
+        stored = ((reply or {}).get("files") or [{}])[0]
+        status2, reply2 = api("PUT", f"{records}/repair/{made.get('repair', 0)}", {"files": [stored]})
+        check("a file can be uploaded and attached to a record", status == 201 and stored.get("url", "").startswith("/documents/") and status2 == 200
+              and reply2["record"]["files"] == [stored] and srv.request("GET", stored["url"], headers=app)[1] == b"paid", f"{status} {reply} / {status2} {reply2}")
+        gone = [kind for kind, rid in made.items() if api("DELETE", f"{records}/{kind}/{rid}")[0] != 200 or api("GET", f"{records}/{kind}/{rid}")[0] != 404]
+        check("every kind can be deleted", not gone, str(gone))
+
         status, reply = srv.json("POST", "/api/app/signout", headers=app)
         check("signing out deletes the phone's token", status == 200 and reply.get("ok") is True, f"{status} {reply}")
         status, reply = srv.json("POST", "/api/app/signout", headers=app)
@@ -327,6 +398,25 @@ def main():
         srv.start()
         check("it starts with the switch on", srv.get("/api/canary/hello")[0] == 200)
         check("and writes the switch down", json.loads((data / "canary" / "server.json").read_text()).get("enabled") is True)
+    finally:
+        srv.stop()
+
+    print("A server whose language writes 89,50")
+    german = work / "german"
+    shutil.copytree(published, german, ignore=shutil.ignore_patterns("data", "smoke.log"))
+    srv = Server(german, env={"LC_ALL": "de_DE.UTF-8"})
+    try:
+        srv.start()
+        jh = {"Content-Type": "application/json"}
+        status, added = srv.json("POST", "/api/vehicles/add", body=json.dumps({
+            "year": "2016", "make": "BMW", "model": "435i", "identifier": "LicensePlate", "licensePlate": "DE1", "fuelType": "Gasoline"}).encode(), headers=jh)
+        car = ((added or {}).get("additionalData") or {}).get("vehicleId", 1)
+        status, reply = srv.json("POST", f"/api/app/vehicles/{car}/records/fuel", headers=jh, body=json.dumps(
+            {"date": "2026-12-05", "odometer": 61200, "fuelConsumed": 12.345, "cost": 41.07, "isFillToFull": True, "missedFuelUp": False}).encode())
+        record = (reply or {}).get("record") or {}
+        check("/api/app stores 41.07 as 41.07 whatever the server's language", status == 201 and record.get("cost") == 41.07 and record.get("fuelConsumed") == 12.345, f"{status} {reply}")
+        status, upstream = srv.json("GET", f"/api/vehicle/gasrecords?vehicleId={car}")
+        check("and upstream's API shows it the server's way", status == 200 and upstream and upstream[0]["cost"].startswith("41,07"), str(upstream)[:200])
     finally:
         srv.stop()
 

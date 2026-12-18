@@ -128,7 +128,65 @@ All routes take the token in the `x-api-key` header.
 | `GET /api/app/guide` | The "What does this mean?" guide, with an ETag so an unchanged copy isn't downloaded again. |
 | `GET /api/app/web?to=/path` | Opens a page of the web app inside the app: sets the normal sign-in cookie for the token's user and redirects to the page. Only app tokens, only pages of this server. |
 
-Records are added with the upstream API that already exists (`/api/vehicle/gasrecords/add`,
-`/api/vehicle/odometerrecords/add`, `/api/vehicle/servicerecords/add` and so on), and documents are
-downloaded from their `/documents/...` address with the same token. CANary drives and check-ins go
-through the device API described in [canary.md](canary.md).
+Documents are downloaded from their `/documents/...` address with the same token. CANary drives and
+check-ins go through the device API described in [canary.md](canary.md).
+
+## The full API: records, vehicles, files
+
+From Glovebox 0.6. Everything the web pages keep about a car can be read and written under
+`/api/app`, by the apps or by anything else with a token or an API key.
+
+It differs from LubeLogger's `/api/vehicle` routes (which are all still there) in one way that
+matters: **it is typed and the same on every server.** `/api/vehicle` answers and accepts text in
+the server's language, so a cost is `"89.50"` on one server and `"89,50"` on another, and a date is
+`"12/01/2026"` or `"01.12.2026"`. Under `/api/app`:
+
+- a date is `"2026-12-01"`,
+- a number is a number (`89.5`; a string holding one written with a decimal point is also taken),
+- a flag is `true` or `false`,
+- tags are a list (`["oil", "diy"]`),
+- every answer is `{"ok": true, ...}` or `{"ok": false, "error": "..."}` with a matching status code.
+
+Writes are handed to the same code the web pages and `/api/vehicle` run, so everything that goes with
+a write is identical: the automatic odometer entry, supplies returned when a record is deleted,
+webhooks, and who may do what.
+
+| Route | What it does |
+| --- | --- |
+| `GET /api/app/meta` | The record kinds with their fields (name, type, required, read-only), your custom fields per kind, which sections are switched on, the units in use, and what this token may do (`View`, `Edit`, `Delete`). |
+| `GET /api/app/vehicles` | Every vehicle you can see, sold ones included, with its odometer and whether you may edit or delete in it. |
+| `GET /api/app/vehicles/{id}/summary` | A car at a glance: odometer, how many records of each kind, what each kind has cost and the total (left out when costs are hidden), fuel volume and average economy, first and last record dates. |
+| `GET /api/app/vehicles/{id}/records/{kind}` | That car's records of one kind, newest first: `{"total", "records"}`. Optional `from`, `to` (dates), `tag`, `limit`, `offset`. |
+| `GET /api/app/vehicles/{id}/records/{kind}/{recordId}` | One record. |
+| `POST /api/app/vehicles/{id}/records/{kind}` | Adds a record; answers 201 with the stored record. |
+| `PUT /api/app/vehicles/{id}/records/{kind}/{recordId}` | Changes a record. Send only the fields that change; the rest keep their values. |
+| `DELETE /api/app/vehicles/{id}/records/{kind}/{recordId}` | Deletes a record. Needs the `Delete` permission. |
+| `POST /api/app/files` | Stores files (multipart form, field `documents`) and answers with `{"files": [{"name", "url"}]}` to put in a record's `files`. Same allowed extensions as the web page. |
+
+The kinds are `service`, `repair`, `upgrade`, `fuel`, `odometer`, `tax`, `note`, `reminder`, `plan`,
+`supply`, `equipment` and `inspection`. Inspections can only be read for now (upstream has no way to
+write one through an API either). `/api/app/meta` is the reference for each kind's fields; for example:
+
+```
+POST /api/app/vehicles/1/records/fuel
+{"date": "2026-12-05", "odometer": 61200, "fuelConsumed": 12.345, "cost": 41.07,
+ "isFillToFull": true, "missedFuelUp": false}
+
+201 {"ok": true, "kind": "fuel", "record": {"id": 14, "vehicleId": 1, "date": "2026-12-05",
+     "odometer": 61200, "fuelConsumed": 12.345, "cost": 41.07, "isFillToFull": true,
+     "missedFuelUp": false, "fuelEconomy": 31.2, "unitCost": 3.327, "distance": 385, ...}}
+```
+
+Fuel records also carry `fuelEconomy`, `unitCost` and `distance`, and reminders `urgency`, `dueDays`
+and `dueDistance`; those are worked out by the server and can't be written.
+
+**A phone's token can view and edit, not delete.** That is how app tokens have been issued since 0.5,
+and it is unchanged: deleting from the app answers 403. A normal API key with the Delete permission,
+or a signed-in browser, can delete through these routes.
+
+A record can only be reached through the car it belongs to: another car's address answers 404.
+
+From 0.6 the apps add records through these routes. Before that they used `/api/vehicle/.../add`, and
+on a server whose language writes decimals with a comma (German, French and many others) a cost of
+41.07 typed in the app was stored as 4107. The apps still fall back to the old routes on a server
+older than 0.6.

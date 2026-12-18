@@ -63,27 +63,57 @@ struct GloveboxClient {
         return r
     }
 
-    // MARK: records (upstream API: every field as text, culture-invariant)
+    // MARK: records
+    //
+    // Added through /api/app, where a number is a number: upstream's API reads "41.07" with the server's
+    // language, and a server set to German or French stored it as 4107. Numbers go as text written with a
+    // decimal point, which /api/app also takes, so no floating-point tail can creep in on the way.
+    // A server older than Glovebox 0.6 doesn't have /api/app's records (404) and gets upstream's API as before.
 
     func addOdometer(vehicleId: Int, odometer: Int, notes: String, tags: String, date: Date) async throws {
-        try await post("/api/vehicle/odometerrecords/add?vehicleId=\(vehicleId)",
-                       ["date": day(date), "odometer": String(odometer), "notes": notes, "tags": tags])
+        try await add("odometer", vehicleId,
+                      ["date": day(date), "odometer": odometer, "notes": notes, "tags": tagList(tags)],
+                      "/api/vehicle/odometerrecords/add?vehicleId=\(vehicleId)",
+                      ["date": day(date), "odometer": String(odometer), "notes": notes, "tags": tags])
     }
 
     func addFuel(vehicleId: Int, odometer: Int, fuel: Double, cost: Double, full: Bool, notes: String, date: Date) async throws {
-        try await post("/api/vehicle/gasrecords/add?vehicleId=\(vehicleId)",
-                       ["date": day(date), "odometer": String(odometer), "fuelConsumed": num(fuel), "cost": num(cost),
-                        "isFillToFull": full ? "true" : "false", "missedFuelUp": "false", "notes": notes])
+        try await add("fuel", vehicleId,
+                      ["date": day(date), "odometer": odometer, "fuelConsumed": num(fuel), "cost": num(cost),
+                       "isFillToFull": full, "missedFuelUp": false, "notes": notes],
+                      "/api/vehicle/gasrecords/add?vehicleId=\(vehicleId)",
+                      ["date": day(date), "odometer": String(odometer), "fuelConsumed": num(fuel), "cost": num(cost),
+                       "isFillToFull": full ? "true" : "false", "missedFuelUp": "false", "notes": notes])
     }
 
     func addService(vehicleId: Int, odometer: Int, description: String, cost: Double, notes: String, date: Date) async throws {
-        try await post("/api/vehicle/servicerecords/add?vehicleId=\(vehicleId)",
-                       ["date": day(date), "odometer": String(odometer), "description": description, "cost": num(cost), "notes": notes])
+        try await add("service", vehicleId,
+                      ["date": day(date), "odometer": odometer, "description": description, "cost": num(cost), "notes": notes],
+                      "/api/vehicle/servicerecords/add?vehicleId=\(vehicleId)",
+                      ["date": day(date), "odometer": String(odometer), "description": description, "cost": num(cost), "notes": notes])
     }
 
     func addNote(vehicleId: Int, description: String, text: String, tags: String) async throws {
-        try await post("/api/vehicle/notes/add?vehicleId=\(vehicleId)",
-                       ["description": description, "noteText": text, "tags": tags, "pinned": "false"])
+        try await add("note", vehicleId,
+                      ["description": description, "noteText": text, "tags": tagList(tags), "pinned": false],
+                      "/api/vehicle/notes/add?vehicleId=\(vehicleId)",
+                      ["description": description, "noteText": text, "tags": tags, "pinned": "false"])
+    }
+
+    private func add(_ kind: String, _ vehicleId: Int, _ typed: [String: Any], _ legacyPath: String, _ legacy: [String: String]) async throws {
+        do {
+            _ = try await request("POST", "/api/app/vehicles/\(vehicleId)/records/\(kind)", body: try JSONSerialization.data(withJSONObject: typed))
+            return
+        } catch let e as HttpError where e.code == 404 || e.code == 405 {
+            // an older server: fall through to upstream's API
+        }
+        try await post(legacyPath, legacy)
+    }
+
+    /// "oil diy" → ["oil", "diy"]: /api/app takes tags as a list.
+    func tagList(_ tags: String) -> [String] {
+        var seen = Set<String>()
+        return tags.split(separator: " ").map(String.init).filter { seen.insert($0).inserted }
     }
 
     private func post(_ path: String, _ fields: [String: String]) async throws {

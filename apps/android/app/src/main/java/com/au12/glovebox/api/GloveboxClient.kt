@@ -70,21 +70,45 @@ class GloveboxClient(baseUrl: String, private val token: String) {
     fun webHeaders(): Map<String, String> = mapOf("x-api-key" to token)
 
     fun addOdometer(vehicleId: Int, odometer: Long, notes: String, tags: String, date: Date = Date()): String =
-        post("/api/vehicle/odometerrecords/add?vehicleId=$vehicleId", JSONObject()
-            .put("date", day(date)).put("odometer", odometer.toString()).put("notes", notes).put("tags", tags))
+        add("odometer", vehicleId,
+            JSONObject().put("date", day(date)).put("odometer", odometer).put("notes", notes).put("tags", tagList(tags)),
+            "/api/vehicle/odometerrecords/add?vehicleId=$vehicleId", JSONObject()
+                .put("date", day(date)).put("odometer", odometer.toString()).put("notes", notes).put("tags", tags))
 
     fun addFuel(vehicleId: Int, odometer: Long, fuel: Double, cost: Double, full: Boolean, missed: Boolean, notes: String, date: Date = Date()): String =
-        post("/api/vehicle/gasrecords/add?vehicleId=$vehicleId", JSONObject()
-            .put("date", day(date)).put("odometer", odometer.toString()).put("fuelConsumed", num(fuel)).put("cost", num(cost))
-            .put("isFillToFull", full.toString()).put("missedFuelUp", missed.toString()).put("notes", notes))
+        add("fuel", vehicleId,
+            JSONObject().put("date", day(date)).put("odometer", odometer).put("fuelConsumed", fuel).put("cost", cost)
+                .put("isFillToFull", full).put("missedFuelUp", missed).put("notes", notes),
+            "/api/vehicle/gasrecords/add?vehicleId=$vehicleId", JSONObject()
+                .put("date", day(date)).put("odometer", odometer.toString()).put("fuelConsumed", num(fuel)).put("cost", num(cost))
+                .put("isFillToFull", full.toString()).put("missedFuelUp", missed.toString()).put("notes", notes))
 
     fun addService(vehicleId: Int, odometer: Long, description: String, cost: Double, notes: String, date: Date = Date()): String =
-        post("/api/vehicle/servicerecords/add?vehicleId=$vehicleId", JSONObject()
-            .put("date", day(date)).put("odometer", odometer.toString()).put("description", description).put("cost", num(cost)).put("notes", notes))
+        add("service", vehicleId,
+            JSONObject().put("date", day(date)).put("odometer", odometer).put("description", description).put("cost", cost).put("notes", notes),
+            "/api/vehicle/servicerecords/add?vehicleId=$vehicleId", JSONObject()
+                .put("date", day(date)).put("odometer", odometer.toString()).put("description", description).put("cost", num(cost)).put("notes", notes))
 
     fun addNote(vehicleId: Int, description: String, text: String, tags: String): String =
-        post("/api/vehicle/notes/add?vehicleId=$vehicleId", JSONObject()
-            .put("description", description).put("noteText", text).put("tags", tags).put("pinned", "false"))
+        add("note", vehicleId,
+            JSONObject().put("description", description).put("noteText", text).put("tags", tagList(tags)).put("pinned", false),
+            "/api/vehicle/notes/add?vehicleId=$vehicleId", JSONObject()
+                .put("description", description).put("noteText", text).put("tags", tags).put("pinned", "false"))
+
+    /**
+     * Adds a record through /api/app, where a number is a number: upstream's API reads "41.07" with the
+     * server's language, and a server set to German or French stored it as 4107. A server older than
+     * Glovebox 0.6 doesn't have /api/app's records (404) and gets upstream's API as before.
+     */
+    private fun add(kind: String, vehicleId: Int, typed: JSONObject, legacyPath: String, legacy: JSONObject): String {
+        try {
+            request("POST", "/api/app/vehicles/$vehicleId/records/$kind", typed.toString())
+            return "Saved"
+        } catch (e: HttpError) {
+            if (e.code != 404 && e.code != 405) throw e
+        }
+        return post(legacyPath, legacy)
+    }
 
     private fun post(path: String, body: JSONObject): String {
         val resp = request("POST", path, body.toString())
@@ -142,6 +166,8 @@ class GloveboxClient(baseUrl: String, private val token: String) {
         /** The upstream API reads every field as text, with culture-invariant numbers. */
         fun num(v: Double): String = if (v == Math.floor(v)) v.toLong().toString() else String.format(Locale.US, "%.3f", v).trimEnd('0').trimEnd('.')
         fun day(d: Date): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(d)
+        /** "oil diy" → ["oil","diy"]: /api/app takes tags as a list. */
+        fun tagList(tags: String): org.json.JSONArray = org.json.JSONArray(tags.split(' ').map { it.trim() }.filter { it.isNotEmpty() }.distinct())
 
         /** "glovebox.example.com" → "https://glovebox.example.com"; trailing slashes dropped. */
         fun normalise(url: String): String {
