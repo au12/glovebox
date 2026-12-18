@@ -1967,3 +1967,65 @@ textarea.form-control { line-height: 1.5; }
     .gb-gas-quick-entry details.gb-gas-optional[open] { padding-bottom: .75rem; }
     .gb-gas-quick-entry details.gb-gas-optional > summary { display: flex; align-items: center; min-height: 2.5rem; cursor: pointer; font-weight: 600; }
 }
+
+/* First use: a new server shows only the overview until sections are switched on. */
+.gb-firstuse {
+    display: flex; align-items: center; gap: 1rem; margin-bottom: 1.25rem; padding: 1rem 1.15rem;
+    background: var(--gb-surface); border: 1px solid var(--gb-line); border-radius: 14px; box-shadow: var(--gb-shadow-card);
+}
+.gb-firstuse > .bi { font-size: 1.5rem; color: var(--gb-text-3); }
+.gb-firstuse > div { flex: 1 1 auto; min-width: 0; }
+.gb-firstuse strong { display: block; font-family: var(--gb-font-display); font-size: 1.05rem; }
+.gb-firstuse p { margin: .15rem 0 0; color: var(--gb-text-2); font-size: .92rem; }
+.gb-firstuse .btn { flex: none; white-space: nowrap; }
+@media (max-width: 575.98px) {
+    .gb-firstuse { flex-wrap: wrap; }
+    .gb-firstuse > .bi { display: none; }
+    .gb-firstuse .btn { width: 100%; min-height: 48px; display: flex; align-items: center; justify-content: center; }
+}
+
+@media (max-width: 575.98px) {
+    /* Garage, needs attention: two lines for what's due instead of "Registration rene…" */
+    .gb-attention-row .gb-att-main strong { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.25; }
+
+    /* Fuel: the date is the card's title and the economy its headline; the figures sit two to a row
+       with their label above, so a fill-up no longer takes seven lines. */
+    #gas-tab-pane .ll-responsive-table tbody td[data-column="daterefueled"] {
+        order: -4; flex: 1 1 30% !important; margin-right: 0; white-space: nowrap;
+        font-family: var(--gb-font-display); font-size: 1.08rem; font-weight: 600; color: var(--gb-text);
+    }
+    #gas-tab-pane .ll-responsive-table tbody td[data-column="daterefueled"]::before { display: none; }
+    #gas-tab-pane .ll-responsive-table tbody td[data-column="fueleconomy"] {
+        order: -3; flex: 0 1 auto !important; width: auto !important; align-items: baseline; gap: .4rem; margin-left: auto;
+        font-weight: 600; color: var(--gb-text); font-variant-numeric: tabular-nums;
+    }
+    #gas-tab-pane .ll-responsive-table tbody td[data-column="fueleconomy"]::before { margin-right: .45rem; font-weight: 500; }
+    #gas-tab-pane .ll-responsive-table tbody td[data-column="odometer"],
+    #gas-tab-pane .ll-responsive-table tbody td[data-column="delta"],
+    #gas-tab-pane .ll-responsive-table tbody td[data-column="consumption"],
+    #gas-tab-pane .ll-responsive-table tbody td[data-column="cost"],
+    #gas-tab-pane .ll-responsive-table tbody td[data-column="unitcost"],
+    #gas-tab-pane .ll-responsive-table tbody td[data-column="startsoc"],
+    #gas-tab-pane .ll-responsive-table tbody td[data-column="endsoc"] {
+        order: 0; flex: 1 1 calc(50% - .9rem) !important; width: auto !important; max-width: calc(50% - .45rem);
+        flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 0; margin-top: .35rem;
+        font-size: .95rem; font-weight: 500; color: var(--gb-text); font-variant-numeric: tabular-nums;
+    }
+    #gas-tab-pane .ll-responsive-table tbody td[data-column="odometer"]::before,
+    #gas-tab-pane .ll-responsive-table tbody td[data-column="delta"]::before,
+    #gas-tab-pane .ll-responsive-table tbody td[data-column="consumption"]::before,
+    #gas-tab-pane .ll-responsive-table tbody td[data-column="cost"]::before,
+    #gas-tab-pane .ll-responsive-table tbody td[data-column="unitcost"]::before,
+    #gas-tab-pane .ll-responsive-table tbody td[data-column="startsoc"]::before,
+    #gas-tab-pane .ll-responsive-table tbody td[data-column="endsoc"]::before {
+        display: block; content: attr(data-label); font-family: inherit; font-weight: 600; font-size: .78rem; color: var(--gb-text-3); margin: 0;
+    }
+}
+
+/* Every record form on a phone gets the same comfortable fields the fuel form has (from #13). */
+@media (max-width: 767.98px) {
+    .modal .modal-body .form-control, .modal .modal-body .form-select { min-height: 48px; font-size: 1rem; }
+    .modal .modal-body .input-group-text .form-select, .modal .modal-body .form-select-sm, .modal .modal-body .form-control-sm { min-height: 0; }
+    .modal .modal-body textarea.form-control { min-height: 6rem; }
+    .modal .modal-footer .btn { min-height: 48px; }
+}

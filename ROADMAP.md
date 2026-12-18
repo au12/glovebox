@@ -11,11 +11,20 @@ Where Glovebox is headed. Nothing here has a date. The device side has its own r
 - **0.2.0** The rebuilt maintenance report.
 - **0.1.0** The redesign: a garage that shows what needs attention, a vehicle overview built around upcoming work, a phone-first layout, rendered notes, the attachment viewer, ntfy notifications with an early heads-up, hiding cost tracking.
 
+## Built, not released yet
+
+- **A sturdier base.** A database that can't be reached is reported as that, never as an empty garage or a record "added" that wasn't; one PostgreSQL connection pool instead of 23; an index so opening a car doesn't read every car's records; dates that stay on the day you entered after the server's time zone changes (still stored LubeLogger's way).
+- **The full API under `/api/app`:** every record kind, vehicles, a summary and uploads, typed and the same whatever language the server runs in. The apps add records through it, which fixes costs typed in the app being stored a hundredfold on servers that write decimals with a comma.
+- **Smaller things:** a setting for what the + button on a phone adds, a quicker fuel form on phones, a pointer to the section switches on a new server, uploaded images kept by the browser between pages.
+
 ## Next
 
 - A used-car report to share (the Check a car page as a document), and the mileage stored in different control units compared, where a car exposes them.
 - Start and end places in the mileage log, from the phone.
 - Screenshots of the apps and the new pages in the README.
+- Native screens in the apps for the sections that still open a web page (planner, supplies, taxes), on the new API.
+- Writing inspections through the API, and deleting from the apps (a phone's token can view and edit only).
+- Dates in records imported from LubeLogger's file database into PostgreSQL carry a time zone offset and can still shift when the server's zone changes.
 
 ## Ideas
 

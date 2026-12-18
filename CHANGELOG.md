@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+A sturdier base under the same records, and the whole of Glovebox available as an API. Nothing about how records are stored changes: LubeLogger still reads and writes the same data.
+
+### Added
+- **The full API under `/api/app`.** Every record kind (service, repair, upgrade, fuel, odometer, tax, note, reminder, plan, supply, equipment; inspections read-only), your vehicles, a per-car summary and file uploads. Unlike `/api/vehicle`, it is typed and the same on every server: dates are `2026-12-01`, numbers are numbers, flags are `true` or `false`, tags are a list, whatever language the server runs in. A change sends only the fields that change. Writes run the same code as the web pages, so the automatic odometer entry, webhooks and permissions behave identically. See [docs/apps.md](docs/apps.md).
+- **A setting for the + button on a phone** (Settings > Vehicles): ask what to add, as before, or go straight to the record you add most, such as a fill-up. The full list stays under More. From #13.
+- **A pointer on a new server.** A new install shows only the overview until you switch sections on; the vehicle page now says so and takes you to the switches.
+
+### Changed
+- **A quicker fuel form on phones.** The fields that matter come first, the rest opens with a tap, and a new fill-up shows "Today" with a way to change the date. From #13 (thanks, vegasit). Every record form on a phone gets the same larger fields.
+- **Fuel cards on phones** lead with the date and the fuel economy instead of an unlabelled cost.
+- **What's due in the garage** wraps to two lines on a phone instead of being cut off.
+- **Uploaded images are kept by the browser for a day**, so moving between pages doesn't download them again. From #12 (thanks, vegasit).
+- **Opening a car no longer reads every car's records.** Both databases get an index on the vehicle. With a few cars you won't notice; with hundreds, one car's records load in milliseconds instead of most of a second.
+- **One PostgreSQL connection pool** instead of one per record type (23).
+
+### Fixed
+- **A database that can't be reached no longer looks like an empty garage.** With PostgreSQL down or restarting, Glovebox showed no vehicles and no records, sent you back to the login page, and answered "added" through the API for records it never stored (the phone apps then dropped them from their outbox). It now says the database can't be reached, on the page and with a `503` from the API, and the apps keep what they were sending.
+- **Dates a day off after changing the server's time zone.** Moving a server from UTC to, say, America/Chicago showed every older date a day early. Dates now read as the day that was entered, for records written in UTC or in any zone the database has been in since this version; `GLOVEBOX_PREVIOUS_TIMEZONES` covers a zone from before. Records are still stored exactly as LubeLogger stores them. From #11 (thanks, vegasit).
+- **Costs typed in the phone apps were stored a hundredfold on some servers.** On a server whose language writes decimals with a comma (German, French and many others), 41.07 entered in the app became 4107. The apps now add records through the new API, where a number is a number.
+
 ## v0.5.0 — 2026-12-17
 
 Glovebox comes to the phone. An Android app replaces OdoSync, an iPhone app arrives through TestFlight, and both talk to CANary in the car over Bluetooth: CANary's pages on the phone, drives carried home without Wi-Fi, an alert with sound when something turns critical, and trouble codes cleared from the app with the engine off. Around them: a page to hand the mechanic, a mileage log, safety recalls, marked moments on a drive and noticed fill-ups. Pair it with CANary 0.3.0 on the device. Nothing changes for servers with CANary off, apart from signing a phone in.

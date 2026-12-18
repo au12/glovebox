@@ -107,6 +107,10 @@ volumes:
 
 `docker-compose.postgresql.yml` and `docker-compose.traefik.yml` work the same way as upstream.
 
+**Changing the time zone.** A record's date is a calendar day, and Glovebox keeps showing the day that was entered when the server's `TZ` changes (in LubeLogger, moving a server from UTC to a zone west of it shows every older date a day early). Glovebox remembers the zones its database has been written in from now on. If your server ran somewhere other than UTC before it ran Glovebox 0.6 and its dates are a day off, name those zones once: `GLOVEBOX_PREVIOUS_TIMEZONES=America/Denver` (several, separated by commas). Records are still stored exactly the way LubeLogger stores them.
+
+**When the database can't be reached** (PostgreSQL restarting, the network gone), Glovebox says so, on the page and with a `503` from the API, and saves nothing. It no longer shows an empty garage or reports a record as added that was not stored.
+
 ## Reminder notifications
 
 1. Install the [ntfy app](https://ntfy.sh) and subscribe to a topic that's hard to guess, or use your own ntfy server.

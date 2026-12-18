@@ -164,6 +164,18 @@
             <div class="gb-section-head d-none" id="gbSectionHead">
                 <h1 id="gbSectionTitle"></h1>
             </div>
+            @if (!visibleSections.Any())
+            {
+                //A new server starts with only the overview switched on; say where the rest is instead of leaving a page with nothing to add.
+                <div class="gb-firstuse hideOnPrint" role="note">
+                    <i class="bi bi-toggles" aria-hidden="true"></i>
+                    <div>
+                        <strong>@translator.Translate(userLanguage, "Only the overview is switched on")</strong>
+                        <p>@translator.Translate(userLanguage, "Choose what to keep for your vehicles: service, fuel, reminders, notes and more. Each one you switch on gets its own section here.")</p>
+                    </div>
+                    <a class="btn btn-primary" href="/Home/Index?tab=settings" onclick="try { sessionStorage.setItem('settingsSubTab', 'garage'); } catch (e) { }">@translator.Translate(userLanguage, "Choose sections")</a>
+                </div>
+            }
             <div class="tab-content" id="vehicleTabContent">
                 <div class="tab-pane fade" id="report-tab-pane" role="tabpanel" tabindex="0"></div>
                 <div class="tab-pane fade" id="servicerecord-tab-pane" role="tabpanel" tabindex="0"></div>
