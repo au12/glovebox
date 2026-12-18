@@ -22,8 +22,12 @@
   <Screenshot>https://raw.githubusercontent.com/au12/glovebox/main/docs/screenshots/mobile-overview-dark.png</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/au12/glovebox/main/docs/screenshots/mobile-note-light.png</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/au12/glovebox/main/docs/screenshots/report-summary.png</Screenshot>
-  <Date>2026-12-17</Date>
+  <Date>2026-12-18</Date>
   <Changes>
+### 0.6.0 (2026-12-18)
+- A database that can't be reached is reported as that, not shown as an empty garage; dates stay put after a time zone change
+- The full typed API under /api/app; the phone apps add records through it (fixes costs stored a hundredfold on comma-decimal servers)
+- Faster with many vehicles, one PostgreSQL pool, a quicker fuel form on phones. Fixes and ideas from @vegasit
 ### 0.5.0 (2026-12-17)
 - Android and iPhone apps: garage, what's due and documents offline, quick add, CANary in the car over Bluetooth
 - CANary: clear codes from the app, critical alerts, mark this moment, fill-ups, Check a car

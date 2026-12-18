@@ -42,6 +42,8 @@ Glovebox runs on the same code base and reads and writes exactly the same data, 
 - **Settings that make sense.** Grouped into Appearance, Vehicles, Notifications, Units, Costs, Records, Automation, Server and About, and every change saves on its own.
 - **No search.** The global search, garage search and per-table search are gone. Tag filters remain.
 - **Android and iPhone apps.** Your garage, what's due, notes and documents offline, quick add that works without signal, and CANary in the car over Bluetooth. The Android app is attached to every release; the iPhone app is in TestFlight. See [Phone apps](docs/apps.md).
+- **An API that is the same on every server.** Everything Glovebox keeps about a car can be read and written under `/api/app` with real dates, numbers and flags, whatever language the server runs in; LubeLogger's `/api/vehicle` routes are all still there. See [Phone apps](docs/apps.md#the-full-api-records-vehicles-files).
+- **It tells you when the database is down** instead of showing an empty garage, and dates stay on the day you entered when the server's time zone changes.
 - **Engine health straight from the car** (optional, off until you switch it on). A [CANary](https://github.com/au12/CANary) device in the diagnostic port keeps the odometer current and uploads every drive; Glovebox turns them into a weekly report. See [CANary diagnostics](#canary-diagnostics).
 
 Smaller fixes along the way:

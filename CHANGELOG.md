@@ -1,8 +1,14 @@
 # Changelog
 
-## Unreleased
+## v0.6.0 — 2026-12-18
 
 A sturdier base under the same records, and the whole of Glovebox available as an API. Nothing about how records are stored changes: LubeLogger still reads and writes the same data.
+
+```
+ghcr.io/au12/glovebox:0.6.0
+```
+
+The Android app is `Glovebox-0.6.0.apk` below; the iPhone app is in TestFlight. Update the apps with the server: they add records through the new API (and still work with a 0.5 server). The database changes were tried against LiteDB and a real PostgreSQL 16, including stopping it under the running app; the apps' changes were built and tested in CI only, not on a phone. Back up before upgrading, as with any release that touches the database layer.
 
 ### Added
 - **The full API under `/api/app`.** Every record kind (service, repair, upgrade, fuel, odometer, tax, note, reminder, plan, supply, equipment; inspections read-only), your vehicles, a per-car summary and file uploads. Unlike `/api/vehicle`, it is typed and the same on every server: dates are `2026-12-01`, numbers are numbers, flags are `true` or `false`, tags are a list, whatever language the server runs in. A change sends only the fields that change. Writes run the same code as the web pages, so the automatic odometer entry, webhooks and permissions behave identically. See [docs/apps.md](docs/apps.md).

@@ -4,18 +4,13 @@ Where Glovebox is headed. Nothing here has a date. The device side has its own r
 
 ## Shipped
 
+- **0.6.0** A sturdier base: a database that can't be reached is reported as that, never as an empty garage or a record "added" that wasn't; one PostgreSQL pool; an index so opening a car doesn't read every car's records; dates that stay on the day you entered after a time zone change. The full typed API under `/api/app`, which the apps now add records through (costs typed in the app were stored a hundredfold on servers that write decimals with a comma). A setting for the + button on a phone, a quicker fuel form, a pointer to the section switches on a new server.
 - **0.5.0** The Android app (replacing OdoSync) and the iPhone app; CANary over Bluetooth with CANary 0.3.0: its pages on the phone, drives carried home without Wi-Fi, critical alerts, clearing codes from the app; Check a car, a mileage log, safety recalls, a page for the mechanic, marked moments and noticed fill-ups.
 - **0.4.0** "What does this mean?" for every finding, reading and code; the car's own self-tests, freeze frames and battery health; service reminders that follow the car's own countdown; a tuned engine judged as one. With CANary 0.2.0: the BMW N55 and the Tiguan's full readings.
 - **0.3.0** CANary diagnostics in the main release behind a server-wide switch that is off by default; CANary's data in backups; `latest` moves only with a release.
 - **0.2.1** Security fixes from LubeLogger 1.7.5.
 - **0.2.0** The rebuilt maintenance report.
 - **0.1.0** The redesign: a garage that shows what needs attention, a vehicle overview built around upcoming work, a phone-first layout, rendered notes, the attachment viewer, ntfy notifications with an early heads-up, hiding cost tracking.
-
-## Built, not released yet
-
-- **A sturdier base.** A database that can't be reached is reported as that, never as an empty garage or a record "added" that wasn't; one PostgreSQL connection pool instead of 23; an index so opening a car doesn't read every car's records; dates that stay on the day you entered after the server's time zone changes (still stored LubeLogger's way).
-- **The full API under `/api/app`:** every record kind, vehicles, a summary and uploads, typed and the same whatever language the server runs in. The apps add records through it, which fixes costs typed in the app being stored a hundredfold on servers that write decimals with a comma.
-- **Smaller things:** a setting for what the + button on a phone adds, a quicker fuel form on phones, a pointer to the section switches on a new server, uploaded images kept by the browser between pages.
 
 ## Next
 
