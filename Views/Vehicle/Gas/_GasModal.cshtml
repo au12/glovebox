@@ -49,6 +49,10 @@
             <div class="row">
                 <div class="col-md-6 col-12">
                     <input type="text" id="workAroundInput" style="height:0px; width:0px; display:none;">
+                    @if (isNew)
+                    {
+                        <button type="button" class="gb-gas-date-today" onclick="$(this).closest('.gb-gas-quick-entry').addClass('gb-gas-show-date'); $('#gasRecordDate').trigger('focus');"><i class="bi bi-calendar-event me-2"></i>@translator.Translate(userLanguage, "Today") <span class="gb-gas-date-change">@translator.Translate(userLanguage, "Change date")</span></button>
+                    }
                     <div class="gb-gas-date-field">
                         <label for="gasRecordDate">@translator.Translate(userLanguage,"Date")</label>
                         <div class="input-group">
@@ -106,30 +110,27 @@
                             <input class="form-check-input" type="checkbox" role="switch" id="gasIsMissed" checked="@Model.GasRecord.MissedFuelUp">
                             <label class="form-check-label" for="gasIsMissed">@translator.Translate(userLanguage,"Missed Fuel Up(Skip MPG Calculation)")</label>
                         </div>
-                    </details>
-                    <details class="gb-gas-optional" open>
-                        <summary>@translator.Translate(userLanguage, "Supplies and tags")</summary>
                         @await Html.PartialAsync("Supply/_SupplyStore", new SupplyStore { Tab = "GasRecord", AdditionalSupplies = Model.GasRecord.RequisitionHistory.Any() })
                         <label for="gasRecordTag">@translator.Translate(userLanguage,"Tags(optional)")</label>
-                    <select multiple class="form-select" id="gasRecordTag">
-                        @foreach (string tag in Model.GasRecord.Tags)
-                        {
-                            <!option value="@tag">@tag</!option>
-                        }
-                    </select>
-                                    </details>
+                        <select multiple class="form-select" id="gasRecordTag">
+                            @foreach (string tag in Model.GasRecord.Tags)
+                            {
+                                <!option value="@tag">@tag</!option>
+                            }
+                        </select>
+                    </details>
                     @await Html.PartialAsync("_ExtraField", Model.GasRecord.ExtraFields)
                 </div>
                 <div class="col-md-6 col-12">
                     <details class="gb-gas-optional" open>
                         <summary>@translator.Translate(userLanguage, "Notes or receipt (optional)")</summary>
-                    <label for="gasRecordNotes">@translator.Translate(userLanguage,"Notes(optional)")<a class="link-underline link-underline-opacity-0" onclick="showLinks(this)"><i class="bi bi-markdown ms-2"></i></a></label>
-                    <textarea id="gasRecordNotes" class="form-control" rows="5">@Model.GasRecord.Notes</textarea>
-                    <div>
-                        @await Html.PartialAsync("_UploadedFiles", Model.GasRecord.Files)
-                        @await Html.PartialAsync("_FileUploader", Model.GasRecord.Files.Any())
-                    </div>
-                    <div id="filesPendingUpload"></div>
+                        <label for="gasRecordNotes">@translator.Translate(userLanguage,"Notes(optional)")<a class="link-underline link-underline-opacity-0" onclick="showLinks(this)"><i class="bi bi-markdown ms-2"></i></a></label>
+                        <textarea id="gasRecordNotes" class="form-control" rows="5">@Model.GasRecord.Notes</textarea>
+                        <div>
+                            @await Html.PartialAsync("_UploadedFiles", Model.GasRecord.Files)
+                            @await Html.PartialAsync("_FileUploader", Model.GasRecord.Files.Any())
+                        </div>
+                        <div id="filesPendingUpload"></div>
                     </details>
                 </div>
             </div>
@@ -169,35 +170,3 @@
         setLastOdometer('gasRecordMileage');
     </script>
 }
-<style>
-@@media (max-width: 767.98px) {
-    .gb-gas-quick-entry[data-is-new="true"] .gb-gas-date-field {
-        display: none;
-    }
-    .gb-gas-quick-entry .form-control,
-    .gb-gas-quick-entry .form-select {
-        min-height: 48px;
-        font-size: 1rem;
-    }
-    .gb-gas-quick-entry .form-check {
-        padding-top: .5rem;
-        padding-bottom: .5rem;
-    }
-    #gasRecordModal .modal-footer .btn-primary {
-        min-height: 48px;
-    }
-    .gb-gas-quick-entry details.gb-gas-optional {
-        border: 1px solid var(--bs-border-color);
-        border-radius: .5rem;
-        padding: .75rem;
-        margin: .75rem 0;
-    }
-    .gb-gas-quick-entry details.gb-gas-optional > summary {
-        cursor: pointer;
-        font-weight: 600;
-        min-height: 2.5rem;
-        display: flex;
-        align-items: center;
-    }
-}
-</style>

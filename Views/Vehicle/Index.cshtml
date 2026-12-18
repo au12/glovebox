@@ -45,7 +45,8 @@
         ("supply", "bi-box-seam", "Supply", ImportMode.SupplyRecord),
         ("equipment", "bi-disc", "Equipment", ImportMode.EquipmentRecord)
     }.Where(x => visible.Contains(x.Mode)).ToList();
-    var hasFuelQuickAdd = quickAdd.Any(x => x.Tab == "gas");
+    //The + button asks what to add unless the owner picked one record type in Settings (and that section is on).
+    var quickAddDirect = quickAdd.Where(x => x.Tab == userConfig.QuickAddTab).ToList();
 }
 @model Vehicle
 @{
@@ -196,9 +197,9 @@
     @if (quickAdd.Any())
     {
         <div class="gb-fab-slot d-flex align-items-center justify-content-center">
-            @if (hasFuelQuickAdd)
+            @if (quickAddDirect.Any())
             {
-                <button type="button" class="gb-fab" onclick="gbQuickAdd('gas')" aria-label="@translator.Translate(userLanguage, "Fuel-up")"><i class="bi bi-fuel-pump"></i></button>
+                <button type="button" class="gb-fab" onclick="gbQuickAdd('@quickAddDirect[0].Tab')" aria-label="@translator.Translate(userLanguage, quickAddDirect[0].Label)"><i class="bi @quickAddDirect[0].Icon"></i></button>
             }
             else
             {
@@ -228,7 +229,7 @@
         }
     </div>
     <div class="gb-sheet-list">
-        @if (quickAdd.Any())
+        @if (quickAddDirect.Any())
         {
             <button type="button" onclick="gbCloseSheets(); gbOpenSheet('gbAddSheet')"><i class="bi bi-plus-lg"></i>@translator.Translate(userLanguage, "Add record")</button>
         }

@@ -84,6 +84,7 @@ function gbCollectUserConfig() {
         useGridInMobile: $("#useGridInMobile").is(":checked"),
         enableNotesColumnWrap: $("#enableNotesColumnWrap").is(":checked"),
         hideCostTracking: !$("#trackCosts").is(":checked"),
+        quickAddTab: $("#quickAddTab").val() || "",
         visibleTabs: visibleTabs,
         defaultTab: defaultTab
     };

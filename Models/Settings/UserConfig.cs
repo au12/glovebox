@@ -36,6 +36,11 @@ namespace CarCareTracker.Models
         /// </summary>
         public bool HideCostTracking { get; set; }
         /// <summary>
+        /// Glovebox: what the + button on a phone's vehicle page adds. Empty asks each time (the default);
+        /// otherwise a record type such as "gas" opens that form directly (from #13).
+        /// </summary>
+        public string QuickAddTab { get; set; } = string.Empty;
+        /// <summary>
         /// Glovebox: ntfy push notifications for reminders.
         /// </summary>
         public NtfyConfig Ntfy { get; set; } = new NtfyConfig();

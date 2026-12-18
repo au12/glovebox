@@ -495,6 +495,7 @@ namespace CarCareTracker.Helper
                 UseGridInMobile = CheckBool(CheckString(nameof(UserConfig.UseGridInMobile))),
                 EnableNotesColumnWrap = CheckBool(CheckString(nameof(UserConfig.EnableNotesColumnWrap))),
                 HideCostTracking = CheckBool(CheckString(nameof(UserConfig.HideCostTracking))),
+                QuickAddTab = CheckString(nameof(UserConfig.QuickAddTab)),
                 Ntfy = _config.GetSection(nameof(UserConfig.Ntfy)).Get<NtfyConfig>() ?? new NtfyConfig()
             };
             int userId = 0;

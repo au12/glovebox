@@ -154,6 +154,18 @@
                         </div>
                     </div>
                     <div class="gb-row">
+                        <div class="gb-row-text"><label for="quickAddTab">@translator.Translate(userLanguage, "The + button on a phone")</label><p>@translator.Translate(userLanguage, "Ask what to add, or go straight to the record you add most. The full list stays under More.")</p></div>
+                        <div class="gb-row-control">
+                            <select class="form-select" onchange="updateSettings()" id="quickAddTab">
+                                <!option @(string.IsNullOrWhiteSpace(cfg.QuickAddTab) ? "selected" : "") value="">@translator.Translate(userLanguage, "Ask each time")</!option>
+                                @foreach (var quick in new[] { ("gas", "Fuel-up"), ("odometer", "Odometer"), ("servicerecord", "Service"), ("accident", "Repair"), ("upgrade", "Upgrade"), ("notes", "Note") })
+                                {
+                                    <!option @(cfg.QuickAddTab == quick.Item1 ? "selected" : "") value="@quick.Item1">@translator.Translate(userLanguage, quick.Item2)</!option>
+                                }
+                            </select>
+                        </div>
+                    </div>
+                    <div class="gb-row">
                         <div class="gb-row-text"><label for="hideSoldVehicles">@translator.Translate(userLanguage, "Hide sold vehicles")</label></div>
                         <div class="gb-row-control form-switch"><input class="form-check-input" onchange="updateSettings()" type="checkbox" role="switch" id="hideSoldVehicles" checked="@cfg.HideSoldVehicles"></div>
                     </div>
