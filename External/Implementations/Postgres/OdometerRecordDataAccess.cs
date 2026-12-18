@@ -1,4 +1,5 @@
 ﻿using CarCareTracker.External.Interfaces;
+using CarCareTracker.Helper;
 using CarCareTracker.Models;
 using Npgsql;
 using System.Text.Json;
@@ -12,7 +13,7 @@ namespace CarCareTracker.External.Implementations
         private static string tableName = "odometerrecords";
         public PGOdometerRecordDataAccess(IConfiguration config, ILogger<PGOdometerRecordDataAccess> logger)
         {
-            pgDataSource = NpgsqlDataSource.Create(config["POSTGRES_CONNECTION"] ?? string.Empty);
+            pgDataSource = PostgresShared.DataSource(config);
             _logger = logger;
             try
             {
@@ -48,8 +49,8 @@ namespace CarCareTracker.External.Implementations
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex.Message);
-                return new List<OdometerRecord>();
+                _logger.LogError(ex, "Reading {Table} failed", tableName);
+                throw new DataStoreException(tableName, ex);
             }
         }
         public OdometerRecord GetOdometerRecordById(int odometerRecordId)
@@ -72,8 +73,8 @@ namespace CarCareTracker.External.Implementations
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex.Message);
-                return new OdometerRecord();
+                _logger.LogError(ex, "Reading {Table} failed", tableName);
+                throw new DataStoreException(tableName, ex);
             }
         }
         public bool DeleteOdometerRecordById(int odometerRecordId)
@@ -89,8 +90,8 @@ namespace CarCareTracker.External.Implementations
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex.Message);
-                return false;
+                _logger.LogError(ex, "Writing {Table} failed", tableName);
+                return PostgresShared.WriteFailed(tableName, ex);
             }
         }
         public bool SaveOdometerRecordToVehicle(OdometerRecord odometerRecord)
@@ -134,8 +135,8 @@ namespace CarCareTracker.External.Implementations
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex.Message);
-                return false;
+                _logger.LogError(ex, "Writing {Table} failed", tableName);
+                return PostgresShared.WriteFailed(tableName, ex);
             }
         }
         public bool DeleteAllOdometerRecordsByVehicleId(int vehicleId)
@@ -152,8 +153,8 @@ namespace CarCareTracker.External.Implementations
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex.Message);
-                return false;
+                _logger.LogError(ex, "Writing {Table} failed", tableName);
+                return PostgresShared.WriteFailed(tableName, ex);
             }
         }
     }

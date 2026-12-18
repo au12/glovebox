@@ -717,3 +717,17 @@ function gbShowSaved(message) {
     clearTimeout(gbSavebarTimer);
     gbSavebarTimer = setTimeout(function () { bar.removeClass('show'); }, 1800);
 }
+
+/* A database that can't be read answers 503 with X-Glovebox-Error. Parts of a page are loaded one
+   by one, so say it once instead of leaving empty tabs that look like "no records". */
+(function () {
+    var lastShown = 0;
+    $(document).ajaxError(function (event, xhr) {
+        if (!xhr || xhr.status !== 503 || xhr.getResponseHeader("X-Glovebox-Error") !== "database") { return; }
+        var now = Date.now();
+        if (now - lastShown < 8000) { return; }
+        lastShown = now;
+        var message = (xhr.responseJSON && xhr.responseJSON.message) || "The database can't be reached right now.";
+        if (typeof errorToast === "function") { errorToast(message); }
+    });
+})();

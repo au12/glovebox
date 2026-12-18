@@ -1,4 +1,5 @@
 ﻿using CarCareTracker.External.Interfaces;
+using CarCareTracker.Helper;
 using CarCareTracker.Models;
 using Npgsql;
 using System.Text.Json;
@@ -12,7 +13,7 @@ namespace CarCareTracker.External.Implementations
         private static string tableName = "planrecords";
         public PGPlanRecordDataAccess(IConfiguration config, ILogger<PGPlanRecordDataAccess> logger)
         {
-            pgDataSource = NpgsqlDataSource.Create(config["POSTGRES_CONNECTION"] ?? string.Empty);
+            pgDataSource = PostgresShared.DataSource(config);
             _logger = logger;
             try
             {
@@ -48,8 +49,8 @@ namespace CarCareTracker.External.Implementations
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex.Message);
-                return new List<PlanRecord>();
+                _logger.LogError(ex, "Reading {Table} failed", tableName);
+                throw new DataStoreException(tableName, ex);
             }
         }
         public PlanRecord GetPlanRecordById(int planRecordId)
@@ -72,8 +73,8 @@ namespace CarCareTracker.External.Implementations
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex.Message);
-                return new PlanRecord();
+                _logger.LogError(ex, "Reading {Table} failed", tableName);
+                throw new DataStoreException(tableName, ex);
             }
         }
         public bool DeletePlanRecordById(int planRecordId)
@@ -89,8 +90,8 @@ namespace CarCareTracker.External.Implementations
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex.Message);
-                return false;
+                _logger.LogError(ex, "Writing {Table} failed", tableName);
+                return PostgresShared.WriteFailed(tableName, ex);
             }
         }
         public bool SavePlanRecordToVehicle(PlanRecord planRecord)
@@ -134,8 +135,8 @@ namespace CarCareTracker.External.Implementations
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex.Message);
-                return false;
+                _logger.LogError(ex, "Writing {Table} failed", tableName);
+                return PostgresShared.WriteFailed(tableName, ex);
             }
         }
         public bool DeleteAllPlanRecordsByVehicleId(int vehicleId)
@@ -152,8 +153,8 @@ namespace CarCareTracker.External.Implementations
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex.Message);
-                return false;
+                _logger.LogError(ex, "Writing {Table} failed", tableName);
+                return PostgresShared.WriteFailed(tableName, ex);
             }
         }
     }

@@ -80,7 +80,7 @@ namespace CarCareTracker.Controllers
             var fullFileName = _fileHelper.GetFullFilePath(tempPath, false);
             try
             {
-                var pgDataSource = NpgsqlDataSource.Create(_configHelper.GetServerPostgresConnection());
+                var pgDataSource = CarCareTracker.External.Implementations.PostgresShared.DataSource(_configHelper.GetServerPostgresConnection());
                 InitializeTables(pgDataSource);
                 //pull records
                 var vehicles = new List<Vehicle>();
@@ -544,7 +544,7 @@ namespace CarCareTracker.Controllers
             }
             try
             {
-                var pgDataSource = NpgsqlDataSource.Create(_configHelper.GetServerPostgresConnection());
+                var pgDataSource = CarCareTracker.External.Implementations.PostgresShared.DataSource(_configHelper.GetServerPostgresConnection());
                 InitializeTables(pgDataSource);
                 //pull records
                 var vehicles = new List<Vehicle>();

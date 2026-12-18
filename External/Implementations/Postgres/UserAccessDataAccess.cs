@@ -1,4 +1,5 @@
 ﻿using CarCareTracker.External.Interfaces;
+using CarCareTracker.Helper;
 using CarCareTracker.Models;
 using Npgsql;
 
@@ -11,7 +12,7 @@ namespace CarCareTracker.External.Implementations
         private static string tableName = "useraccessrecords";
         public PGUserAccessDataAccess(IConfiguration config, ILogger<PGUserAccessDataAccess> logger)
         {
-            pgDataSource = NpgsqlDataSource.Create(config["POSTGRES_CONNECTION"] ?? string.Empty);
+            pgDataSource = PostgresShared.DataSource(config);
             _logger = logger;
             try
             {
@@ -59,8 +60,8 @@ namespace CarCareTracker.External.Implementations
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex.Message);
-                return new List<UserAccess>();
+                _logger.LogError(ex, "Reading {Table} failed", tableName);
+                throw new DataStoreException(tableName, ex);
             }
         }
         public UserAccess GetUserAccessByVehicleAndUserId(int userId, int vehicleId)
@@ -91,8 +92,8 @@ namespace CarCareTracker.External.Implementations
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex.Message);
-                return new UserAccess();
+                _logger.LogError(ex, "Reading {Table} failed", tableName);
+                throw new DataStoreException(tableName, ex);
             }
         }
         public List<UserAccess> GetUserAccessByVehicleId(int vehicleId)
@@ -122,8 +123,8 @@ namespace CarCareTracker.External.Implementations
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex.Message);
-                return new List<UserAccess>();
+                _logger.LogError(ex, "Reading {Table} failed", tableName);
+                throw new DataStoreException(tableName, ex);
             }
         }
         public bool SaveUserAccess(UserAccess userAccess)
@@ -140,8 +141,8 @@ namespace CarCareTracker.External.Implementations
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex.Message);
-                return false;
+                _logger.LogError(ex, "Writing {Table} failed", tableName);
+                return PostgresShared.WriteFailed(tableName, ex);
             }
         }
         public bool DeleteUserAccess(int userId, int vehicleId)
@@ -158,8 +159,8 @@ namespace CarCareTracker.External.Implementations
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex.Message);
-                return false;
+                _logger.LogError(ex, "Writing {Table} failed", tableName);
+                return PostgresShared.WriteFailed(tableName, ex);
             }
         }
         /// <summary>
@@ -181,8 +182,8 @@ namespace CarCareTracker.External.Implementations
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex.Message);
-                return false;
+                _logger.LogError(ex, "Writing {Table} failed", tableName);
+                return PostgresShared.WriteFailed(tableName, ex);
             }
         }
         /// <summary>
@@ -204,8 +205,8 @@ namespace CarCareTracker.External.Implementations
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex.Message);
-                return false;
+                _logger.LogError(ex, "Writing {Table} failed", tableName);
+                return PostgresShared.WriteFailed(tableName, ex);
             }
         }
     }

@@ -14,16 +14,23 @@ public class LiteDBHelper: ILiteDBHelper
     {
         if (db == null)
         {
-            db = new LiteDatabase(StaticHelper.DbName);
+            db = Open();
         }
     }
     public LiteDatabase GetLiteDB()
     {
         if (db == null)
         {
-            db = new LiteDatabase(StaticHelper.DbName);
+            db = Open();
         }
         return db;
+    }
+    //Glovebox: every open (start-up, and after a backup or restore replaces the file) gets the lookup indexes.
+    private static LiteDatabase Open()
+    {
+        var opened = new LiteDatabase(StaticHelper.DbName);
+        StorageTuning.Apply(opened);
+        return opened;
     }
     public void DisposeLiteDB()
     {

@@ -1,4 +1,4 @@
-using CarCareTracker.External.Implementations;
+﻿using CarCareTracker.External.Implementations;
 using CarCareTracker.External.Interfaces;
 using CarCareTracker.Helper;
 using CarCareTracker.Logic;
@@ -136,6 +136,8 @@ builder.Services.AddSingleton(new CarCareTracker.Canary.CanaryGuide(Path.Combine
 builder.Services.AddSingleton(sp => new CarCareTracker.Canary.CanaryRecalls(Path.Combine(builder.Environment.ContentRootPath, "data", "canary"), sp.GetRequiredService<IHttpClientFactory>()));
 builder.Services.AddSingleton<ICanaryLogic, CanaryLogic>();
 builder.Services.AddHostedService<CanaryWorker>();
+//Glovebox: per-vehicle indexes for PostgreSQL (LiteDB gets them when the file is opened).
+builder.Services.AddHostedService<StorageStartup>();
 builder.Services.AddSignalR();
 
 //configure Auth
@@ -164,6 +166,8 @@ var app = builder.Build();
 //configure the HTTP request pipeline.
 app.UseExceptionHandler("/Error");
 app.UseStatusCodePagesWithReExecute("/Error/{0}");
+//Glovebox: a database that can't be read is reported as such, never as an empty garage.
+app.UseMiddleware<CarCareTracker.Middleware.DataStoreGuard>();
 
 //static file security
 //pdf.js ships ES modules, character maps and font programs that the default provider doesn't know about.

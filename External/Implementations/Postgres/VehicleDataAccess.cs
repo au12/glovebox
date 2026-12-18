@@ -1,4 +1,5 @@
 ﻿using CarCareTracker.External.Interfaces;
+using CarCareTracker.Helper;
 using CarCareTracker.Models;
 using Npgsql;
 using System.Text.Json;
@@ -12,7 +13,7 @@ namespace CarCareTracker.External.Implementations
         private static string tableName = "vehicles";
         public PGVehicleDataAccess(IConfiguration config, ILogger<PGVehicleDataAccess> logger)
         {
-            pgDataSource = NpgsqlDataSource.Create(config["POSTGRES_CONNECTION"] ?? string.Empty);
+            pgDataSource = PostgresShared.DataSource(config);
             _logger = logger;
             try
             {
@@ -70,7 +71,8 @@ namespace CarCareTracker.External.Implementations
                 }
             } catch (Exception ex)
             {
-                _logger.LogError(ex.Message);
+                _logger.LogError(ex, "Writing {Table} failed", tableName);
+                return PostgresShared.WriteFailed(tableName, ex);
             }
             return false;
         }
@@ -86,8 +88,8 @@ namespace CarCareTracker.External.Implementations
                 }
             } catch (Exception ex)
             {
-                _logger.LogError(ex.Message);
-                return false;
+                _logger.LogError(ex, "Writing {Table} failed", tableName);
+                return PostgresShared.WriteFailed(tableName, ex);
             }
         }
         public List<Vehicle> GetVehicles()
@@ -108,8 +110,8 @@ namespace CarCareTracker.External.Implementations
                 return results;
             } catch (Exception ex)
             {
-                _logger.LogError(ex.Message);
-                return new List<Vehicle>();
+                _logger.LogError(ex, "Reading {Table} failed", tableName);
+                throw new DataStoreException(tableName, ex);
             }
         }
         public Vehicle GetVehicleById(int vehicleId)
@@ -130,8 +132,8 @@ namespace CarCareTracker.External.Implementations
                 return vehicle;
             } catch (Exception ex)
             {
-                _logger.LogError(ex.Message);
-                return new Vehicle();
+                _logger.LogError(ex, "Reading {Table} failed", tableName);
+                throw new DataStoreException(tableName, ex);
             }
         }
     }

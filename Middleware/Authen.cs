@@ -148,6 +148,11 @@ namespace CarCareTracker.Middleware
                             }
                         }
                     }
+                    catch (Exception ex) when (DataStoreGuard.IsDataStoreFailure(ex))
+                    {
+                        //Glovebox: a database outage is not a bad cookie; don't send the user to the login page.
+                        throw;
+                    }
                     catch
                     {
                         return AuthenticateResult.Fail("Corrupted credentials");

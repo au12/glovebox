@@ -10,7 +10,7 @@ namespace CarCareTracker.External.Implementations
         private readonly ILogger<PGDBHealthCheck> _logger;
         public PGDBHealthCheck(IConfiguration config, ILogger<PGDBHealthCheck> logger)
         {
-            pgDataSource = NpgsqlDataSource.Create(config["POSTGRES_CONNECTION"] ?? string.Empty);
+            pgDataSource = PostgresShared.DataSource(config);
             _logger = logger;
         }
         public ServerHealthCheck GetDatabaseHealth()
