@@ -38,6 +38,12 @@ namespace CarCareTracker.Controllers
         private readonly ITaxRecordDataAccess _taxes;
         private readonly IGasRecordDataAccess _gas;
         private readonly CanaryRecalls _recalls;
+        private readonly IPlanRecordDataAccess _plans;
+        private readonly ISupplyRecordDataAccess _supplies;
+        private readonly IEquipmentRecordDataAccess _equipment;
+        private readonly IInspectionRecordDataAccess _inspections;
+        private readonly IGloveboxHelper _glovebox;
+        private readonly IGasHelper _gasHelper;
         private readonly IApiKeyRecordDataAccess _keys;
         private readonly IVehicleLogic _vehicleLogic;
         private readonly IUserLogic _userLogic;
@@ -56,9 +62,17 @@ namespace CarCareTracker.Controllers
             IServiceRecordDataAccess service, ICollisionRecordDataAccess repairs, IUpgradeRecordDataAccess upgrades, ITaxRecordDataAccess taxes,
             IGasRecordDataAccess gas, IApiKeyRecordDataAccess keys, IVehicleLogic vehicleLogic, IUserLogic userLogic, ILoginLogic loginLogic, IConfigHelper config,
             CanaryStore canary, CanaryReportBuilder reports, CanaryCodeBook codeBook, CanaryGuide guide, ICanaryLogic canaryLogic,
-            IWebHostEnvironment env, IDataProtectionProvider protection, ILogger<AppController> logger, CanaryRecalls recalls)
+            IWebHostEnvironment env, IDataProtectionProvider protection, ILogger<AppController> logger, CanaryRecalls recalls,
+            IPlanRecordDataAccess plans, ISupplyRecordDataAccess supplies, IEquipmentRecordDataAccess equipment,
+            IInspectionRecordDataAccess inspections, IGloveboxHelper glovebox, IGasHelper gasHelper)
         {
             _recalls = recalls;
+            _plans = plans;
+            _supplies = supplies;
+            _equipment = equipment;
+            _inspections = inspections;
+            _glovebox = glovebox;
+            _gasHelper = gasHelper;
             _vehicles = vehicles;
             _reminders = reminders;
             _reminderHelper = reminderHelper;
@@ -303,53 +317,141 @@ namespace CarCareTracker.Controllers
 
         private static string D(DateTime d) => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
+        /// <summary>The record kinds as the apps name them, by the section of the web page they belong to.</summary>
+        private static readonly (ImportMode Section, string Kind)[] Sections =
+        {
+            (ImportMode.ServiceRecord, "service"), (ImportMode.RepairRecord, "repair"), (ImportMode.UpgradeRecord, "upgrade"),
+            (ImportMode.GasRecord, "fuel"), (ImportMode.OdometerRecord, "odometer"), (ImportMode.TaxRecord, "tax"),
+            (ImportMode.NoteRecord, "note"), (ImportMode.ReminderRecord, "reminder"), (ImportMode.PlanRecord, "plan"),
+            (ImportMode.SupplyRecord, "supply"), (ImportMode.EquipmentRecord, "equipment"), (ImportMode.InspectionRecord, "inspection")
+        };
+
+        /// <summary>What this token may do: a phone's own token is View + Edit; a signed-in browser may do everything.</summary>
+        private List<string> Permissions()
+        {
+            if (User.IsInRole("APIKeyAuth"))
+            {
+                string key = Request.Headers["x-api-key"].ToString() is { Length: > 0 } h ? h : Request.Query["apiKey"].ToString();
+                return _userLogic.GetAPIKeyPermissions(key).Select(p => p.ToString()).ToList();
+            }
+            return new List<string> { "View", "Edit", "Delete" };
+        }
+
         /// <summary>
-        /// Everything the app keeps for offline use, in one call: the garage, what's due, notes, and the list of
-        /// documents attached to records (downloaded separately from /documents with the same token).
-        /// `version` changes whenever any of it changes, so the app can skip the rest when it hasn't.
+        /// Everything the app keeps for offline use, in one call: the garage, what's due, notes, each car's
+        /// figures and recent history, and the list of documents attached to records (downloaded separately
+        /// from /documents with the same token). `version` changes whenever any of it changes, so the app can
+        /// skip the rest when it hasn't.
+        ///
+        /// What's due is worked out by the same code as the web pages (GloveboxHelper.GetDueItems), so both
+        /// show the same items in the same order: overdue first, then by how soon each one comes up, with
+        /// distance turned into days at the car's own pace.
         /// </summary>
         [HttpGet]
         [Route("/api/app/sync")]
         public IActionResult Sync(string? version = null)
         {
             var vehicles = MyVehicles();
+            var userConfig = _config.GetUserConfig(User);
+            bool hideCosts = userConfig.HideCostTracking;
+            var now = DateTime.Now;
             var garage = new List<object>();
             foreach (var v in vehicles)
             {
-                int odometer = _vehicleLogic.GetMaxMileage(v.Id);
-                var due = _reminderHelper.GetReminderRecordViewModels(_reminders.GetReminderRecordsByVehicleId(v.Id), odometer, DateTime.Now)
-                    .OrderByDescending(x => x.Urgency).ThenBy(x => x.DueDays)
+                var records = _vehicleLogic.GetVehicleRecords(v.Id);
+                var latest = _glovebox.GetLatestOdometer(records);
+                int odometer = latest.Mileage;
+                double daily = _glovebox.GetAverageDailyDistance(records);
+                var due = _glovebox.GetDueItems(_reminders.GetReminderRecordsByVehicleId(v.Id), odometer, daily, userConfig.Ntfy, now)
                     .Select(x => new
                     {
                         id = x.Id,
                         description = x.Description,
                         urgency = x.Urgency.ToString(),
-                        metric = x.Metric.ToString(),
-                        dueDate = x.Metric == ReminderMetric.Odometer ? null : D(x.Date),
-                        dueOdometer = x.Metric == ReminderMetric.Date ? (int?)null : x.Mileage,
-                        dueDays = x.DueDays,
-                        dueDistance = x.DueMileage,
+                        /* overdue, urgent, soon, info (inside its heads-up window) or ok: the colour the web page gives it */
+                        status = GloveboxFormat.StatusClass(x),
+                        metric = x.UserMetric.ToString(),
+                        dueDate = x.HasDate ? D(x.Date) : null,
+                        dueOdometer = x.HasOdometer ? (int?)x.Mileage : null,
+                        dueDays = x.HasDate ? x.DueDays : 0,
+                        dueDistance = x.HasOdometer ? x.DueMileage : 0,
+                        estimatedDays = x.EstimatedDays,
+                        progress = x.Progress.HasValue ? Math.Round(x.Progress.Value, 3) : (double?)null,
+                        headsUpMark = x.HeadsUpMark.HasValue ? Math.Round(x.HeadsUpMark.Value, 3) : (double?)null,
+                        headsUp = x.InHeadsUpWindow,
+                        headsUpDistance = x.EffectiveHeadsUpDistance,
+                        headsUpDays = x.EffectiveHeadsUpDays,
+                        recurring = x.IsRecurring,
+                        muted = x.MuteNotifications,
                         notes = x.Notes,
                         tags = x.Tags
                     }).ToList();
-                var notes = _notes.GetNotesByVehicleId(v.Id).OrderByDescending(x => x.Pinned).ThenBy(x => x.Description)
+                var allNotes = _notes.GetNotesByVehicleId(v.Id);
+                var notes = allNotes.OrderByDescending(x => x.Pinned).ThenBy(x => x.Description)
                     .Select(x => new { id = x.Id, title = x.Description, text = x.NoteText, pinned = x.Pinned, tags = x.Tags, files = Files(x.Files) }).ToList();
-                var documents = new List<object>();
-                void Add(string kind, IEnumerable<GenericRecord> records)
+                var plans = _plans.GetPlanRecordsByVehicleId(v.Id);
+                var supplies = _supplies.GetSupplyRecordsByVehicleId(v.Id);
+                var equipment = _equipment.GetEquipmentRecordsByVehicleId(v.Id);
+                var inspections = _inspections.GetInspectionRecordsByVehicleId(v.Id);
+
+                /* every record that has something attached, newest first; notes carry their own files above */
+                var documents = new List<(DateTime Date, object Item)>();
+                void Add(string kind, int id, DateTime date, int mileage, string description, List<UploadedFiles> files)
                 {
-                    foreach (var r in records.Where(r => r.Files.Count > 0))
+                    var listed = Files(files);
+                    if (listed.Count > 0)
                     {
-                        documents.Add(new { kind, recordId = r.Id, date = D(r.Date), odometer = r.Mileage, description = r.Description, files = Files(r.Files) });
+                        documents.Add((date, new { kind, recordId = id, date = date == default ? "" : D(date), odometer = mileage, description, files = listed }));
                     }
                 }
-                Add("service", _service.GetServiceRecordsByVehicleId(v.Id));
-                Add("repair", _repairs.GetCollisionRecordsByVehicleId(v.Id));
-                Add("upgrade", _upgrades.GetUpgradeRecordsByVehicleId(v.Id));
-                foreach (var t in _taxes.GetTaxRecordsByVehicleId(v.Id).Where(t => t.Files.Count > 0))
+                foreach (var r in records.ServiceRecords) Add("service", r.Id, r.Date, r.Mileage, r.Description, r.Files);
+                foreach (var r in records.CollisionRecords) Add("repair", r.Id, r.Date, r.Mileage, r.Description, r.Files);
+                foreach (var r in records.UpgradeRecords) Add("upgrade", r.Id, r.Date, r.Mileage, r.Description, r.Files);
+                foreach (var r in records.TaxRecords) Add("tax", r.Id, r.Date, 0, r.Description, r.Files);
+                foreach (var r in records.GasRecords) Add("fuel", r.Id, r.Date, r.Mileage, "Fuel", r.Files);
+                foreach (var r in records.OdometerRecords) Add("odometer", r.Id, r.Date, r.Mileage, "Odometer", r.Files);
+                foreach (var r in plans) Add("plan", r.Id, r.DateModified, 0, r.Description, r.Files);
+                foreach (var r in supplies) Add("supply", r.Id, r.Date, 0, r.Description, r.Files);
+                foreach (var r in equipment) Add("equipment", r.Id, default, 0, r.Description, r.Files);
+                foreach (var r in inspections) Add("inspection", r.Id, r.Date, r.Mileage, r.Description, r.Files);
+
+                var history = _glovebox.GetRecentHistory(records, 8).Select(h => new
                 {
-                    documents.Add(new { kind = "tax", recordId = t.Id, date = D(t.Date), odometer = 0, description = t.Description, files = Files(t.Files) });
+                    kind = h.RecordType == ImportMode.RepairRecord ? "repair" : h.RecordType == ImportMode.UpgradeRecord ? "upgrade" : "service",
+                    id = h.Id,
+                    date = D(h.Date),
+                    odometer = h.Mileage,
+                    description = h.Description,
+                    cost = hideCosts ? (decimal?)null : h.Cost,
+                    files = h.AttachmentCount
+                }).ToList();
+
+                /* the web overview's "At a glance" */
+                string economy = string.Empty, economyUnit = string.Empty;
+                if (records.GasRecords.Count > 0)
+                {
+                    var rows = _gasHelper.GetGasRecordViewModels(records.GasRecords, userConfig.UseMPG, userConfig.UseUKMPG, v.IsElectric);
+                    economy = _gasHelper.GetAverageGasMileage(rows, userConfig.UseMPG);
+                    economyUnit = StaticHelper.GetFuelEconomyUnit(v.IsElectric, v.UseHours, userConfig.UseMPG, userConfig.UseUKMPG);
+                    bool parsed = decimal.TryParse(economy, NumberStyles.Any, CultureInfo.CurrentCulture, out decimal average);
+                    if (parsed && average != 0 && economyUnit == "l/100km" && userConfig.PreferredGasMileageUnit == "km/l")
+                    {
+                        average = 100 / average;
+                        economyUnit = "km/l";
+                    }
+                    economy = parsed && average != 0 ? average.ToString("N1") : string.Empty;
                 }
+                decimal total = _vehicleLogic.GetVehicleTotalCost(records);
+                int year = now.Year;
+                decimal thisYear = records.ServiceRecords.Where(x => x.Date.Year == year).Sum(x => x.Cost)
+                    + records.CollisionRecords.Where(x => x.Date.Year == year).Sum(x => x.Cost)
+                    + records.UpgradeRecords.Where(x => x.Date.Year == year).Sum(x => x.Cost)
+                    + records.GasRecords.Where(x => x.Date.Year == year).Sum(x => x.Cost)
+                    + records.TaxRecords.Where(x => x.Date.Year == year).Sum(x => x.Cost);
+                int distance = _vehicleLogic.GetMaxMileage(records) - _vehicleLogic.GetMinMileage(records);
+
                 bool canEdit = IsRoot || _userLogic.UserCanEditVehicle(UserId, v.Id, HouseholdPermission.Edit);
+                bool canDelete = IsRoot || _userLogic.UserCanEditVehicle(UserId, v.Id, HouseholdPermission.Delete);
                 string unit = _canaryLogic.OdometerUnit(v.Id, User);
                 garage.Add(new
                 {
@@ -358,12 +460,20 @@ namespace CarCareTracker.Controllers
                     make = v.Make,
                     model = v.Model,
                     plate = v.LicensePlate,
-                    image = string.IsNullOrWhiteSpace(v.ImageLocation) || v.ImageLocation.StartsWith("/defaults/") ? null : v.ImageLocation,
+                    /* what the web card shows on the plate: the licence plate, or the field chosen as the vehicle's identifier */
+                    identifier = StaticHelper.GetVehicleIdentifier(v) is { } shown && shown != "N/A" ? shown : string.Empty,
+                    tags = v.Tags,
+                    fuelType = v.IsElectric ? "Electric" : v.IsDiesel ? "Diesel" : "Gasoline",
+                    image = GloveboxFormat.HasPhoto(v.ImageLocation) && !v.ImageLocation.StartsWith("/defaults/") ? v.ImageLocation : null,
                     odometer,
+                    odometerDate = latest.Date.HasValue ? D(latest.Date.Value) : null,
                     odometerUnit = unit,
+                    /* how far the car goes in a day lately; 0 when there isn't enough history to say */
+                    dailyDistance = Math.Round(daily, 2),
                     usesHours = v.UseHours,
                     electric = v.IsElectric,
                     canEdit,
+                    canDelete,
                     canary = _canary.Enabled && _canary.GetDevice(v.Id) != null,
                     /* the car's CANary device, so the phone can pair with it over Bluetooth without typing its code;
                        only for people who can edit the vehicle */
@@ -372,13 +482,39 @@ namespace CarCareTracker.Controllers
                         : null,
                     due,
                     notes,
-                    documents,
+                    documents = documents.OrderByDescending(x => x.Date).Select(x => x.Item).ToList(),
+                    history,
+                    counts = new Dictionary<string, int>
+                    {
+                        ["service"] = records.ServiceRecords.Count, ["repair"] = records.CollisionRecords.Count, ["upgrade"] = records.UpgradeRecords.Count,
+                        ["fuel"] = records.GasRecords.Count, ["odometer"] = records.OdometerRecords.Count, ["tax"] = records.TaxRecords.Count,
+                        ["note"] = allNotes.Count, ["reminder"] = due.Count, ["plan"] = plans.Count, ["supply"] = supplies.Count,
+                        ["equipment"] = equipment.Count, ["inspection"] = inspections.Count
+                    },
+                    stats = new
+                    {
+                        fuelEconomy = economy,
+                        fuelEconomyUnit = economyUnit,
+                        lastFuelDate = records.GasRecords.Count > 0 ? D(records.GasRecords.Max(x => x.Date)) : null,
+                        openPlans = plans.Count(x => x.Progress != PlanProgress.Done),
+                        costThisYear = hideCosts ? (decimal?)null : thisYear,
+                        costTotal = hideCosts ? (decimal?)null : total,
+                        costPerDistance = hideCosts || distance <= 0 ? (decimal?)null : Math.Round(total / distance, 4)
+                    },
                     fillUps = canEdit ? FillUps(v.Id, unit) : new List<object>(),
                     /* safety recalls from the last monthly check (CANary cars only) */
                     recalls = (_canary.Enabled ? _recalls.Get(v.Id)?.Recalls : null)?.Select(r => new { campaign = r.Campaign, component = r.Component, summary = r.Summary, remedy = r.Remedy, date = r.Date, parkIt = r.ParkIt }).ToList()
                 });
             }
-            var body = new { server = ServerInfo(), vehicles = garage };
+            var account = new
+            {
+                name = User.Identity?.Name ?? string.Empty,
+                permissions = Permissions(),
+                /* the sections this person has switched on in Settings > Vehicles */
+                sections = Sections.Where(x => userConfig.VisibleTabs.Contains(x.Section)).Select(x => x.Kind).ToList(),
+                hideCosts
+            };
+            var body = new { server = ServerInfo(), account, vehicles = garage };
             var json = JsonSerializer.Serialize(body);
             string hash = StaticHelper.GetHash(json)[..16];
             if (version == hash)
@@ -388,8 +524,12 @@ namespace CarCareTracker.Controllers
             return Content(json.Insert(1, $"\"version\":\"{hash}\","), "application/json");
         }
 
-        private static List<object> Files(List<UploadedFiles> files) => files.Where(f => !f.IsPending && !string.IsNullOrWhiteSpace(f.Location))
-            .Select(f => (object)new { name = f.Name, url = f.Location.StartsWith('/') ? f.Location : "/" + f.Location }).ToList();
+        /// <summary>
+        /// A record's attachments as the apps get them. A stored file keeps its /documents/... address (downloaded
+        /// with the phone's token); a web link keeps its own address; a link to another record is left out.
+        /// `kind` is what the web page's viewer would open it with.
+        /// </summary>
+        private static List<object> Files(List<UploadedFiles>? files) => AppFiles.List(files, includePending: false);
 
         /// <summary>The CANary report for one vehicle, as data for the app's native screen.</summary>
         [TypeFilter(typeof(CollaboratorFilter))]

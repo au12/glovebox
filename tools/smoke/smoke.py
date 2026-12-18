@@ -367,6 +367,79 @@ def main():
         status2, reply2 = api("PUT", f"{records}/repair/{made.get('repair', 0)}", {"files": [stored]})
         check("a file can be uploaded and attached to a record", status == 201 and stored.get("url", "").startswith("/documents/") and status2 == 200
               and reply2["record"]["files"] == [stored] and srv.request("GET", stored["url"], headers=app)[1] == b"paid", f"{status} {reply} / {status2} {reply2}")
+        # A web link attached to a record stays a web link, and a change that doesn't mention the files keeps them.
+        link = {"name": "Owner's manual", "url": "https://example.com/manual.pdf"}
+        status, reply = api("PUT", f"{records}/service/{made.get('service', 0)}", {"files": [stored, link]})
+        status2, reply2 = api("PUT", f"{records}/service/{made.get('service', 0)}", {"notes": "5W-30, filter HU6004x"})
+        kept = ((reply2 or {}).get("record") or {}).get("files") or []
+        check("a web link attached to a record is kept as a link, through later changes", status == 200 and status2 == 200
+              and [f["url"] for f in kept] == [stored.get("url"), link["url"]] and [f["kind"] for f in kept] == ["pdf", "link"], f"{status} {status2} {kept}")
+        status, sync = srv.json("GET", "/api/app/sync", headers=app)
+        v1 = next((v for v in (sync or {}).get("vehicles", []) if v["id"] == vehicle), {})
+        docs = {(d["kind"], d["recordId"]): d for d in v1.get("documents", [])}
+        doc = docs.get(("service", made.get("service", 0)), {})
+        check("the sync lists each record's documents with where to get them and what they are",
+              [f["url"] for f in doc.get("files", [])] == [stored.get("url"), link["url"]] and ("repair", made.get("repair", 0)) in docs, str(v1.get("documents"))[:300])
+        account = (sync or {}).get("account") or {}
+        check("the sync says what the phone's token may do and which sections are switched on",
+              {"View", "Edit"} <= set(account.get("permissions", [])) and isinstance(account.get("sections"), list) and account.get("hideCosts") is False, str(account))
+        check("the sync carries the car's figures, counts and recent history",
+              v1.get("counts", {}).get("service", 0) >= 1 and v1.get("counts", {}).get("note", 0) >= 1 and v1.get("stats", {}).get("costTotal", 0) > 700
+              and any(h["description"] == "Oil change" and h["kind"] == "service" and h["files"] == 2 for h in v1.get("history", []))
+              and v1.get("odometerDate") and "dailyDistance" in v1, str({k: v1.get(k) for k in ("counts", "stats", "history", "odometerDate")})[:400])
+
+        print("What's due, soonest first")
+        from datetime import date, timedelta
+        today = date.today()
+
+        def day(offset):
+            return (today + timedelta(days=offset)).isoformat()
+
+        status, added = srv.json("POST", "/api/vehicles/add", headers=jh, body=json.dumps({
+            "year": "2018", "make": "Volkswagen", "model": "Tiguan", "identifier": "LicensePlate", "licensePlate": "DUE 123", "fuelType": "Gasoline"}).encode())
+        car2 = ((added or {}).get("additionalData") or {}).get("vehicleId", 0)
+        r2 = f"/api/app/vehicles/{car2}/records"
+        # 1,500 in 60 days: 25 a day, which turns a distance into days
+        api("POST", f"{r2}/odometer", {"date": day(-60), "odometer": 50000})
+        api("POST", f"{r2}/odometer", {"date": day(0), "odometer": 51500})
+        for body in (
+            {"description": "Tires", "metric": "Odometer", "dueOdometer": 55000},             # 3,500 away: about 140 days
+            {"description": "Wipers", "metric": "Date", "dueDate": day(45)},                  # 45 days
+            {"description": "Oil", "metric": "Odometer", "dueOdometer": 52300},               # 800 away: about 32 days
+            {"description": "Coolant", "metric": "Both", "dueDate": day(400), "dueOdometer": 51560},  # 60 away: due soon
+            {"description": "Inspection", "metric": "Date", "dueDate": day(-3)},              # overdue
+        ):
+            api("POST", f"{r2}/reminder", body)
+        status, sync = srv.json("GET", "/api/app/sync", headers=app)
+        v2 = next((v for v in (sync or {}).get("vehicles", []) if v["id"] == car2), {})
+        due = {d["description"]: d for d in v2.get("due", [])}
+        order = [d["description"] for d in v2.get("due", [])]
+        check("what's due comes overdue first, then by how soon: distance counted in days at the car's pace",
+              order == ["Inspection", "Coolant", "Oil", "Wipers", "Tires"], str(order))
+        check("each due item says how it is due and how it should look",
+              due.get("Inspection", {}).get("status") == "overdue" and due.get("Coolant", {}).get("status") == "soon" and due.get("Wipers", {}).get("status") == "ok"
+              and due.get("Wipers", {}).get("dueDays") == 45 and due.get("Wipers", {}).get("dueOdometer") is None
+              and due.get("Oil", {}).get("dueDate") is None and due.get("Oil", {}).get("dueDistance") == 800 and due.get("Oil", {}).get("estimatedDays") == 32
+              and due.get("Coolant", {}).get("dueDate") == day(400) and due.get("Coolant", {}).get("dueOdometer") == 51560, str(due)[:500])
+        check("the car's odometer comes with its date and pace", v2.get("odometer") == 51500 and v2.get("odometerDate") == day(0)
+              and v2.get("dailyDistance") == 25 and v2.get("identifier") == "DUE 123", str({k: v2.get(k) for k in ("odometer", "odometerDate", "dailyDistance", "identifier")}))
+        status, listed = api("GET", f"{r2}/reminder")
+        figures = {r["description"]: r for r in (listed or {}).get("records", [])}
+        check("the reminder list has the same figures", status == 200 and figures.get("Oil", {}).get("estimatedDays") == 32
+              and figures.get("Inspection", {}).get("status") == "overdue" and figures.get("Wipers", {}).get("dueDistance") is None, str(figures)[:300])
+        # a repeating reminder is made on the web page; the app marks it done
+        srv.request("POST", "/Vehicle/SaveReminderRecordToVehicleId", form={"vehicleId": str(car2), "description": "Brake fluid", "date": day(10), "metric": "Date",
+                                                                         "isRecurring": "true", "reminderMonthInterval": "OneYear"})
+        status, listed = api("GET", f"{r2}/reminder")
+        fluid = next((r for r in (listed or {}).get("records", []) if r["description"] == "Brake fluid"), {})
+        status, reply = api("POST", f"/api/app/vehicles/{car2}/reminders/{fluid.get('id', 0)}/done", {"date": day(0), "odometer": 51500})
+        moved = ((reply or {}).get("record") or {}).get("dueDate")
+        check("a repeating reminder marked done moves on a year from the day the work was done", status == 200 and fluid.get("isRecurring") is True
+              and moved is not None and moved[:4] == str(today.year + 1) and moved[4:] == day(0)[4:], f"{status} {reply}")
+        status, reply = api("POST", f"/api/app/vehicles/{car2}/reminders/{figures.get('Oil', {}).get('id', 0)}/done")
+        check("a reminder that doesn't repeat says so", status == 409 and "repeat" in (reply or {}).get("error", ""), f"{status} {reply}")
+        check("a reminder is only reached through its own car", api("POST", f"/api/app/vehicles/{vehicle}/reminders/{fluid.get('id', 0)}/done")[0] == 404)
+
         gone = [kind for kind, rid in made.items() if api("DELETE", f"{records}/{kind}/{rid}")[0] != 200 or api("GET", f"{records}/{kind}/{rid}")[0] != 404]
         check("every kind can be deleted", not gone, str(gone))
 

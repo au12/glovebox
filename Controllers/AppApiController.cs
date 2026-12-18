@@ -51,12 +51,14 @@ namespace CarCareTracker.Controllers
         private readonly IVehicleLogic _vehicleLogic;
         private readonly IUserLogic _userLogic;
         private readonly IConfigHelper _config;
+        private readonly IGloveboxHelper _glovebox;
 
         public AppApiController(IVehicleDataAccess vehicles, IServiceRecordDataAccess service, ICollisionRecordDataAccess repairs,
             IUpgradeRecordDataAccess upgrades, IGasRecordDataAccess gas, IOdometerRecordDataAccess odometer, ITaxRecordDataAccess taxes,
             INoteDataAccess notes, IReminderRecordDataAccess reminders, IPlanRecordDataAccess plans, ISupplyRecordDataAccess supplies,
             IEquipmentRecordDataAccess equipment, IInspectionRecordDataAccess inspections, IExtraFieldDataAccess extraFields,
-            IGasHelper gasHelper, IReminderHelper reminderHelper, IVehicleLogic vehicleLogic, IUserLogic userLogic, IConfigHelper config)
+            IGasHelper gasHelper, IReminderHelper reminderHelper, IVehicleLogic vehicleLogic, IUserLogic userLogic, IConfigHelper config,
+            IGloveboxHelper glovebox)
         {
             _vehicles = vehicles;
             _service = service;
@@ -77,6 +79,7 @@ namespace CarCareTracker.Controllers
             _vehicleLogic = vehicleLogic;
             _userLogic = userLogic;
             _config = config;
+            _glovebox = glovebox;
         }
 
         private int UserId => int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "-1");
@@ -110,8 +113,8 @@ namespace CarCareTracker.Controllers
         }
 
         private static string D(DateTime d) => d.ToString(IsoDate, CultureInfo.InvariantCulture);
-        private static object Files(List<UploadedFiles>? files) => (files ?? new()).Where(f => !string.IsNullOrWhiteSpace(f.Location))
-            .Select(f => new { name = f.Name, url = f.Location.StartsWith('/') ? f.Location : "/" + f.Location }).ToList();
+        // Stored files and web links, each with the kind of viewer it opens in; links to other records stay on the server.
+        private static object Files(List<UploadedFiles>? files) => AppFiles.List(files);
         private static object Extras(List<ExtraField>? fields) => (fields ?? new())
             .Select(f => new { name = f.Name, value = f.Value, required = f.IsRequired, type = f.FieldType.ToString() }).ToList();
 
@@ -268,8 +271,13 @@ namespace CarCareTracker.Controllers
                     new Field("tags", "tags", r => ((ReminderRecord)r).Tags, "Tags"),
                     new Field("isRecurring", "boolean", r => ((ReminderRecord)r).IsRecurring),
                     new Field("urgency", "NotUrgent|Urgent|VeryUrgent|PastDue", _ => null),
+                    new Field("status", "overdue|urgent|soon|info|ok", _ => null),
                     new Field("dueDays", "integer", _ => null),
                     new Field("dueDistance", "integer", _ => null),
+                    new Field("estimatedDays", "integer", _ => null),
+                    new Field("progress", "number", _ => null),
+                    new Field("headsUpMark", "number", _ => null),
+                    new Field("muted", "boolean", r => ((ReminderRecord)r).MuteNotifications),
                 },
                 List = v => _reminders.GetReminderRecordsByVehicleId(v),
                 Find = id => _reminders.GetReminderRecordById(id),
@@ -393,12 +401,19 @@ namespace CarCareTracker.Controllers
 
         private Dictionary<int, Dictionary<string, object?>> ReminderFigures(int vehicleId)
         {
-            var rows = _reminderHelper.GetReminderRecordViewModels(_reminders.GetReminderRecordsByVehicleId(vehicleId), _vehicleLogic.GetMaxMileage(vehicleId), DateTime.Now);
+            // The same figures, by the same code, as the web pages and /api/app/sync.
+            var records = _vehicleLogic.GetVehicleRecords(vehicleId);
+            var rows = _glovebox.GetDueItems(_reminders.GetReminderRecordsByVehicleId(vehicleId), _glovebox.GetLatestOdometer(records).Mileage,
+                _glovebox.GetAverageDailyDistance(records), _config.GetUserConfig(User).Ntfy, DateTime.Now);
             return rows.ToDictionary(x => x.Id, x => new Dictionary<string, object?>
             {
                 ["urgency"] = x.Urgency.ToString(),
-                ["dueDays"] = x.Metric == ReminderMetric.Odometer ? null : x.DueDays,
-                ["dueDistance"] = x.Metric == ReminderMetric.Date ? null : x.DueMileage
+                ["status"] = GloveboxFormat.StatusClass(x),
+                ["dueDays"] = x.HasDate ? x.DueDays : null,
+                ["dueDistance"] = x.HasOdometer ? x.DueMileage : null,
+                ["estimatedDays"] = x.EstimatedDays,
+                ["progress"] = x.Progress.HasValue ? Math.Round(x.Progress.Value, 3) : null,
+                ["headsUpMark"] = x.HeadsUpMark.HasValue ? Math.Round(x.HeadsUpMark.Value, 3) : null
             });
         }
 
@@ -458,6 +473,7 @@ namespace CarCareTracker.Controllers
                 {
                     fuelEconomy = config.UseMPG ? (config.UseUKMPG ? "mpg (UK)" : "mpg") : "l/100km",
                     currency = CultureInfo.CurrentCulture.NumberFormat.CurrencySymbol,
+                    locale = CultureInfo.CurrentCulture.Name,
                     hideCosts = config.HideCostTracking
                 },
                 kinds = Kinds().Select(k => new
@@ -635,6 +651,59 @@ namespace CarCareTracker.Controllers
             return outcome.Success ? Json(new { ok = true }) : Fail(outcome.Status, outcome.Message);
         }
 
+        /// <summary>
+        /// Marks a repeating reminder as done: it moves on to its next interval, exactly as the web page's
+        /// "Done" and "Log it" do. Send the date and odometer of the work that was just logged and a reminder
+        /// that counts from when the work was done starts from there; without them it starts from when it was due.
+        /// </summary>
+        [TypeFilter(typeof(APIKeyFilter), Arguments = new object[] { HouseholdPermission.Edit })]
+        [TypeFilter(typeof(CollaboratorFilter), Arguments = new object[] { false, true, HouseholdPermission.Edit })]
+        [HttpPost]
+        [Route("/api/app/vehicles/{vehicleId:int}/reminders/{id:int}/done")]
+        public IActionResult ReminderDone(int vehicleId, int id, [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] JsonElement body)
+        {
+            TryKind("reminder", out var kind);
+            if (Existing(kind, vehicleId, id) is not ReminderRecord reminder)
+            {
+                return Fail(404, "This vehicle has no such reminder.");
+            }
+            if (!reminder.IsRecurring)
+            {
+                return Fail(409, "This reminder doesn't repeat, so there is nothing to move on. Delete it when the work is done.");
+            }
+            DateTime? date = null;
+            int? odometer = null;
+            if (body.ValueKind == JsonValueKind.Object)
+            {
+                if (body.TryGetProperty("date", out var d) && d.ValueKind != JsonValueKind.Null)
+                {
+                    if (d.ValueKind != JsonValueKind.String || !TryDate(d.GetString(), out var parsed))
+                    {
+                        return Fail(400, "date must be a date like 2026-12-01.");
+                    }
+                    date = parsed;
+                }
+                if (body.TryGetProperty("odometer", out var o) && o.ValueKind != JsonValueKind.Null)
+                {
+                    if (o.ValueKind != JsonValueKind.Number || !o.TryGetDecimal(out var km) || km < 0 || km > int.MaxValue)
+                    {
+                        return Fail(400, "odometer isn't a valid integer.");
+                    }
+                    odometer = (int)Math.Round(km);
+                }
+            }
+            // The web page's own code path (Controllers/Vehicle/ReminderController.cs), run as this request.
+            var web = ActivatorUtilities.CreateInstance<VehicleController>(HttpContext.RequestServices);
+            web.ControllerContext = ControllerContext;
+            var answer = web.PushbackRecurringReminderRecordWithChecks(id, date, odometer);
+            if (!answer.Success)
+            {
+                return Fail(answer.Message == "Access Denied" ? 403 : 400, string.IsNullOrWhiteSpace(answer.Message) ? "The reminder could not be moved on." : answer.Message);
+            }
+            var saved = kind.Find(id);
+            return Json(new { ok = true, kind = kind.Name, record = saved == null ? null : Shape(kind, saved, kind.Computed?.Invoke(vehicleId)) }, Web);
+        }
+
         private static object? Existing(Kind kind, int vehicleId, int id)
         {
             var record = id > 0 ? kind.Find(id) : null;
@@ -736,11 +805,14 @@ namespace CarCareTracker.Controllers
                             }).Where(x => x.Name.Length > 0).ToList());
                             break;
                         case "files":
-                            target.SetValue(input, value.EnumerateArray().Select(x => new UploadedFiles
+                            var attached = value.EnumerateArray().Select(x => new UploadedFiles
                             {
                                 Name = Text(x, "name"),
                                 Location = Text(x, "url") is { Length: > 0 } url ? url : Text(x, "location")
-                            }).Where(x => IsStoredFile(x.Location)).ToList());
+                            }).Where(x => IsStoredFile(x.Location)).ToList();
+                            // Links to other records aren't shown to callers, so they can't send them back: the record keeps its own.
+                            attached.InsertRange(0, AppFiles.RecordLinks(existing));
+                            target.SetValue(input, attached);
                             break;
                         default:
                             target.SetValue(input, value.ValueKind == JsonValueKind.String ? value.GetString() : value.ToString());
