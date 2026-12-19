@@ -164,13 +164,14 @@ private fun Root(activity: MainActivity) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            if (tab != Tab.GARAGE) TopAppBar(
+            // Settings draws its own bar, with a back arrow on its inner pages
+            if (tab != Tab.GARAGE && tab != Tab.SETTINGS) TopAppBar(
                 navigationIcon = {
                     if (canaryOpen && tab == Tab.CAR) IconButton(onClick = { canaryOpen = false }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
                 },
                 title = {
                     when {
-                        canaryOpen && tab == Tab.CAR -> Text("CANary on this phone")
+                        canaryOpen && tab == Tab.CAR -> Text(if (settings.canaryMac != null) settings.canaryName ?: "CANary" else "CANary on this phone")
                         tab == Tab.CAR -> Column {
                             Text("Drive", style = MaterialTheme.typography.titleLarge)
                             if (settings.vehicleName.isNotBlank()) Text(settings.vehicleName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -210,7 +211,7 @@ private fun Root(activity: MainActivity) {
                 Tab.GARAGE -> GarageStack(nav, garage)
                 Tab.CAR -> if (canaryOpen) CanaryDeviceScreen { canaryOpen = false } else DashboardScreen(activity, onOpenSettings = { tab = Tab.SETTINGS })
                 Tab.ACTIVITY -> ActivityScreen()
-                Tab.SETTINGS -> SettingsScreen(activity)
+                Tab.SETTINGS -> SettingsScreen(activity, onOpenCanary = { canaryOpen = true; tab = Tab.CAR })
             }
         }
     }

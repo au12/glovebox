@@ -81,6 +81,8 @@ enum LinkCodec {
 
     static func pairWithCode(_ code: String, key: String) -> Data { Data("code \(code)\n\(key)".utf8) }
     static func signIn(_ key: String) -> Data { Data("key \(key)".utf8) }
+    /// First-time setup: CANary 0.4+ takes the first phone without a code for a while after it starts.
+    static func pairSetup(_ key: String) -> Data { Data("setup\n\(key)".utf8) }
 
     struct PairReply { let ok: Bool; let deviceId: String; let name: String; let reason: String }
 

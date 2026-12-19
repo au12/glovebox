@@ -12,6 +12,8 @@ import java.io.File
 data class GarageData(
     val version: String = "",
     val canaryOnServer: Boolean = false,
+    /** The server asks for a login, so a CANary device needs an API key to send it anything. */
+    val serverAuth: Boolean = false,
     val serverVersion: String = "",
     /** The server's language tag and currency sign, for writing money the way the web pages do. */
     val locale: String = "",
@@ -164,6 +166,7 @@ object GarageParser {
         return GarageData(
             version = root.str("version"),
             canaryOnServer = server.bool("canary"),
+            serverAuth = server.bool("auth"),
             serverVersion = server.str("glovebox"),
             locale = server.str("locale"),
             currency = server.str("currency"),

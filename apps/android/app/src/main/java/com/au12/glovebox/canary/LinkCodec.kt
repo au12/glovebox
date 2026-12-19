@@ -92,6 +92,8 @@ object LinkCodec {
 
     fun pairWithCode(code: String, key: String) = "code $code\n$key".toByteArray()
     fun signIn(key: String) = "key $key".toByteArray()
+    /** First-time setup: CANary 0.4+ takes the first phone without a code for a while after it starts. */
+    fun pairSetup(key: String) = "setup\n$key".toByteArray()
 
     /** 'p': "ok <device id>\n<name>" or "no <reason>". */
     data class PairReply(val ok: Boolean, val deviceId: String, val name: String, val reason: String)

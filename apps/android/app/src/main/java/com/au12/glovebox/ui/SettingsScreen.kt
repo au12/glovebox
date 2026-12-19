@@ -1,19 +1,32 @@
 package com.au12.glovebox.ui
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothManager
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings as AndroidSettings
-import androidx.compose.animation.AnimatedVisibility
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -22,27 +35,30 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.outlined.Bluetooth
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.CloudDone
+import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.ExpandLess
-import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.MonitorHeart
+import androidx.compose.material.icons.outlined.NotificationsNone
+import androidx.compose.material.icons.outlined.OfflinePin
+import androidx.compose.material.icons.outlined.ReportProblem
 import androidx.compose.material.icons.outlined.Route
 import androidx.compose.material.icons.outlined.Sensors
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -50,8 +66,8 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,59 +76,224 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.au12.glovebox.BuildConfig
-import com.au12.glovebox.data.AuthMode
+import com.au12.glovebox.api.GloveboxClient
+import com.au12.glovebox.canary.LinkState
+import com.au12.glovebox.canary.PhoneCanary
+import com.au12.glovebox.data.DueStatus
 import com.au12.glovebox.data.EventLog
+import com.au12.glovebox.data.Garage
+import com.au12.glovebox.data.GarageData
+import com.au12.glovebox.data.Outbox
 import com.au12.glovebox.data.Settings
+import com.au12.glovebox.data.SettingsSnapshot
 import com.au12.glovebox.data.TripStore
 import com.au12.glovebox.data.UploadUnit
-import com.au12.glovebox.api.GloveboxClient
-import com.au12.glovebox.data.Garage
-import com.au12.glovebox.data.Outbox
+import com.au12.glovebox.service.CanaryLinkService
 import com.au12.glovebox.sync.SyncWorker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-@Composable
-fun SettingsScreen(activity: MainActivity) {
-    val ctx = LocalContext.current
-    val store = Settings.get(ctx)
-    val trips = TripStore.get(ctx)
-    val perms by activity.permissionsGranted
+/**
+ * Settings: one short list of what matters, each row saying where it stands, and a page behind each
+ * row for the details. Nothing here has a Save button: every change is kept as it is made.
+ */
+enum class SettingsPage(val title: String) {
+    HOME("Settings"), ACCOUNT("Glovebox account"), CANARY("CANary"), CANARY_SETUP("Set up CANary"),
+    DONGLE("OBD dongle"), DRIVING("Trip detection"), ODOMETER("Odometer records"), PERMISSIONS("Permissions"),
+    ADVANCED("Advanced"),
+}
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding()
-            .padding(PaddingValues(16.dp, 8.dp, 16.dp, 32.dp)),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        ServerSection(store, trips)
-        CanaryDeviceSection(activity, perms)
-        DongleSection(activity, perms)
-        TripDetectionSection(store, perms)
-        OdometerSection(store, trips)
-        AdvancedSection(activity, store, perms)
-        Column(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Hint("Glovebox ${BuildConfig.VERSION_NAME}")
-            Hint("github.com/au12/glovebox", Modifier.clickable {
-                ctx.startActivity(Intent(Intent.ACTION_VIEW, "https://github.com/au12/glovebox".toUri()))
-            }.padding(4.dp))
+@Composable
+fun SettingsScreen(activity: MainActivity, onOpenCanary: () -> Unit) {
+    var page by rememberSaveable { mutableStateOf(SettingsPage.HOME) }
+    val ctx = LocalContext.current
+    val s by Settings.get(ctx).flow.collectAsStateWithLifecycle()
+    fun back() { page = if (page == SettingsPage.CANARY_SETUP && s.canaryMac != null) SettingsPage.CANARY else SettingsPage.HOME }
+    BackHandler(enabled = page != SettingsPage.HOME) { back() }
+    Column(Modifier.fillMaxSize()) {
+        GbTopBar(page.title, onBack = if (page == SettingsPage.HOME) null else ::back)
+        AnimatedContent(
+            targetState = page,
+            transitionSpec = {
+                val forward = targetState.ordinal >= initialState.ordinal && targetState != SettingsPage.HOME
+                (slideInHorizontally(tween(260)) { w -> if (forward) w / 4 else -w / 4 } + fadeIn(tween(200))) togetherWith
+                    (slideOutHorizontally(tween(260)) { w -> if (forward) -w / 6 else w / 4 } + fadeOut(tween(160)))
+            },
+            label = "settings",
+        ) { p ->
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding()
+                    .padding(PaddingValues(16.dp, 4.dp, 16.dp, 32.dp)),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                when (p) {
+                    SettingsPage.HOME -> HomePage(activity) { page = it }
+                    SettingsPage.ACCOUNT -> AccountPage()
+                    SettingsPage.CANARY -> CanaryPage(onOpenCanary, onSetUp = { page = SettingsPage.CANARY_SETUP }, onForgotten = { page = SettingsPage.HOME })
+                    SettingsPage.CANARY_SETUP -> CanarySetupFlow(activity, onOpenCanary, onDone = { page = SettingsPage.CANARY })
+                    SettingsPage.DONGLE -> DonglePage(activity)
+                    SettingsPage.DRIVING -> DrivingPage(activity)
+                    SettingsPage.ODOMETER -> OdometerPage()
+                    SettingsPage.PERMISSIONS -> PermissionsPage(activity)
+                    SettingsPage.ADVANCED -> AdvancedPage()
+                }
+            }
         }
     }
 }
 
-// ------------------------------------------------------------------- Server
+// ------------------------------------------------------------------- home
 
 @Composable
-private fun ServerSection(store: Settings, trips: TripStore) {
+private fun HomePage(activity: MainActivity, open: (SettingsPage) -> Unit) {
     val ctx = LocalContext.current
+    val store = Settings.get(ctx)
+    val s by store.flow.collectAsStateWithLifecycle()
+    val garage = Garage.get(ctx)
+    val data by garage.flow.collectAsStateWithLifecycle()
+    val last by garage.lastSync.collectAsStateWithLifecycle()
+    val error by garage.lastError.collectAsStateWithLifecycle()
+    val outbox by Outbox.get(ctx).items.collectAsStateWithLifecycle()
+    val link by CanaryLinkService.state.collectAsStateWithLifecycle()
+    val perms by activity.permissionsGranted
+    val now = rememberNow()
+
+    // What needs doing, first and only when it does
+    val refused = outbox.count { it.error != null }
+    if (!perms) Notice("Glovebox can't reach the dongle or CANary without the Nearby devices permission.", Modifier.clickable { activity.requestPermissions() },
+        Icons.Outlined.ReportProblem, DueStatus.URGENT)
+    if (refused > 0) Notice("Glovebox refused $refused record${if (refused == 1) "" else "s"} from this phone. Tap to see why.",
+        Modifier.clickable { open(SettingsPage.ACCOUNT) }, Icons.Outlined.ErrorOutline, DueStatus.OVERDUE)
+
+    // The account, as one card
+    GbCard(Modifier.fillMaxWidth(), onClick = { open(SettingsPage.ACCOUNT) }) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            BrandMark(Modifier.width(46.dp))
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(s.accountName.ifBlank { "Glovebox" }, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(s.baseUrl.removePrefix("https://").removePrefix("http://"), style = MaterialTheme.typography.bodySmall, color = gb.text2,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+                    StatusDot(if (error != null) Tone.BAD else if (outbox.isNotEmpty()) Tone.BUSY else Tone.GOOD, 8)
+                    Spacer(Modifier.width(6.dp))
+                    Text(when {
+                        error != null -> "Sync failed"
+                        outbox.isNotEmpty() -> "${outbox.size} waiting to send"
+                        else -> "Synced ${relativeTime(last, now)}"
+                    }, style = MaterialTheme.typography.bodySmall, color = gb.text2)
+                }
+            }
+            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = gb.text3)
+        }
+    }
+
+    SettingsGroup("This phone") {
+        VehicleRow(s, data)
+        if (data.canaryOnServer || s.canaryMac != null) {
+            RowLine()
+            val (text, tone) = canaryStatus(s, link)
+            NavRow(Icons.Outlined.MonitorHeart, "CANary", text, tone) {
+                open(if (s.canaryMac == null) SettingsPage.CANARY_SETUP else SettingsPage.CANARY)
+            }
+        }
+        RowLine()
+        NavRow(Icons.Outlined.Sensors, "OBD dongle", s.dongleName?.let { n -> n + (s.odoSource?.let { " · ${sourceName(it)}" } ?: "") } ?: "Not paired",
+            if (s.dongleMac != null) Tone.GOOD else Tone.IDLE) { open(SettingsPage.DONGLE) }
+    }
+
+    SettingsGroup("Driving") {
+        val cars = s.carBtMacs.size
+        NavRow(Icons.Outlined.Route, "Trip detection",
+            (if (cars == 0) "Any car audio" else "$cars car Bluetooth device${if (cars == 1) "" else "s"}") + if (s.useAndroidAuto) " · Android Auto" else "") {
+            open(SettingsPage.DRIVING)
+        }
+        RowLine()
+        NavRow(Icons.Outlined.Speed, "Odometer records",
+            (if (s.uploadUnit == UploadUnit.MILES) "Miles" else "Kilometres") + (if (s.offset != 0) " · offset ${if (s.offset > 0) "+" else ""}${s.offset}" else "") +
+                if (s.wifiOnly) " · Wi-Fi only" else "") { open(SettingsPage.ODOMETER) }
+    }
+
+    SettingsGroup("App") {
+        SwitchSettingRow(Icons.Outlined.OfflinePin, "Keep documents on the phone", "Otherwise each one downloads the first time you open it", s.offlineDocs) { v ->
+            store.update { putBoolean("offlineDocs", v) }
+            if (v) SyncWorker.now(ctx)
+        }
+        RowLine()
+        val allowed = perms && notificationsAllowed(ctx) && backgroundAllowed(ctx)
+        NavRow(Icons.Outlined.VerifiedUser, "Permissions", if (allowed) "All set" else "Needs attention", if (allowed) Tone.GOOD else Tone.BUSY) {
+            open(SettingsPage.PERMISSIONS)
+        }
+        RowLine()
+        NavRow(Icons.Outlined.Tune, "Advanced", "Ignition voltage, dongle name filter") { open(SettingsPage.ADVANCED) }
+    }
+
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Hint("Glovebox ${BuildConfig.VERSION_NAME}" + (data.serverVersion.takeIf { it.isNotBlank() }?.let { " · server $it" } ?: ""))
+        Hint("github.com/au12/glovebox", Modifier.clickable {
+            ctx.startActivity(Intent(Intent.ACTION_VIEW, "https://github.com/au12/glovebox".toUri()))
+        }.padding(4.dp))
+    }
+}
+
+/** "This phone's car": the car the dongle and CANary belong to. A menu straight from the row. */
+@Composable
+private fun VehicleRow(s: SettingsSnapshot, data: GarageData) {
+    val ctx = LocalContext.current
+    var open by remember { mutableStateOf(false) }
+    Box {
+        NavRow(Icons.Outlined.DirectionsCar, "This phone's car",
+            s.vehicleName.ifBlank { if (data.vehicles.isEmpty()) "Sync first" else "Choose the car you drive" },
+            if (s.vehicleId > 0) null else Tone.BUSY, chevron = false) { if (data.vehicles.isNotEmpty()) open = true }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            data.vehicles.forEach { v ->
+                DropdownMenuItem(text = { Text(v.name + (v.plate.takeIf { p -> p.isNotBlank() }?.let { p -> " ($p)" } ?: "")) }, onClick = {
+                    open = false
+                    chooseVehicle(ctx, v.id, v.name, v.odometerUnit)
+                })
+            }
+        }
+    }
+}
+
+/** Makes [id] this phone's car: odometer readings and CANary go to it. */
+fun chooseVehicle(ctx: android.content.Context, id: Int, name: String, unit: String) {
+    val store = Settings.get(ctx)
+    if (store.current.vehicleId != id) TripStore.get(ctx).resetUploadBaseline()
+    store.update {
+        putInt("vehicleId", id)
+        putString("vehicleName", name)
+        putString("uploadUnit", if (unit == "km") UploadUnit.KILOMETERS.name else UploadUnit.MILES.name)
+    }
+    PhoneCanary.configure(ctx)
+}
+
+fun canaryStatus(s: SettingsSnapshot, link: LinkState): Pair<String, Tone> = when {
+    s.canaryMac == null -> "Set up" to Tone.IDLE
+    link is LinkState.Ready -> "Connected" to Tone.GOOD
+    link == LinkState.Connecting -> "Connecting" to Tone.BUSY
+    link == LinkState.Pairing -> "Signing in" to Tone.BUSY
+    link is LinkState.Refused -> "Needs its code" to Tone.BAD
+    link is LinkState.Failed -> "Connects in the car" to Tone.IDLE
+    else -> "Connects in the car" to Tone.IDLE
+}
+
+// ------------------------------------------------------------------- account
+
+@Composable
+private fun AccountPage() {
+    val ctx = LocalContext.current
+    val store = Settings.get(ctx)
     val s by store.flow.collectAsStateWithLifecycle()
     val garage = Garage.get(ctx)
     val data by garage.flow.collectAsStateWithLifecycle()
@@ -123,71 +304,46 @@ private fun ServerSection(store: Settings, trips: TripStore) {
     val now = rememberNow()
     var confirmSignOut by remember { mutableStateOf(false) }
 
-    Section("Glovebox", icon = Icons.Outlined.CloudUpload, subtitle = s.baseUrl.removePrefix("https://")) {
-        StatusRow(Icons.Outlined.CheckCircle, "Signed in", s.accountName.ifBlank { "with a token" })
-        StatusRow(Icons.Outlined.CloudUpload, "Last synced", relativeTime(last, now), if (error != null) Tone.BAD else Tone.GOOD)
-        if (error != null) Hint(error!!)
-        if (data.serverVersion.isNotBlank()) Hint("Server Glovebox ${data.serverVersion}")
-        if (outbox.isNotEmpty()) {
-            Hint("${outbox.size} record${if (outbox.size == 1) "" else "s"} saved on the phone, waiting to be sent:")
-            outbox.forEach { item ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(item.summary + (item.error?.let { " · refused: $it" } ?: ""), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                    if (item.error != null) OutlinedButton(onClick = { Outbox.get(ctx).discard(item.id) }) { Text("Discard") }
+    SettingsGroup(null) {
+        InfoRow("Server", s.baseUrl.removePrefix("https://").removePrefix("http://"))
+        RowLine()
+        InfoRow("Signed in as", s.accountName.ifBlank { "a token" })
+        RowLine()
+        InfoRow("Last synced", relativeTime(last, now), if (error != null) Tone.BAD else Tone.GOOD)
+        if (data.serverVersion.isNotBlank()) {
+            RowLine()
+            InfoRow("Server version", "Glovebox ${data.serverVersion}")
+        }
+    }
+    if (error != null) Notice(error!!, icon = Icons.Outlined.CloudOff, tone = DueStatus.OVERDUE)
+    if (outbox.isNotEmpty()) {
+        SettingsGroup("Waiting to send") {
+            outbox.forEachIndexed { i, item ->
+                if (i > 0) RowLine()
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(item.summary, style = MaterialTheme.typography.bodyMedium)
+                        if (item.error != null) Text("Refused: ${item.error}", style = MaterialTheme.typography.bodySmall, color = gb.redText)
+                    }
+                    if (item.error != null) TextButton(onClick = { Outbox.get(ctx).discard(item.id) }) { Text("Discard") }
                 }
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Keep all documents on the phone", modifier = Modifier.weight(1f))
-            Switch(s.offlineDocs, { v -> store.update { putBoolean("offlineDocs", v) }; if (v) SyncWorker.now(ctx) })
-        }
-        Hint("Otherwise a document is downloaded the first time you open it.")
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            FilledTonalButton(onClick = { SyncWorker.now(ctx) }) { Text("Sync now") }
-            OutlinedButton(onClick = { confirmSignOut = true }) { Text("Sign out") }
-        }
-        HorizontalDivider()
-        Text("This phone's car", style = MaterialTheme.typography.titleSmall)
-        Hint("The car the OBD dongle is plugged into. Odometer readings from the drive go to it.")
-        SelectField(
-            label = "Vehicle",
-            value = s.vehicleName,
-            placeholder = if (data.vehicles.isEmpty()) "Sync first" else "Choose…",
-            options = data.vehicles,
-            optionLabel = { it.name + (it.plate.takeIf { p -> p.isNotBlank() }?.let { p -> " ($p)" } ?: "") },
-            enabled = data.vehicles.isNotEmpty(),
-        ) { v ->
-            if (store.current.vehicleId != v.id) trips.resetUploadBaseline()
-            store.update {
-                putInt("vehicleId", v.id)
-                putString("vehicleName", v.name)
-                putString("uploadUnit", if (v.odometerUnit == "km") UploadUnit.KILOMETERS.name else UploadUnit.MILES.name)
-            }
-            com.au12.glovebox.canary.PhoneCanary.configure(ctx)
-        }
-        if (data.canaryOnServer) {
-            HorizontalDivider()
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Run CANary's checks on the phone", modifier = Modifier.weight(1f))
-                Switch(s.phoneCanary, { v ->
-                    store.update { putBoolean("phoneCanary", v) }
-                    com.au12.glovebox.canary.PhoneCanary.configure(ctx)
-                }, enabled = s.vehicleId > 0)
-            }
-            Hint("During a drive the dongle also reads the engine for CANary's checks, records the drive and sends it to " +
-                "Glovebox afterwards, like a WiCAN Pro. It only reads from the car. A Bluetooth OBD dongle is much slower " +
-                "than a WiCAN Pro, so it covers fewer readings, less often. Untested on a car so far.")
-        }
     }
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        InkButton("Sync now", Modifier.weight(1f), icon = Icons.Outlined.Sync) { SyncWorker.now(ctx) }
+        QuietButton("Sign out", Modifier.weight(1f)) { confirmSignOut = true }
+    }
+    Hint("To sign this phone out from elsewhere, delete its key (\"Glovebox app · …\") under Settings > API keys on the web.")
     if (confirmSignOut) {
-        androidx.compose.material3.AlertDialog(
+        AlertDialog(
             onDismissRequest = { confirmSignOut = false },
             title = { Text("Sign out of Glovebox?") },
             text = { Text("The phone's copy of your garage and documents is deleted" +
                 (if (outbox.isNotEmpty()) ", and ${outbox.size} unsent record${if (outbox.size == 1) " is" else "s are"} lost." else ".") +
-                " The dongle stays paired.") },
+                " The dongle and CANary stay paired.") },
             confirmButton = {
-                androidx.compose.material3.TextButton(onClick = {
+                TextButton(onClick = {
                     confirmSignOut = false
                     scope.launch {
                         withContext(Dispatchers.IO) { runCatching { GloveboxClient(store.current).signOut() } }
@@ -201,121 +357,72 @@ private fun ServerSection(store: Settings, trips: TripStore) {
                     }
                 }) { Text("Sign out") }
             },
-            dismissButton = { androidx.compose.material3.TextButton(onClick = { confirmSignOut = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text("Cancel") } },
         )
     }
 }
 
-private sealed interface TestState {
-    data object Idle : TestState
-    data object Running : TestState
-    data class Ok(val msg: String) : TestState
-    data class Failed(val msg: String) : TestState
-}
+// ------------------------------------------------------------------- dongle
 
 @Composable
-private fun ResultLabel(text: String, ok: Boolean) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(if (ok) Icons.Outlined.CheckCircle else Icons.Outlined.ErrorOutline, null,
-            tint = if (ok) toneColor(Tone.GOOD) else MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(6.dp))
-        Text(text, style = MaterialTheme.typography.bodySmall, maxLines = 2)
-    }
-}
-
-// ------------------------------------------------------------------- CANary device
-
-@Composable
-private fun CanaryDeviceSection(activity: MainActivity, perms: Boolean) {
-    val ctx = LocalContext.current
-    val s by Settings.get(ctx).flow.collectAsStateWithLifecycle()
-    val garage by com.au12.glovebox.data.Garage.get(ctx).flow.collectAsStateWithLifecycle()
-    val device = garage.vehicle(s.vehicleId)?.canaryDevice
-    // Shown whenever the server has CANary on, not only once Glovebox knows the device: a device that
-    // has never checked in over Wi-Fi pairs with the code from its Device page. Hidden on servers
-    // without CANary, to keep Settings short.
-    if (s.canaryMac == null && device == null && !garage.canaryOnServer) return
-    val state by com.au12.glovebox.service.CanaryLinkService.state.collectAsStateWithLifecycle()
-    var code by remember { mutableStateOf("") }
-    Section("CANary in the car", icon = Icons.Outlined.Bluetooth, subtitle = "A WiCAN Pro running CANary 0.3.0 or later") {
-        if (s.canaryMac == null) {
-            Hint("Connects to ${device?.name?.ifBlank { null } ?: "the car's CANary"} over Bluetooth while you're in the car: " +
-                "its live readings and codes in the app, and its drives sent to Glovebox through the phone when it has no Wi-Fi. " +
-                "Switch the ignition on, then look for it." +
-                if (device?.linkCode != null) " The pairing code comes from Glovebox." else " You'll need the 6-digit code from CANary's Device page.")
-            if (device?.linkCode == null) {
-                OutlinedTextField(code, { v -> code = v.filter(Char::isDigit).take(6) }, label = { Text("Pairing code") }, singleLine = true,
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword))
-            }
-            Button(enabled = perms && (device?.linkCode != null || code.length == 6),
-                onClick = { activity.canaryPairing.start(code.takeIf { it.length == 6 }) }) { Text("Look for CANary") }
-            if (!perms) Hint("Needs the Nearby devices permission first.")
-        } else {
-            val (label, tone) = when (val st = state) {
-                is com.au12.glovebox.canary.LinkState.Ready -> "Connected" to Tone.GOOD
-                com.au12.glovebox.canary.LinkState.Connecting -> "Connecting" to Tone.BUSY
-                com.au12.glovebox.canary.LinkState.Pairing -> "Signing in" to Tone.BUSY
-                is com.au12.glovebox.canary.LinkState.Refused -> st.reason to Tone.BAD
-                is com.au12.glovebox.canary.LinkState.Failed -> st.reason to Tone.IDLE
-                com.au12.glovebox.canary.LinkState.Off -> "Connects in the car" to Tone.IDLE
-            }
-            StatusRow(Icons.Outlined.Bluetooth, s.canaryName ?: "CANary", label, tone)
-            if (state is com.au12.glovebox.canary.LinkState.Refused) {
-                OutlinedTextField(code, { v -> code = v.filter(Char::isDigit).take(6) }, label = { Text("Pairing code") }, singleLine = true,
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword))
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { CanaryPairing.retry(ctx, code.takeIf { it.length == 6 }) }) { Text("Connect now") }
-                OutlinedButton(onClick = { CanaryPairing.forget(ctx) }) { Text("Forget") }
-            }
-        }
-    }
-}
-
-// ------------------------------------------------------------------- Dongle
-
-@Composable
-private fun DongleSection(activity: MainActivity, perms: Boolean) {
+private fun DonglePage(activity: MainActivity) {
     val ctx = LocalContext.current
     val store = Settings.get(ctx)
     val s by store.flow.collectAsStateWithLifecycle()
-    Section("OBD dongle", icon = Icons.Outlined.Sensors, subtitle = "Veepeak OBDCheck BLE in the driver's footwell") {
-        if (s.dongleMac == null) {
-            Hint("Plug the dongle in and switch the ignition on, then pair. Don't pair it in Android's " +
-                "Bluetooth settings - Glovebox talks to it over Bluetooth LE directly.")
-            Button(enabled = perms, onClick = { activity.pairing.start() }) { Text("Pair dongle") }
-            if (!perms) Hint("Needs the Nearby devices permission first.")
-        } else {
-            val associated = remember(s.dongleMac) { DonglePairing.isAssociated(ctx, s.dongleMac) }
-            StatusRow(Icons.Outlined.Bluetooth, s.dongleName ?: "OBD dongle", s.dongleMac!!,
-                if (associated) Tone.GOOD else Tone.BAD)
-            if (!associated) Hint("The system pairing is missing - unpair and pair again.")
-            StatusRow(Icons.Outlined.Speed, "Odometer source",
-                s.odoSource?.let(::sourceName) ?: "Detected on first read")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { DonglePairing.unpair(ctx) }) { Text("Unpair") }
-                OutlinedButton(onClick = {
-                    store.update { remove("odoSource"); remove("bmwVariableDlc") }
-                    EventLog.log("Odometer source reset; will auto-detect on next read")
-                }) { Text("Re-detect source") }
+    val data by Garage.get(ctx).flow.collectAsStateWithLifecycle()
+    val perms by activity.permissionsGranted
+    if (s.dongleMac == null) {
+        SetupCard(Icons.Outlined.Sensors, "Pair an OBD dongle",
+            "A Bluetooth LE OBD dongle (like the Veepeak OBDCheck BLE) reads the odometer on every drive. Plug it in, switch the ignition on, then pair. " +
+                "Don't pair it in Android's Bluetooth settings: Glovebox talks to it directly.") {
+            InkButton("Pair dongle", Modifier.fillMaxWidth(), icon = Icons.Outlined.Bluetooth, enabled = perms) { activity.pairing.start() }
+            if (!perms) PermissionHint(activity)
+        }
+    } else {
+        val associated = remember(s.dongleMac) { DonglePairing.isAssociated(ctx, s.dongleMac) }
+        SettingsGroup(null) {
+            InfoRow(s.dongleName ?: "OBD dongle", s.dongleMac!!, if (associated) Tone.GOOD else Tone.BAD)
+            RowLine()
+            InfoRow("Odometer from", s.odoSource?.let(::sourceName) ?: "Found on the first read")
+        }
+        if (!associated) Notice("Android has lost the pairing. Unpair and pair again.", icon = Icons.Outlined.ReportProblem, tone = DueStatus.URGENT)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            QuietButton("Find the odometer again", Modifier.weight(1f)) {
+                store.update { remove("odoSource"); remove("bmwVariableDlc") }
+                EventLog.log("Odometer source reset; will auto-detect on next read")
+            }
+            QuietButton("Unpair", Modifier.weight(0.6f)) { DonglePairing.unpair(ctx) }
+        }
+    }
+    if (data.canaryOnServer) {
+        SettingsGroup("CANary with this dongle") {
+            SwitchSettingRow(Icons.Outlined.MonitorHeart, "Run CANary's checks on the phone",
+                "Untested in a car so far", s.phoneCanary, enabled = s.vehicleId > 0) { v ->
+                store.update { putBoolean("phoneCanary", v) }
+                PhoneCanary.configure(ctx)
             }
         }
+        Hint("Without a WiCAN Pro, the dongle can also read the engine during a drive for CANary's checks, record the drive and send it to " +
+            "Glovebox afterwards. It only reads from the car, and it is much slower than a WiCAN Pro, so it covers fewer readings, less often.")
     }
 }
 
-// ------------------------------------------------------------------- Trip detection
+// ------------------------------------------------------------------- trip detection
 
 @Composable
-private fun TripDetectionSection(store: Settings, perms: Boolean) {
+private fun DrivingPage(activity: MainActivity) {
+    val ctx = LocalContext.current
+    val store = Settings.get(ctx)
     val s by store.flow.collectAsStateWithLifecycle()
-    Section("Trip detection", icon = Icons.Outlined.Route, subtitle = "How the app knows you're driving") {
-        Text("Car Bluetooth", style = MaterialTheme.typography.labelLarge)
-        Hint("Glovebox only connects to the dongle after your phone joins one of these (your wireless " +
-            "Android Auto adapter or head unit), and lets go when it disconnects. With none ticked, any " +
-            "device that reports itself as car audio counts.")
+    val perms by activity.permissionsGranted
+    Hint("Glovebox only connects to the dongle and CANary once your phone joins the car, and lets go when it leaves. " +
+        "At home it doesn't scan or hold anything.")
+    SettingsGroup("The car's Bluetooth") {
         BondedDevicePicker(s.carBtMacs, perms) { macs -> store.update { putStringSet("carBtMacs", macs) } }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        SwitchRow("Android Auto", "Treat projecting to the car as a trip signal", s.useAndroidAuto) {
+    }
+    Hint("Tick your head unit or wireless Android Auto adapter. With none ticked, anything that says it is car audio counts.")
+    SettingsGroup("Also") {
+        SwitchSettingRow(Icons.Outlined.Route, "Android Auto", "Projecting to the car counts as a drive", s.useAndroidAuto) {
             store.update { putBoolean("useAndroidAuto", it) }
         }
     }
@@ -333,119 +440,210 @@ private fun BondedDevicePicker(selected: Set<String>, permitted: Boolean, onChan
         }.getOrDefault(emptyList())
     }
     if (devices.isEmpty()) {
-        Hint(if (permitted) "No paired Bluetooth devices." else "Grant the Nearby devices permission to list devices.")
+        Hint(if (permitted) "No paired Bluetooth devices." else "Allow Nearby devices to list them.", Modifier.padding(16.dp))
         return
     }
-    Column {
-        devices.forEach { (name, mac) ->
-            val checked = mac in selected
-            Row(
-                Modifier.fillMaxWidth().clickable { onChange(if (checked) selected - mac else selected + mac) }
-                    .padding(vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Checkbox(checked = checked, onCheckedChange = { on -> onChange(if (on) selected + mac else selected - mac) })
-                Column(Modifier.weight(1f)) {
-                    Text(name, style = MaterialTheme.typography.bodyMedium)
-                    Text(mac, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+    devices.forEachIndexed { i, (name, mac) ->
+        if (i > 0) RowLine()
+        val checked = mac in selected
+        Row(
+            Modifier.fillMaxWidth().clickable { onChange(if (checked) selected - mac else selected + mac) }
+                .padding(start = 6.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Checkbox(checked = checked, onCheckedChange = { on -> onChange(if (on) selected + mac else selected - mac) })
+            Column(Modifier.weight(1f)) {
+                Text(name, style = MaterialTheme.typography.bodyMedium)
+                Text(mac, style = MaterialTheme.typography.bodySmall, color = gb.text3)
             }
         }
     }
 }
 
-// ------------------------------------------------------------------- Odometer
+// ------------------------------------------------------------------- odometer
 
 @Composable
-private fun OdometerSection(store: Settings, trips: TripStore) {
+private fun OdometerPage() {
+    val ctx = LocalContext.current
+    val store = Settings.get(ctx)
+    val trips = TripStore.get(ctx)
     val s by store.flow.collectAsStateWithLifecycle()
-    Section("Odometer records", icon = Icons.Outlined.Speed, subtitle = "What gets written to LubeLogger") {
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            UploadUnit.entries.forEachIndexed { i, u ->
-                SegmentedButton(
-                    selected = s.uploadUnit == u,
-                    onClick = { store.update { putString("uploadUnit", u.name) }; trips.resetUploadBaseline() },
-                    shape = SegmentedButtonDefaults.itemShape(i, UploadUnit.entries.size),
-                ) { Text(if (u == UploadUnit.MILES) "Miles" else "Kilometres") }
-            }
+    Hint("After each drive the dongle's odometer reading is written to the car in Glovebox as an odometer record.")
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        UploadUnit.entries.forEachIndexed { i, u ->
+            SegmentedButton(
+                selected = s.uploadUnit == u,
+                onClick = { store.update { putString("uploadUnit", u.name) }; trips.resetUploadBaseline() },
+                shape = SegmentedButtonDefaults.itemShape(i, UploadUnit.entries.size),
+            ) { Text(if (u == UploadUnit.MILES) "Miles" else "Kilometres") }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            IntField("Offset", s.offset, "± to match the dash", Modifier.weight(1f)) {
-                store.update { putInt("offset", it) }; trips.resetUploadBaseline()
-            }
-            IntField("Min. change", s.minDelta, "Skip smaller trips", Modifier.weight(1f)) {
-                store.update { putInt("minDelta", it.coerceAtLeast(0)) }
-            }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        IntField("Offset", s.offset, "± to match the dash", Modifier.weight(1f)) {
+            store.update { putInt("offset", it) }; trips.resetUploadBaseline()
         }
-        OutlinedTextField(value = s.notes, onValueChange = { v -> store.update { putString("notes", v) } },
-            label = { Text("Notes") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(value = s.tag, onValueChange = { v -> store.update { putString("tag", v.trim()) } },
-            label = { Text("Tag") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-            supportingText = { Text("Lets you filter the app's records in Glovebox") })
-        SwitchRow("Upload on Wi-Fi only", "Otherwise mobile data is used after a trip", s.wifiOnly) {
+        IntField("Smallest change", s.minDelta, "Shorter drives are skipped", Modifier.weight(1f)) {
+            store.update { putInt("minDelta", it.coerceAtLeast(0)) }
+        }
+    }
+    OutlinedTextField(value = s.notes, onValueChange = { v -> store.update { putString("notes", v) } },
+        label = { Text("Notes on each record") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+    OutlinedTextField(value = s.tag, onValueChange = { v -> store.update { putString("tag", v.trim()) } },
+        label = { Text("Tag") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+        supportingText = { Text("Lets you filter these records in Glovebox") })
+    SettingsGroup(null) {
+        SwitchSettingRow(Icons.Outlined.CloudDone, "Send on Wi-Fi only", "Otherwise mobile data is used after a drive", s.wifiOnly) {
             store.update { putBoolean("wifiOnly", it) }
         }
     }
 }
 
-// ------------------------------------------------------------------- Advanced
+// ------------------------------------------------------------------- permissions
 
 @Composable
-private fun AdvancedSection(activity: MainActivity, store: Settings, perms: Boolean) {
+private fun PermissionsPage(activity: MainActivity) {
     val ctx = LocalContext.current
-    val s by store.flow.collectAsStateWithLifecycle()
-    var open by rememberSaveable { mutableStateOf(false) }
-    Section("Advanced", icon = Icons.Outlined.Tune, trailing = {
-        IconButton(onClick = { open = !open }) {
-            Icon(if (open) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, if (open) "Collapse" else "Expand")
+    val perms by activity.permissionsGranted
+    val background = backgroundAllowed(ctx)
+    val notifications = notificationsAllowed(ctx)
+    SettingsGroup(null) {
+        ActionRow(Icons.Outlined.Bluetooth, "Nearby devices", "To reach the dongle and CANary", perms, "Allow") { activity.requestPermissions() }
+        RowLine()
+        ActionRow(Icons.Outlined.NotificationsNone, "Notifications", "Drive summaries and critical alerts", notifications, "Allow") {
+            if (Build.VERSION.SDK_INT >= 33 && !notifications) activity.requestPermissions()
+            else ctx.startActivity(Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(AndroidSettings.EXTRA_APP_PACKAGE, ctx.packageName))
         }
-    }) {
-        AnimatedVisibility(open) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Ignition voltage: %.1f V".format(s.voltageThreshold), style = MaterialTheme.typography.labelLarge)
-                Slider(
-                    value = s.voltageThreshold, valueRange = 12.8f..14.0f, steps = 11,
-                    onValueChange = { v -> store.update { putFloat("voltageThreshold", (v * 10).toInt() / 10f) } },
-                )
-                Hint("Without Android Auto or car Bluetooth, a jump above this (alternator charging) triggers one check of the car.")
-                OutlinedTextField(
-                    value = s.dongleNamePattern,
-                    onValueChange = { v -> store.update { putString("dongleNamePattern", v) } },
-                    label = { Text("Dongle name filter (regex)") }, singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                val ignoring = ctx.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName)
-                StatusRow(Icons.Outlined.CheckCircle, "Background use", if (ignoring) "Unrestricted" else "Optimised",
-                    if (ignoring) Tone.GOOD else Tone.BUSY)
-                if (!ignoring) {
-                    FilledTonalButton(onClick = {
-                        @SuppressLint("BatteryLife")
-                        val i = Intent(AndroidSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                            "package:${ctx.packageName}".toUri())
-                        ctx.startActivity(i)
-                    }) { Text("Allow background use") }
-                }
-                StatusRow(Icons.Outlined.Bluetooth, "Nearby devices", if (perms) "Granted" else "Not granted",
-                    if (perms) Tone.GOOD else Tone.BAD)
-                if (!perms) Button(onClick = { activity.requestPermissions() }) { Text("Grant permission") }
-            }
+        RowLine()
+        ActionRow(Icons.Outlined.BatteryChargingFull, "Background use", "So a drive is caught with the screen off", background, "Allow") {
+            @SuppressLint("BatteryLife")
+            val i = Intent(AndroidSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, "package:${ctx.packageName}".toUri())
+            ctx.startActivity(i)
         }
-        if (!open) Hint("Ignition voltage, dongle name filter, background permissions")
     }
 }
 
-// ------------------------------------------------------------------- shared bits
+private fun notificationsAllowed(ctx: android.content.Context) = Build.VERSION.SDK_INT < 33 ||
+    ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+private fun backgroundAllowed(ctx: android.content.Context) =
+    ctx.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName)
+
+// ------------------------------------------------------------------- advanced
 
 @Composable
-private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable { onChange(!checked) }, verticalAlignment = Alignment.CenterVertically) {
+private fun AdvancedPage() {
+    val ctx = LocalContext.current
+    val store = Settings.get(ctx)
+    val s by store.flow.collectAsStateWithLifecycle()
+    Text("Ignition voltage: %.1f V".format(s.voltageThreshold), style = MaterialTheme.typography.titleSmall)
+    Slider(
+        value = s.voltageThreshold, valueRange = 12.8f..14.0f, steps = 11,
+        onValueChange = { v -> store.update { putFloat("voltageThreshold", (v * 10).toInt() / 10f) } },
+    )
+    Hint("Without Android Auto or car Bluetooth, a jump above this (the alternator charging) starts one check of the car.")
+    OutlinedTextField(
+        value = s.dongleNamePattern,
+        onValueChange = { v -> store.update { putString("dongleNamePattern", v) } },
+        label = { Text("Dongle name filter (regex)") }, singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+        supportingText = { Text("Which Bluetooth names count as an OBD dongle when pairing") },
+    )
+}
+
+// ------------------------------------------------------------------- shared rows
+
+/** A labelled card of rows, with hairlines between them. */
+@Composable
+fun SettingsGroup(label: String?, content: @Composable ColumnScope.() -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (label != null) Text(label.uppercase(), style = MaterialTheme.typography.labelMedium, color = gb.text3, modifier = Modifier.padding(start = 4.dp))
+        GbCard(Modifier.fillMaxWidth()) { Column(content = content) }
+    }
+}
+
+/** Icon · title, with where it stands underneath · › */
+@Composable
+fun NavRow(icon: ImageVector, title: String, value: String? = null, tone: Tone? = null, chevron: Boolean = true, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        IconChip(icon)
+        Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
-            Hint(subtitle)
+            if (value != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                if (tone != null) { StatusDot(tone, 7); Spacer(Modifier.width(6.dp)) }
+                Text(value, style = MaterialTheme.typography.bodySmall, color = gb.text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (chevron) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = gb.text3)
+        else Icon(Icons.Outlined.ArrowDropDown, null, tint = gb.text3)
+    }
+}
+
+@Composable
+fun SwitchSettingRow(icon: ImageVector, title: String, subtitle: String?, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(enabled = enabled) { onChange(!checked) }.heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        IconChip(icon)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = if (enabled) gb.text else gb.text3)
+            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = gb.text2)
         }
         Spacer(Modifier.width(12.dp))
-        Switch(checked = checked, onCheckedChange = onChange)
+        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
+    }
+}
+
+/** Label ............ ● value */
+@Composable
+fun InfoRow(label: String, value: String, tone: Tone? = null) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        if (tone != null) { StatusDot(tone, 8); Spacer(Modifier.width(8.dp)) }
+        Text(value, style = MaterialTheme.typography.bodyMedium, color = gb.text2, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1.4f, fill = false))
+    }
+}
+
+/** A permission or similar: what it's for, and either "Allowed" or a button to fix it. */
+@Composable
+private fun ActionRow(icon: ImageVector, title: String, subtitle: String, ok: Boolean, action: String, onAction: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconChip(icon)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = gb.text2)
+        }
+        if (ok) Row(verticalAlignment = Alignment.CenterVertically) {
+            StatusDot(Tone.GOOD, 8); Spacer(Modifier.width(6.dp))
+            Text("Allowed", style = MaterialTheme.typography.bodySmall, color = gb.text2)
+        } else TextButton(onClick = onAction) { Text(action) }
+    }
+}
+
+/** A card that explains one thing to set up, with its buttons under the text. */
+@Composable
+fun SetupCard(icon: ImageVector, title: String, text: String, content: @Composable ColumnScope.() -> Unit) {
+    GbCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconChip(icon, size = 40.dp)
+                Spacer(Modifier.width(14.dp))
+                Text(title, style = MaterialTheme.typography.titleMedium)
+            }
+            Text(text, style = MaterialTheme.typography.bodyMedium, color = gb.text2)
+            content()
+        }
+    }
+}
+
+@Composable
+fun PermissionHint(activity: MainActivity) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Hint("Needs the Nearby devices permission first.", Modifier.weight(1f))
+        TextButton(onClick = { activity.requestPermissions() }) { Text("Allow") }
     }
 }
 

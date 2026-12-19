@@ -302,6 +302,13 @@ def main():
         check("the web pages open only on this server", status == 400)
         status, page = srv.request("GET", "/api/app/web?to=/", headers=app)
         check("the web pages open inside the app", status == 200 and b"<html" in page.lower()[:2000])
+        status, setup = srv.json("POST", f"/api/app/canary/setup?vehicleId={vehicle}", body=b"{}", headers=dict(app, **{"Content-Type": "application/json"}))
+        check("a phone gets what a CANary device needs for a car (no key on a server without a login)",
+              status == 200 and setup and setup.get("ok") and setup.get("vehicleId") == vehicle and setup.get("apiKey") is None
+              and setup.get("odometerUnit") in ("mi", "km") and "Tiguan" in setup.get("vehicleName", ""), f"{status} {setup}")
+        status, _ = srv.json("POST", "/api/app/canary/setup?vehicleId=987654", body=b"{}", headers=dict(app, **{"Content-Type": "application/json"}))
+        check("setting up CANary for a car that isn't there is refused", status in (403, 404), str(status))
+        check("the sync says whether the server asks for a login", (sync or {}).get("server", {}).get("auth") is False, str((sync or {}).get("server")))
         print("Full app API")
         jh = dict(app, **{"Content-Type": "application/json"})
 

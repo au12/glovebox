@@ -182,6 +182,8 @@ final class CanaryLink: NSObject, ObservableObject {
         var reply = await ask(LinkCodec.signIn(key))
         let code = self.code ?? codeFromGarage()
         if reply?.ok != true, let code { reply = await ask(LinkCodec.pairWithCode(code, key: key)) }
+        // No code at all: a CANary that has never had a phone takes the first one without it, for a while after it starts.
+        if reply != nil, reply?.ok != true, code == nil { reply = await ask(LinkCodec.pairSetup(key)) }
         guard let reply else {
             state = .failed("CANary didn't answer the sign-in")
             return

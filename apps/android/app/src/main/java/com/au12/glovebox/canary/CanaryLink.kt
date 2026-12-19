@@ -198,6 +198,8 @@ class CanaryLink(private val context: Context, private val device: BluetoothDevi
         val key = Settings.get(context).canaryKey()
         var reply = ask(LinkCodec.signIn(key))
         if (reply?.ok != true && code != null) reply = ask(LinkCodec.pairWithCode(code, key))
+        // No code at all: a CANary that has never had a phone takes the first one without it, for a while after it starts.
+        if (reply?.ok != true && code == null && reply != null) reply = ask(LinkCodec.pairSetup(key))
         val result = when {
             reply == null -> LinkState.Failed("CANary didn't answer the sign-in")
             reply.ok -> LinkState.Ready(reply.deviceId, reply.name)

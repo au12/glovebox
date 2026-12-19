@@ -7,6 +7,8 @@ import Foundation
 struct GarageData {
     var version = ""
     var canaryOnServer = false
+    /// The server asks for a login, so a CANary device needs an API key to send it anything.
+    var serverAuth = false
     var serverVersion = ""
     /// The server's language tag and currency sign, for writing money the way the web pages do.
     var locale = ""
@@ -226,7 +228,7 @@ enum GarageParser {
             account = GAccount(known: true, name: str(a["name"]), permissions: Set(strings(a["permissions"])), sections: strings(a["sections"]), hideCosts: bool(a["hideCosts"]))
         }
         var seen = Set<Int>()
-        return GarageData(version: str(root["version"]), canaryOnServer: bool(server["canary"]), serverVersion: str(server["glovebox"]),
+        return GarageData(version: str(root["version"]), canaryOnServer: bool(server["canary"]), serverAuth: bool(server["auth"]), serverVersion: str(server["glovebox"]),
                           locale: str(server["locale"]), currency: str(server["currency"]), account: account,
                           vehicles: list(root["vehicles"]).map(vehicle).filter { seen.insert($0.id).inserted })
     }

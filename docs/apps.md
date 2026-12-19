@@ -38,8 +38,14 @@ dongle when you leave, no Wi-Fi or sound in the car, the trip notifications and 
 On top of that it has the **Garage** tab described above, and opens any other page of the web app,
 signed in. Records added offline wait on the phone, with their attachments, and go at the next sync.
 
-**CANary on the phone.** With **Run CANary's checks on the phone** switched on (Settings, under
-This phone's car; shown when CANary is on in Glovebox), the app runs CANary's own engine, the same C
+**Settings** is one short list: the account (tap for sync, sign-out and anything waiting to send),
+**This phone's car**, **CANary**, **OBD dongle**, **Trip detection**, **Odometer records**, keeping
+documents on the phone, **Permissions** and **Advanced**. Each row says where it stands and opens a
+page with the details. Anything that needs doing (a missing permission, records the server refused)
+shows at the top.
+
+**CANary on the phone.** With **Run CANary's checks on the phone** switched on (Settings > OBD dongle;
+shown when CANary is on in Glovebox), the app runs CANary's own engine, the same C
 code as the WiCAN Pro firmware, with the Bluetooth OBD dongle doing the talking. During a drive the
 dongle reads the engine between the odometer reads; the drive is recorded on the phone and sent to
 Glovebox afterwards like a WiCAN Pro's. It only reads from the car: the engine's read-only check runs
@@ -51,9 +57,14 @@ The engine is copied in from au12/CANary by `apps/android/tools/sync-canary.sh` 
 GPL-3.0, so an APK that contains it is GPL-3.0 as a whole.
 
 **CANary in the car over Bluetooth.** With a WiCAN Pro running CANary 0.3.0 or later, **Settings >
-CANary in the car** finds it and pairs. The pairing code comes from Glovebox (CANary sends it with
-every check-in over Wi-Fi, and Glovebox gives it only to people who can edit that car), or is typed in
-from CANary's **Device > Phone app** page. After that the app connects only while the phone is on the
+CANary** walks through setting it up, in the car with the ignition on: choose the car, find CANary,
+connect, and send drives to Glovebox. Connecting needs no code for the first phone on CANary 0.4 and
+later (within 15 minutes of CANary starting, while no phone is paired); otherwise the code comes from
+Glovebox (CANary sends it with every check-in, and Glovebox gives it only to people who can edit that
+car), or is typed in from CANary's **Device > Phone app** page. Once connected, the app gives CANary
+this server's address, the car and a key of its own (`POST /api/app/canary/setup`), sets its clock and
+asks it to check in, so nothing has to be typed into CANary's own page. CANary's home Wi-Fi can be
+added from the same page. After that the app connects only while the phone is on the
 car's Bluetooth or CANary's pages are open in the app, and lets go a few minutes after you leave, or
 as soon as CANary has finished sending its drive through the phone. Over the link:
 
@@ -106,8 +117,9 @@ an XcodeGen `project.yml`. It has the same native core as the Android app:
   opening the app and in the background when iOS allows.
 - **Sign-in** with a password, the QR code from **Link a phone** (camera), a tapped `glovebox://link`
   code, or an API key. The token is kept in the Keychain.
-- **CANary in the car over Bluetooth**, the same protocol and rules as on Android: pair from Settings
-  (the code comes from Glovebox, or is typed in), CANary's own pages in the **CANary** tab, its drives
+- **CANary in the car over Bluetooth**, the same protocol and rules as on Android: the same guided
+  setup under **Settings > CANary** (no code for the first phone on CANary 0.4+, else from Glovebox or
+  typed in; then the server address, car and key handed to CANary, and its home Wi-Fi), CANary's own pages in the **CANary** tab, its drives
   carried to Glovebox through the phone when it has no Wi-Fi (only to the server the phone is signed in
   to), and clearing trouble codes with the engine off after a confirmation, noted in the car's history.
   iOS keeps a pending connection to the paired CANary and makes it when CANary starts advertising,
@@ -146,6 +158,7 @@ All routes take the token in the `x-api-key` header.
 | `POST /api/app/signout` | Deletes the token it was called with. |
 | `GET /api/app/sync?version=` | Everything kept offline, in one reply: who is signed in and what the token may do (`account`), the server's language and currency, and the vehicles you can see (not sold), each with its photo, plate, odometer and the day of that reading, its usual pace, what's due in the web garage's order (soonest first, with the same status, gauge and heads-up as the web), notes, the documents on every kind of record, recent history, how many records of each kind, and the figures at a glance (fuel economy, costs). `version` changes whenever any of it does; pass the last one and an unchanged reply is just `{"version", "unchanged": true}`. |
 | `GET /api/app/canary?vehicleId=&week=` | A vehicle's CANary week as data: findings with their sentence, causes and what to check first; trouble codes with their meaning and stored conditions; the car's own tests; the device's last check-in, battery and service counters. 404 while CANary is off. |
+| `POST /api/app/canary/setup?vehicleId=` | What a CANary device needs to send this car's check-ins and drives here: `{"ok", "vehicleId", "vehicleName", "odometerUnit", "apiKey"}`. `apiKey` is a new key (View + Edit, named "CANary vehicle N" like the one the web page makes) on a server with a login, `null` without one. The app passes it to CANary over Bluetooth. Needs Edit on the car; 404 while CANary is off. From 0.7.1. |
 | `GET /api/app/guide` | The "What does this mean?" guide, with an ETag so an unchanged copy isn't downloaded again. |
 | `GET /api/app/web?to=/path` | Opens a page of the web app inside the app: sets the normal sign-in cookie for the token's user and redirects to the page. Only app tokens, only pages of this server. |
 

@@ -50,6 +50,9 @@ class GloveboxClient(baseUrl: String, private val token: String) {
 
     fun guide(): String = request("GET", "/api/app/guide")
 
+    /** What a CANary device needs to send this car's drives here (Glovebox 0.7.1+): the car, its unit and, on a server with a login, a new key. */
+    fun canarySetup(vehicleId: Int): String = request("POST", "/api/app/canary/setup?vehicleId=$vehicleId", "{}")
+
     /** The record kinds, their fields and the units in use (from Glovebox 0.6). */
     fun meta(): String = request("GET", "/api/app/meta")
 

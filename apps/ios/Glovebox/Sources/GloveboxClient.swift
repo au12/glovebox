@@ -47,6 +47,8 @@ struct GloveboxClient {
 
     func canary(vehicleId: Int) async throws -> Data { try await request("GET", "/api/app/canary?vehicleId=\(vehicleId)") }
     func guide() async throws -> Data { try await request("GET", "/api/app/guide") }
+    /// What a CANary device needs to send this car's drives here (Glovebox 0.7.1+): the car, its unit and, on a server with a login, a new key.
+    func canarySetup(vehicleId: Int) async throws -> Data { try await request("POST", "/api/app/canary/setup?vehicleId=\(vehicleId)", body: Data("{}".utf8)) }
 
     func meta() async throws -> Data { try await request("GET", "/api/app/meta") }
     func records(vehicleId: Int, kind: String) async throws -> Data { try await request("GET", "/api/app/vehicles/\(vehicleId)/records/\(enc(kind))") }

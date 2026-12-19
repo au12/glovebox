@@ -165,10 +165,10 @@ class ScreensTest {
 
     @Test fun activity() = shoot("activity", tab = "Activity")
 
-    @Test fun settings() = shoot("settings", tab = "Settings", waitFor = "Signed in")
+    @Test fun settings() = shoot("settings", tab = "Settings", waitFor = "This phone's car")
 
     @Test @Config(qualifiers = "+night")
-    fun settingsDark() = shoot("settings-dark", tab = "Settings", waitFor = "Signed in")
+    fun settingsDark() = shoot("settings-dark", tab = "Settings", waitFor = "This phone's car")
 
     private fun shoot(name: String, tab: String? = null, waitFor: String? = null, open: String? = null, tile: String? = null, then: String? = null) {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->

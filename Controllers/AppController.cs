@@ -620,6 +620,62 @@ namespace CarCareTracker.Controllers
             return Json(result);
         }
 
+        /// <summary>
+        /// Setting up a CANary device from the phone: what the device needs to send its check-ins and drives
+        /// to this server for one vehicle. The app passes it on to the device over Bluetooth, so nobody types
+        /// an address or a key into CANary's own page. A new API key (View + Edit, named like the one the web
+        /// page makes) comes with it when the server has a login; a server without one needs no key.
+        /// </summary>
+        [TypeFilter(typeof(APIKeyFilter), Arguments = new object[] { HouseholdPermission.Edit })]
+        [TypeFilter(typeof(CollaboratorFilter), Arguments = new object[] { false, true, HouseholdPermission.Edit })]
+        [HttpPost]
+        [Route("/api/app/canary/setup")]
+        public IActionResult CanarySetup(int vehicleId)
+        {
+            if (!_canary.Enabled)
+            {
+                Response.StatusCode = 404;
+                return Json(new { ok = false, error = "CANary is switched off on this server. An admin can switch it on in Settings > Server." });
+            }
+            var vehicle = _vehicles.GetVehicleById(vehicleId);
+            if (vehicle == null || vehicle.Id == default)
+            {
+                Response.StatusCode = 404;
+                return Json(new { ok = false, error = "That vehicle isn't in Glovebox." });
+            }
+            string? key = null;
+            if (_config.GetServerAuthEnabled())
+            {
+                if (UserId <= 0)
+                {
+                    Response.StatusCode = 403;
+                    return Json(new { ok = false, error = "Sign in to make a key for CANary." });
+                }
+                var existing = _keys.GetAPIKeyRecordsByUserId(UserId).Select(x => x.Name).ToHashSet();
+                string name = $"CANary vehicle {vehicleId}";
+                for (int n = 2; existing.Contains(name) && n < 100; n++)
+                {
+                    name = $"CANary vehicle {vehicleId} ({n})";
+                }
+                var result = _userLogic.CreateAPIKey(UserId, name, AppPermissions);
+                if (!result.Success)
+                {
+                    Response.StatusCode = 500;
+                    return Json(new { ok = false, error = "A key for CANary could not be made." });
+                }
+                using var doc = JsonDocument.Parse(JsonSerializer.Serialize(result.AdditionalData));
+                key = doc.RootElement.TryGetProperty("apiKey", out var k) ? k.GetString() : null;
+            }
+            return Json(new
+            {
+                ok = true,
+                vehicleId = vehicle.Id,
+                vehicleName = $"{vehicle.Year} {vehicle.Make} {vehicle.Model}".Trim(),
+                apiKey = key,
+                odometerUnit = _canaryLogic.OdometerUnit(vehicleId, User)
+            });
+        }
+
         /// <summary>The "What does this mean?" guide, for the app to keep offline. The ETag lets it skip unchanged copies.</summary>
         [HttpGet]
         [Route("/api/app/guide")]
