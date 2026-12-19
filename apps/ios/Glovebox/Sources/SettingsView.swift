@@ -72,7 +72,9 @@ struct SettingsView: View {
 
     @ViewBuilder private var canarySection: some View {
         let device = model.garage.vehicle(settings.vehicleId)?.canaryDevice
-        if settings.canaryPeripheral != nil || device != nil {
+        // Shown whenever the server has CANary on, not only once Glovebox knows the device: a device that
+        // has never checked in over Wi-Fi pairs with the code from its Device page.
+        if settings.canaryPeripheral != nil || device != nil || model.garage.canaryOnServer {
             Section {
                 if settings.canaryPeripheral == nil {
                     if device?.linkCode == nil {

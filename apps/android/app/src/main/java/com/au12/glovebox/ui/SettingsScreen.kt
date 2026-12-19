@@ -231,7 +231,10 @@ private fun CanaryDeviceSection(activity: MainActivity, perms: Boolean) {
     val s by Settings.get(ctx).flow.collectAsStateWithLifecycle()
     val garage by com.au12.glovebox.data.Garage.get(ctx).flow.collectAsStateWithLifecycle()
     val device = garage.vehicle(s.vehicleId)?.canaryDevice
-    if (s.canaryMac == null && device == null) return // nothing to pair with: keep Settings short
+    // Shown whenever the server has CANary on, not only once Glovebox knows the device: a device that
+    // has never checked in over Wi-Fi pairs with the code from its Device page. Hidden on servers
+    // without CANary, to keep Settings short.
+    if (s.canaryMac == null && device == null && !garage.canaryOnServer) return
     val state by com.au12.glovebox.service.CanaryLinkService.state.collectAsStateWithLifecycle()
     var code by remember { mutableStateOf("") }
     Section("CANary in the car", icon = Icons.Outlined.Bluetooth, subtitle = "A WiCAN Pro running CANary 0.3.0 or later") {

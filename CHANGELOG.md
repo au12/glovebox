@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Both apps: **Settings > CANary in the car** now shows whenever the server has CANary switched on. Before, it stayed hidden until the WiCAN had checked in to Glovebox over Wi-Fi at least once, so a device set up for Bluetooth first could never be paired. Without a check-in, pair with the 6-digit code from CANary's **Device > Phone app** page.
+
 ## v0.7.0 — 2026-12-18
 
 The phone apps grow up. They now look like Glovebox on the web, with your car's photo and the rolling drum odometer, and cover the same records: every kind can be listed, opened, added and changed, notes read as rich text, and documents open right in the app. What's due soonest now really comes first, on the phone and on the server.
