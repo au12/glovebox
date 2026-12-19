@@ -1,8 +1,38 @@
 # Changelog
 
-## Unreleased
+## v0.7.1 — 2026-12-19
 
-- Both apps: **Settings > CANary in the car** now shows whenever the server has CANary switched on. Before, it stayed hidden until the WiCAN had checked in to Glovebox over Wi-Fi at least once, so a device set up for Bluetooth first could never be paired. Without a check-in, pair with the 6-digit code from CANary's **Device > Phone app** page.
+Settings on both phones is easier to find your way around, and setting CANary up is a few guided
+steps in the car instead of a trip through its own web page.
+
+```
+ghcr.io/au12/glovebox:0.7.1
+```
+
+The Android app is `Glovebox-0.7.1.apk` below; the iPhone app is in TestFlight. For code-free
+pairing, update the WiCAN Pro to [CANary 0.4.0](https://github.com/au12/CANary/releases) first. The
+apps were built and tested in CI, not tried on a phone or in a car.
+
+### Changed
+- **Settings, redone on both phones.** One short list: the account, this phone's car, CANary, the OBD
+  dongle, trip detection, odometer records, documents, permissions and advanced. Each row says where it
+  stands (connected, not paired, needs attention) and opens a page with the details. Anything that
+  needs doing, like a missing permission or records the server refused, shows at the top.
+
+### Added
+- **Guided CANary setup** (Settings > CANary): choose the car, find CANary, connect, send drives to
+  Glovebox. Each step goes green when it's done.
+  - With CANary 0.4.0 the first phone connects without a code, within 15 minutes of CANary starting.
+    Otherwise the code comes from Glovebox, or the app says exactly where to find it.
+  - Once connected, the app gives CANary this server's address, the car and a key of its own, sets its
+    clock and asks it to check in. Nothing has to be typed into CANary's own page. Server side:
+    `POST /api/app/canary/setup`.
+  - CANary's home Wi-Fi can be added from the phone, on the CANary page.
+- The sync tells the apps whether the server asks for a login (`server.auth`).
+
+### Fixed
+- Both apps: the CANary section stayed hidden until the WiCAN had checked in to Glovebox over Wi-Fi at
+  least once, so a device set up for Bluetooth first could never be paired.
 
 ## v0.7.0 — 2026-12-18
 

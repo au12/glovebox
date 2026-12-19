@@ -22,8 +22,11 @@
   <Screenshot>https://raw.githubusercontent.com/au12/glovebox/main/docs/screenshots/mobile-overview-dark.png</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/au12/glovebox/main/docs/screenshots/mobile-note-light.png</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/au12/glovebox/main/docs/screenshots/report-summary.png</Screenshot>
-  <Date>2026-12-18</Date>
+  <Date>2026-12-19</Date>
   <Changes>
+### 0.7.1 (2026-12-19)
+- Phone apps: Settings redone as one short list, easier to find your way around
+- CANary set up from the phone in a few guided steps: no code for the first phone (CANary 0.4.0), address, car and key handed over by the app
 ### 0.7.0 (2026-12-18)
 - Phone apps redone in the web's look: car photos, the drum odometer, every kind of record, notes as rich text
 - Documents open in the apps, with Share and Save; documents on records are saved properly
