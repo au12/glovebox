@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.8.0 — 2026-12-20
 
 A real admin page, and CANary that connects from the phone to the server without a dead end.
 
