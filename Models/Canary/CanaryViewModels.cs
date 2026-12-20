@@ -25,6 +25,9 @@ namespace CarCareTracker.Models
         public int UndatedTrips { get; set; }
         /// <summary>The last recall check, if there was one.</summary>
         public CanaryRecallCheck? Recalls { get; set; }
+        /// <summary>The key the device uses (or was last given), for people who can edit the vehicle.</summary>
+        public CarCareTracker.Logic.CanaryIssuedKey? CurrentKey { get; set; }
+        public CarCareTracker.Logic.CanaryKeyState? KeyState { get; set; }
     }
 
     /// <summary>One drive opened from the raw-data section.</summary>

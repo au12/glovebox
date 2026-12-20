@@ -138,6 +138,10 @@ builder.Services.AddSingleton(new CarCareTracker.Canary.CanaryCodeBook(Path.Comb
 builder.Services.AddSingleton(new CarCareTracker.Canary.CanaryGuide(Path.Combine(builder.Environment.WebRootPath, "defaults", "canary_guide.json")));
 builder.Services.AddSingleton(sp => new CarCareTracker.Canary.CanaryRecalls(Path.Combine(builder.Environment.ContentRootPath, "data", "canary"), sp.GetRequiredService<IHttpClientFactory>()));
 builder.Services.AddSingleton<ICanaryLogic, CanaryLogic>();
+//Glovebox: the keys CANary devices use, and when each API key was last used (both shown on the admin page).
+builder.Services.AddSingleton<CanaryKeys>();
+builder.Services.AddSingleton(sp => new CarCareTracker.Middleware.KeyActivity(Path.Combine(builder.Environment.ContentRootPath, "data"),
+    sp.GetRequiredService<IApiKeyRecordDataAccess>(), sp.GetRequiredService<ILogger<CarCareTracker.Middleware.KeyActivity>>()));
 builder.Services.AddHostedService<CanaryWorker>();
 //Glovebox: per-vehicle indexes for PostgreSQL (LiteDB gets them when the file is opened).
 builder.Services.AddHostedService<StorageStartup>();
@@ -188,6 +192,8 @@ app.UseWhen(
 );
 
 app.UseRouting();
+//Glovebox: notes when each API key was last used (Admin > Phones & keys).
+app.UseMiddleware<CarCareTracker.Middleware.KeyActivityMiddleware>();
 
 app.UseAuthorization();
 

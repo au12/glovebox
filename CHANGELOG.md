@@ -1,5 +1,59 @@
 # Changelog
 
+## Unreleased
+
+A real admin page, and CANary that connects from the phone to the server without a dead end.
+
+### Fixed
+- **Setting CANary up from the phone failed for the owner account** with "Sign in to make a key for
+  CANary", although the phone was signed in: the server refused to make a key for the account made when
+  sign-in was turned on. It makes one now, for the owner account like anyone else.
+- **The account menu's Profile, Household and Log out did nothing** on the admin page and the advanced
+  server settings page (their code only loaded with the garage). They work on every page now.
+
+### Added
+- **Admin page** (the account menu, or Settings > Server), replacing LubeLogger's admin panel. See
+  [docs/admin.md](docs/admin.md).
+  - **Overview:** how the server is set up, and anything that needs doing, each with a button to the
+    fix: sign-in off, a CANary device without a key or not heard from in two weeks, a server address
+    that only works at home, someone who can't see any cars, invites waiting with no email set up.
+  - **People:** add a person straight away, with a password (or one made up for you), admin or not, and
+    the cars they see; then link their phone with a QR code so they type nothing. Or invite by link, so
+    they choose their own name and password; waiting invites can be copied, emailed again or cancelled.
+    Tap a person to change their name and email, admin, cars, password, phones and household, or delete
+    them.
+  - **Phones & keys:** every phone signed in to the app, every CANary device's key and every other key,
+    with whose it is and when it was last used (or that it hasn't been yet); remove one to sign it out. **Link a phone** and **Make a
+    key** for an integration. People who aren't admins find their own under **Phones & keys** in the
+    account menu.
+  - **CANary:** the switch, how to set a device up, and every device: when Glovebox last heard from it,
+    drives on file and waiting, space used, its pairing code, VIN and key, with **Remove its key**.
+  - **Sign-in** (owner account): require sign-in, change the owner account, who can join (people you
+    add or invite, anyone who asks by email, only people you add), single sign-on and session length.
+  - **Server** (owner account): the address phones and CANary use, with a warning when it only works at
+    home; backups, email, extra fields, translations, custom widgets, advanced server settings, and the
+    versions, database and time zone.
+- **CANary setup on the phone does it all and proves it worked** (both apps):
+  - The steps are find, connect, the car, Glovebox. The car is picked by CANary's VIN when Glovebox
+    knows it, or when there's only one; if CANary is in another car than the phone's, the app asks.
+  - If CANary is switched off on the server, the owner account switches it on from the phone; anyone
+    else is told whom to ask.
+  - The last step goes green only once Glovebox has heard from CANary. If it hasn't, the app says why in
+    plain words, from CANary's own last error (a refused key, an address that needs https, no
+    connection), with **Try again**.
+  - **Settings > CANary** shows both ends afterwards: where CANary sends, when Glovebox last heard from
+    it, drives waiting, any problem, with **Fix it** or **Check the connection**.
+- **CANary keys look after themselves.** A device's key is named after the car, kept per car with
+  where it came from, and replaced cleanly: setting a device up again keeps the old key until the device
+  checks in with the new one, then deletes the old one, so repeated setups don't pile up keys and a setup
+  that didn't reach the device can't strand it.
+- App routes `GET /api/app/canary/status`, `POST /api/app/canary/enable` and
+  `GET /api/app/canary/vehicle`; the sync tells the apps whether they're signed in as the owner or an
+  admin, and when the car's CANary last checked in. `POST /api/app/canary/setup` answers 409 with
+  `code: "canary_off"` and `canEnable` while CANary is off. See [docs/apps.md](docs/apps.md).
+- The car's CANary settings on the web lead with setting the device up from the app, show when Glovebox
+  last heard from it and which key it uses, and keep CANary's own page as the alternative.
+
 ## v0.7.1 — 2026-12-19
 
 Settings on both phones is easier to find your way around, and setting CANary up is a few guided

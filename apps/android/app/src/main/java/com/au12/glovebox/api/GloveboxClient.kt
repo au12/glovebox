@@ -19,7 +19,8 @@ class GloveboxClient(baseUrl: String, private val token: String) {
 
     constructor(s: SettingsSnapshot) : this(s.baseUrl, s.apiKey)
 
-    class HttpError(val code: Int, msg: String) : IOException(msg)
+    /** A refusal from the server: its status, its own words, and the whole answer for anything more it said. */
+    class HttpError(val code: Int, msg: String, val body: String = "") : IOException(msg)
 
     data class SignIn(val token: String, val userName: String, val serverJson: JSONObject)
 
@@ -52,6 +53,15 @@ class GloveboxClient(baseUrl: String, private val token: String) {
 
     /** What a CANary device needs to send this car's drives here (Glovebox 0.7.1+): the car, its unit and, on a server with a login, a new key. */
     fun canarySetup(vehicleId: Int): String = request("POST", "/api/app/canary/setup?vehicleId=$vehicleId", "{}")
+
+    /** The server's side of a car's CANary (Glovebox 0.8+): switched on or not, when it last heard from the device, its key. */
+    fun canaryStatus(vehicleId: Int): String = request("GET", "/api/app/canary/status?vehicleId=$vehicleId")
+
+    /** Switches CANary on for the whole server (Glovebox 0.8+; the owner account only). */
+    fun canaryEnable(): String = request("POST", "/api/app/canary/enable", "{}")
+
+    /** Which of this account's cars a VIN belongs to (Glovebox 0.8+). */
+    fun canaryVehicleFor(vin: String): String = request("GET", "/api/app/canary/vehicle?vin=${enc(vin)}")
 
     /** The record kinds, their fields and the units in use (from Glovebox 0.6). */
     fun meta(): String = request("GET", "/api/app/meta")
@@ -229,7 +239,7 @@ class GloveboxClient(baseUrl: String, private val token: String) {
             if (code in 300..399) throw HttpError(401, "Signed out on the server. Sign in again.")
             if (code !in 200..299) {
                 val message = runCatching { JSONObject(text).optString("error") }.getOrNull().orEmpty()
-                throw HttpError(code, message.ifBlank {
+                throw HttpError(code, body = text.take(4000), msg = message.ifBlank {
                     when (code) {
                         401, 403 -> "Signed out on the server. Sign in again."
                         404 -> "Not found on this server. Is it Glovebox 0.5 or later?"

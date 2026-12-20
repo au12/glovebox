@@ -53,7 +53,8 @@ struct SettingsView: View {
                     } label: {
                         Label("This phone's car", systemImage: "car")
                     }
-                    if model.garage.canaryOnServer || settings.canaryPeripheral != nil {
+                    // The owner account sees CANary even while it is off on the server: setting it up switches it on.
+                    if model.garage.canaryOnServer || settings.canaryPeripheral != nil || model.garage.account.owner {
                         NavigationLink { CanarySettingsView() } label: {
                             LabeledContent {
                                 StatusLabel(canaryStatus.text, canaryStatus.color)
@@ -167,7 +168,7 @@ struct AccountSettingsView: View {
                 Button("Sync now") { Task { await model.sync(force: true) } }.disabled(model.syncing)
                 Button("Sign out", role: .destructive) { confirmSignOut = true }
             } footer: {
-                Text("To sign this phone out from elsewhere, delete its key (\"Glovebox app · …\") under Settings > API keys on the web.")
+                Text("To sign this phone out from elsewhere: on the web, Admin › Phones & keys (or Phones & keys in your account menu), then Remove.")
             }
         }
         .navigationTitle("Glovebox account")
@@ -194,17 +195,115 @@ struct AccountSettingsView: View {
 
 // MARK: - CANary
 
-/// Where CANary's uploads stand.
+/// Where CANary's uploads stand, as its own settings say.
 enum UploadState: Equatable {
-    case unknown, checking, ours, notOurs, working
-    case failed(String)
+    case unknown, checking, ours, notOurs
 }
 
-/// The CANary page: the guided setup until a device is paired, then how it stands and what can be done.
+/// The Glovebox step: giving CANary this server's details and hearing back from it.
+enum GloveboxStep: Equatable {
+    case idle, sending, enabling, heard
+    case verifying(String)
+    case off(canEnable: Bool, message: String)
+    case notYet(String?)
+    case failed(String)
+
+    var working: Bool {
+        switch self {
+        case .sending, .enabling, .verifying: return true
+        default: return false
+        }
+    }
+}
+
+@MainActor
+enum CanaryFlow {
+    /// Gives CANary this server's address and a key, then waits for its first check-in to reach Glovebox.
+    static func connectAndVerify(_ set: @escaping (GloveboxStep) -> Void) async {
+        set(.sending)
+        switch await CanarySetup.connect() {
+        case let .off(canEnable, message): set(.off(canEnable: canEnable, message: message))
+        case let .failed(why): set(.failed(why))
+        case let .sent(since):
+            set(.verifying("Waiting for CANary to check in…"))
+            switch await CanarySetup.verify(since: since, progress: { set(.verifying($0)) }) {
+            case .heard: set(.heard)
+            case let .notYet(why): set(.notYet(why))
+            }
+        }
+    }
+
+    /// For a CANary that already sends here: asks it to check in now and waits for Glovebox to hear it.
+    static func checkAndVerify(_ set: @escaping (GloveboxStep) -> Void) async {
+        set(.verifying("Checking that Glovebox hears from CANary…"))
+        let server = await CanarySetup.serverView()
+        if let server, !server.enabled {
+            set(.off(canEnable: server.canEnable, message: "CANary is switched off on this server."))
+            return
+        }
+        let since = server.map { $0.serverTime - 5 } ?? Int64(Date().timeIntervalSince1970) - 60
+        _ = await CanaryLink.shared.api(method: "POST", path: "/api/sync", query: nil, body: Data("{}".utf8))
+        switch await CanarySetup.verify(since: since, seconds: 45, progress: { set(.verifying($0)) }) {
+        case .heard: set(.heard)
+        case let .notYet(why): set(.notYet(why))
+        }
+    }
+
+    /// Switches CANary on for the server, then sets the device up.
+    static func enableThenConnect(_ set: @escaping (GloveboxStep) -> Void) async {
+        set(.enabling)
+        if let why = await CanarySetup.enableOnServer() { set(.failed(why)) } else { await connectAndVerify(set) }
+    }
+}
+
+/// What the Glovebox step shows while it works, and what to do when it can't finish.
+struct GloveboxStepView: View {
+    let state: GloveboxStep
+    let onEnable: () -> Void
+    let onRetry: () -> Void
+    var onFinishAnyway: (() -> Void)?
+
+    var body: some View {
+        switch state {
+        case .idle, .sending: busy("Giving CANary this server's address and a key of its own…")
+        case let .verifying(line): busy(line)
+        case .enabling: busy("Switching CANary on for this Glovebox…")
+        case .heard: Label("Glovebox heard from CANary just now", systemImage: "checkmark.circle.fill").foregroundStyle(GB.greenText)
+        case let .off(canEnable, _):
+            if canEnable {
+                Text("CANary is switched off on your Glovebox server, so it can't take CANary's drives yet. You're signed in as the owner account: switch it on from here.")
+                    .foregroundStyle(GB.orangeText)
+                Button { onEnable() } label: { Label("Switch CANary on", systemImage: "power") }
+            } else {
+                Text("CANary is switched off on this Glovebox server. Ask whoever runs it to switch it on (on the web, Admin › CANary), then tap Try again.")
+                    .foregroundStyle(GB.orangeText)
+                Button("Try again") { onRetry() }
+            }
+        case let .notYet(why):
+            Text("CANary has its settings, but Glovebox hasn't heard from it yet." + (why.map { " \($0)" } ?? " It may still be starting up."))
+                .foregroundStyle(GB.orangeText)
+            Button("Try again") { onRetry() }
+            if let onFinishAnyway { Button("Finish anyway") { onFinishAnyway() } }
+        case let .failed(why):
+            Text(why).foregroundStyle(GB.redText)
+            Button("Try again") { onRetry() }
+        }
+    }
+
+    private func busy(_ text: String) -> some View {
+        HStack(spacing: 10) { ProgressView(); Text(text).foregroundStyle(GB.text2) }
+    }
+}
+
+/// The CANary page: the guided setup until a device is paired, then how it stands at both ends and fixing it in one tap.
 struct CanarySettingsView: View {
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var link: CanaryLink
     @State private var uploads: UploadState = .unknown
+    @State private var device: CanarySetup.DeviceSync?
+    @State private var server: CanarySetup.ServerView?
+    @State private var serverLoaded = false
+    @State private var fix: GloveboxStep = .idle
     @State private var code = ""
     @State private var confirmForget = false
     @State private var networks: [String]?
@@ -230,12 +329,23 @@ struct CanarySettingsView: View {
         .background(GB.bg)
     }
 
+    private var problem: String? {
+        if let e = device?.lastError, !e.isEmpty { return CanarySetup.friendly(e) }
+        if let server, server.keyless, server.auth { return "CANary has no key, and Glovebox turns it away since sign-in is on. Tap Fix it." }
+        return nil
+    }
+
+    private var needsFix: Bool {
+        link.state.isReady && (uploads == .notOurs || problem != nil || (server.map { $0.enabled && !$0.hasDevice } ?? false))
+    }
+
     private var status: some View {
         Form {
             Section {
                 LabeledContent(link.state.readyName ?? settings.canaryName ?? "CANary") {
                     StatusLabel(CanaryStatus.of(link.state, paired: true).text, CanaryStatus.of(link.state, paired: true).color)
                 }
+                if let fw = server?.firmware, !fw.isEmpty { LabeledContent("Firmware", value: "CANary \(fw)") }
                 if !link.state.isReady { Button("Connect now") { link.retry(code: nil) } }
             } footer: {
                 switch link.state {
@@ -251,16 +361,50 @@ struct CanarySettingsView: View {
                 } header: {
                     Text("CANary's code")
                 } footer: {
-                    Text("Join the Wi-Fi network called \(wifiName) (password canary-setup); the code is on CANary's page under Device › Phone app. Glovebox fills it in by itself once CANary has checked in.")
+                    Text("It's on the web under Admin › CANary once CANary has checked in, and Glovebox fills it in here by itself. Otherwise join the Wi-Fi network called \(wifiName) (password canary-setup); the code is on CANary's page under Device › Phone app.")
+                }
+            }
+            if serverLoaded, let server, !server.enabled, fix != .enabling {
+                Section {
+                    Text(server.canEnable
+                         ? "Glovebox won't take CANary's drives or show its reports until it's switched on. You're the owner account, so you can do it from here."
+                         : "Glovebox won't take CANary's drives until it's switched on. Ask whoever runs this Glovebox to switch it on (on the web, Admin › CANary).")
+                        .foregroundStyle(GB.text2)
+                    if server.canEnable {
+                        Button {
+                            Task {
+                                fix = .enabling
+                                if let why = await CanarySetup.enableOnServer() { fix = .failed(why) } else { fix = .idle; await refresh() }
+                            }
+                        } label: { Label("Switch CANary on", systemImage: "power") }
+                    }
+                } header: {
+                    Text("CANary is off on your Glovebox")
                 }
             }
             Section {
-                LabeledContent("Sent to") { StatusLabel(uploadText.0, uploadText.1) }
-                if canSend {
-                    Button("Send drives to this Glovebox") { Task { await sendHere() } }
+                LabeledContent("Sends to") { StatusLabel(uploadText.0, uploadText.1) }
+                LabeledContent("Last heard from it") { StatusLabel(seenText.0, seenText.1) }
+                let pending = device?.pending ?? server?.pending ?? 0
+                if pending > 0 { LabeledContent("Drives waiting to send") { StatusLabel("\(pending)", GB.amber) } }
+                if let drives = server?.drives, drives > 0 { LabeledContent("Drives in Glovebox", value: "\(drives)") }
+                if let problem, fix == .idle { Text(problem).font(.gbFootnote).foregroundStyle(GB.orangeText) }
+                if fix != .idle {
+                    GloveboxStepView(state: fix,
+                                     onEnable: { Task { await CanaryFlow.enableThenConnect(setFix) } },
+                                     onRetry: { Task { await CanaryFlow.connectAndVerify(setFix) } })
+                }
+                if link.state.isReady && !fix.working {
+                    if needsFix {
+                        Button { Task { await CanaryFlow.connectAndVerify(setFix) } } label: { Label("Fix it", systemImage: "wrench.and.screwdriver") }
+                    } else {
+                        Button { Task { await CanaryFlow.checkAndVerify(setFix) } } label: { Label("Check the connection", systemImage: "arrow.clockwise") }
+                    }
                 }
             } header: {
-                Text("Drives")
+                Text("Glovebox")
+            } footer: {
+                Text("Fix it gives CANary this server's address and a new key, then waits until Glovebox hears from it.")
             }
             Section {
                 if let networks {
@@ -279,7 +423,8 @@ struct CanarySettingsView: View {
                 Button("Forget this CANary", role: .destructive) { confirmForget = true }
             }
         }
-        .task(id: link.state.isReady) { await check(); networks = await CanarySetup.wifiNetworks() }
+        .task(id: settings.vehicleId) { server = await CanarySetup.serverView(); serverLoaded = true }
+        .task(id: link.state.isReady) { await refresh(); networks = await CanarySetup.wifiNetworks() }
         .alert("Add a Wi-Fi network", isPresented: $addingWifi) {
             TextField("Network name", text: $wifiName2).textInputAutocapitalization(.never).autocorrectionDisabled()
             SecureField("Password", text: $wifiPass)
@@ -302,41 +447,52 @@ struct CanarySettingsView: View {
         .confirmationDialog("Forget this CANary?", isPresented: $confirmForget, titleVisibility: .visible) {
             Button("Forget", role: .destructive) { link.forget() }
         } message: {
-            Text("The phone stops connecting to it. CANary keeps recording; set it up again any time.")
+            Text("The phone stops connecting to it. CANary keeps recording and keeps its Glovebox settings; set it up again any time.")
         }
     }
 
-    private var wifiName: String { (settings.canaryName ?? "").hasPrefix("CANary") ? settings.canaryName! : "CANary-…" }
-
-    private var canSend: Bool {
-        if case .failed = uploads { return true }
-        return uploads == .notOurs
+    private func setFix(_ step: GloveboxStep) {
+        fix = step
+        switch step {
+        case .heard, .notYet, .failed: Task { await refresh() }
+        default: break
+        }
     }
+
+    private func refresh() async {
+        server = await CanarySetup.serverView()
+        serverLoaded = true
+        guard link.state.isReady else { uploads = .unknown; device = nil; return }
+        if uploads == .unknown { uploads = .checking }
+        if let u = await CanarySetup.uploads() { uploads = CanarySetup.isOurs(u) ? .ours : .notOurs } else { uploads = .unknown }
+        device = await CanarySetup.deviceSync()
+    }
+
+    private var wifiName: String { (settings.canaryName ?? "").hasPrefix("CANary") ? settings.canaryName! : "CANary-…" }
 
     private var uploadText: (String, Color) {
         switch uploads {
         case .ours: return ("This Glovebox, for \(AppModel.shared.garage.vehicle(settings.vehicleId)?.name ?? "this car")", GB.green)
         case .notOurs: return ("Not this Glovebox yet", GB.amber)
-        case .checking, .working: return ("Checking…", GB.amber)
-        case .failed(let why): return (why, GB.red)
+        case .checking: return ("Checking…", GB.amber)
         case .unknown: return ("Shown while connected", GB.text3)
         }
     }
 
-    private func check() async {
-        guard link.state.isReady else { uploads = .unknown; return }
-        uploads = .checking
-        if let u = await CanarySetup.uploads() { uploads = CanarySetup.isOurs(u) ? .ours : .notOurs } else { uploads = .unknown }
-    }
-
-    private func sendHere() async {
-        uploads = .working
-        if let why = await CanarySetup.connect() { uploads = .failed(why) } else { uploads = .ours }
+    private var seenText: (String, Color) {
+        guard let server else { return (serverLoaded ? "Glovebox can't be reached" : "Checking…", GB.text3) }
+        guard server.enabled else { return ("CANary is off on the server", GB.text3) }
+        guard server.seenAt > 0 else { return ("Never", GB.amber) }
+        let when = Date(timeIntervalSince1970: TimeInterval(server.seenAt))
+        let old = Date().timeIntervalSince(when) > 14 * 86_400
+        return (when.formatted(.relative(presentation: .named)), old ? GB.amber : GB.green)
     }
 }
 
-/// Setting CANary up, one step at a time: which car, find it, connect (no code needed the first time on
-/// CANary 0.4+, else the code from Glovebox or its own page), then tell it where to send drives.
+/// Setting CANary up, one step at a time and mostly by itself: find it, connect (no code needed the first time on
+/// CANary 0.4+), the car (picked by CANary's VIN when Glovebox knows it, or the only car), then Glovebox: CANary gets
+/// this server's address and a key, switched on first if the owner account needs to, and the step goes green only
+/// once Glovebox has actually heard from it.
 struct CanarySetupView: View {
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var model: AppModel
@@ -345,13 +501,18 @@ struct CanarySetupView: View {
     private let onFinished: () -> Void
     init(onFinished: @escaping () -> Void = {}) { self.onFinished = onFinished }
     @State private var looking = false
-    @State private var uploads: UploadState = .unknown
+    @State private var gb: GloveboxStep = .idle
     @State private var code = ""
+    @State private var carHint: String?
+    @State private var suggested: (id: Int, name: String)?
+    @State private var finishedAnyway = false
 
     private var haveCar: Bool { settings.vehicleId > 0 }
     private var found: Bool { settings.canaryPeripheral != nil }
     private var signedIn: Bool { link.state.isReady }
-    private var sending: Bool { uploads == .ours }
+    private var carSettled: Bool { haveCar && suggested == nil }
+    private var heard: Bool { gb == .heard }
+    private var carName: String { model.garage.vehicle(settings.vehicleId)?.name ?? "this car" }
 
     var body: some View {
         Form {
@@ -360,15 +521,7 @@ struct CanarySetupView: View {
                     .font(.gbFootnote).foregroundStyle(GB.text2)
             }
 
-            step(1, "Choose the car", done: haveCar, current: !haveCar,
-                 summary: model.garage.vehicle(settings.vehicleId)?.name) {
-                Picker("Car", selection: $settings.vehicleId) {
-                    Text("Choose…").tag(0)
-                    ForEach(model.garage.vehicles) { Text($0.name).tag($0.id) }
-                }
-            }
-
-            step(2, "Find CANary", done: found, current: haveCar && !found, summary: settings.canaryName) {
+            step(1, "Find CANary", done: found, current: !found, summary: settings.canaryName) {
                 bullet("Plug CANary into the car's OBD port.")
                 bullet("Switch the ignition on. The engine can be running.")
                 bullet("Stay in or next to the car with this phone.")
@@ -392,11 +545,11 @@ struct CanarySetupView: View {
                     .font(.gbFootnote).foregroundStyle(GB.text2)
             }
 
-            step(3, "Connect", done: signedIn, current: found && !signedIn, summary: link.state.readyName ?? settings.canaryName) {
+            step(2, "Connect", done: signedIn, current: found && !signedIn, summary: link.state.readyName ?? settings.canaryName) {
                 switch link.state {
                 case let .refused(reason, _):
                     Text(reason + ".").foregroundStyle(GB.orangeText)
-                    Text("CANary wants its 6-digit pairing code. Join the Wi-Fi network called \(wifiName) on this phone (password canary-setup); CANary's page opens and the code is under Device › Phone app. Or, if no phone has ever been paired with it: switch the car off and on again and tap Try again within 15 minutes. CANary 0.4 and later need no code then.")
+                    Text("CANary wants its 6-digit pairing code. If it has checked in with Glovebox before, the code is on the web under Admin › CANary. Or join the Wi-Fi network called \(wifiName) on this phone (password canary-setup); CANary's page opens and the code is under Device › Phone app. Or, if no phone has ever been paired with it: switch the car off and on again and tap Try again within 15 minutes. CANary 0.4 and later need no code then.")
                         .font(.gbFootnote).foregroundStyle(GB.text2)
                     TextField("Pairing code", text: $code).keyboardType(.numberPad)
                     Button("Pair") { link.retry(code: code) }.disabled(code.count != 6 || !code.allSatisfy(\.isNumber))
@@ -411,20 +564,39 @@ struct CanarySetupView: View {
                 }
             }
 
-            step(4, "Send drives to Glovebox", done: sending, current: signedIn && !sending,
-                 summary: sending ? "To this Glovebox, for \(model.garage.vehicle(settings.vehicleId)?.name ?? "this car")" : nil) {
-                if case let .failed(why) = uploads {
-                    Text(why).foregroundStyle(GB.orangeText)
-                    Button("Try again") { Task { await sendHere() } }
+            step(3, "The car", done: signedIn && carSettled, current: signedIn && !carSettled,
+                 summary: [haveCar ? carName : nil, carHint].compactMap { $0 }.joined(separator: " · ")) {
+                if let suggested {
+                    let name = model.garage.vehicle(suggested.id)?.name ?? suggested.name
+                    Text("CANary is in the \(name), by its VIN. This phone's car is the \(carName).").foregroundStyle(GB.text2)
+                    Button("Use the \(name)") {
+                        settings.vehicleId = suggested.id
+                        carHint = "Found by its VIN"
+                        self.suggested = nil
+                    }
+                    Button("Keep the \(carName)") { self.suggested = nil }
                 } else {
-                    HStack(spacing: 10) { ProgressView(); Text("Giving CANary this server's address and a key…").foregroundStyle(GB.text2) }
+                    Text("Which car is CANary plugged into? It becomes this phone's car too.").foregroundStyle(GB.text2)
+                    Picker("Car", selection: $settings.vehicleId) {
+                        Text("Choose…").tag(0)
+                        ForEach(model.garage.vehicles) { Text($0.name).tag($0.id) }
+                    }
                 }
             }
 
-            if haveCar && found && signedIn && sending {
+            step(4, "Send drives to Glovebox", done: heard || finishedAnyway, current: signedIn && carSettled && !heard && !finishedAnyway,
+                 summary: heard ? "Glovebox heard from it just now" : finishedAnyway ? "Set up; Glovebox hasn't heard from it yet" : nil) {
+                GloveboxStepView(state: gb,
+                                 onEnable: { Task { await CanaryFlow.enableThenConnect { gb = $0 } } },
+                                 onRetry: { Task { await CanaryFlow.connectAndVerify { gb = $0 } } },
+                                 onFinishAnyway: { finishedAnyway = true })
+            }
+
+            if found && signedIn && carSettled && (heard || finishedAnyway) {
                 Section {
                     Label("CANary is set up", systemImage: "checkmark.circle.fill").foregroundStyle(GB.greenText).font(.gbHeadline)
-                    Text("From now on the phone connects in the car by itself, and CANary's drives reach Glovebox through it. Its pages are in the CANary tab. Give CANary your home Wi-Fi too, so drives go straight to Glovebox when you're home.")
+                    Text((heard ? "Glovebox heard from CANary just now. " : "CANary has this server's details and sends its drives as soon as it can. ") +
+                         "From now on the phone connects in the car by itself and lets go after you leave, and CANary's drives reach Glovebox through it. Its pages are in the CANary tab. Add your home Wi-Fi too, so drives go straight to Glovebox when you're home.")
                         .font(.gbFootnote).foregroundStyle(GB.text2)
                     Button("Add home Wi-Fi") { onFinished() }
                 }
@@ -432,18 +604,32 @@ struct CanarySetupView: View {
         }
         .onDisappear { if looking { link.stopScan() } }
         .task(id: signedIn) {
+            // The car: by CANary's VIN when Glovebox knows it, else the only car there is.
             guard signedIn else { return }
-            uploads = .checking
-            if let u = await CanarySetup.uploads(), CanarySetup.isOurs(u) { uploads = .ours } else { await sendHere() }
+            let vin = await CanarySetup.deviceSync()?.vin ?? ""
+            let match = await CanarySetup.vehicleFor(vin: vin)
+            if let match, settings.vehicleId <= 0 {
+                settings.vehicleId = match.id
+                carHint = "Found by its VIN"
+            } else if let match, match.id != settings.vehicleId {
+                suggested = match
+            } else if settings.vehicleId <= 0, model.garage.vehicles.count == 1 {
+                settings.vehicleId = model.garage.vehicles[0].id
+                carHint = "Your only car"
+            }
+        }
+        .task(id: "\(signedIn)-\(settings.vehicleId)-\(carSettled)") {
+            // Glovebox: once connected with the car settled, make sure CANary sends here and Glovebox hears it.
+            guard signedIn, carSettled else { return }
+            if let u = await CanarySetup.uploads(), CanarySetup.isOurs(u) {
+                await CanaryFlow.checkAndVerify { gb = $0 }
+            } else {
+                await CanaryFlow.connectAndVerify { gb = $0 }
+            }
         }
     }
 
     private var wifiName: String { (settings.canaryName ?? "").hasPrefix("CANary") ? settings.canaryName! : "CANary-…" }
-
-    private func sendHere() async {
-        uploads = .working
-        if let why = await CanarySetup.connect() { uploads = .failed(why) } else { uploads = .ours }
-    }
 
     @ViewBuilder
     private func step<Content: View>(_ n: Int, _ title: String, done: Bool, current: Bool, summary: String?,
@@ -455,7 +641,7 @@ struct CanarySetupView: View {
                     .foregroundStyle(done ? GB.green : current ? GB.ink : GB.text3)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.gbHeadline).foregroundStyle(done || current ? GB.text : GB.text3)
-                    if done, let summary { Text(summary).font(.gbFootnote).foregroundStyle(GB.text2) }
+                    if done, let summary, !summary.isEmpty { Text(summary).font(.gbFootnote).foregroundStyle(GB.text2) }
                 }
             }
             if current { content() }

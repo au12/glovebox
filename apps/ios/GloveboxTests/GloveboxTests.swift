@@ -86,6 +86,21 @@ final class GarageTests: XCTestCase {
         XCTAssertFalse(g.full)
     }
 
+    func testReadsWhatA08ServerAddsForCanary() throws {
+        let text = String(decoding: sample, as: UTF8.self)
+            .replacingOccurrences(of: "\"vehicles\":[", with: "\"account\":{\"name\":\"root\",\"permissions\":[\"View\",\"Edit\"],\"owner\":true,\"admin\":true},\"vehicles\":[")
+            .replacingOccurrences(of: "\"firmware\":\"0.3.0\"}", with: "\"firmware\":\"0.4.0\",\"seenAt\":1766246400,\"vin\":\"WBA4B3C55GG123456\"}")
+        let g = try GarageParser.parse(Data(text.utf8))
+        XCTAssertTrue(g.account.owner)
+        XCTAssertTrue(g.account.admin)
+        XCTAssertEqual(g.vehicles[0].canaryDevice?.seenAt, 1766246400)
+        XCTAssertEqual(g.vehicles[0].canaryDevice?.vin, "WBA4B3C55GG123456")
+        let older = try GarageParser.parse(sample)
+        XCTAssertFalse(older.account.owner)
+        XCTAssertEqual(older.vehicles[0].canaryDevice?.seenAt, 0)
+        XCTAssertEqual(older.vehicles[0].canaryDevice?.vin, "")
+    }
+
     func testReadsTheLinkCode() {
         XCTAssertEqual(Links.parse("glovebox://link?server=https%3A%2F%2Fcars.example.com%2F&token=0123456789abcdef0123456789abcdef"),
                        Links.Link(server: "https://cars.example.com", token: "0123456789abcdef0123456789abcdef"))

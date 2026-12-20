@@ -6,9 +6,31 @@ week of drives becomes a report. The device side is documented in the
 
 ## Switching it on
 
-CANary is off on every server until an admin turns it on under **Settings > Server > CANary diagnostics**. Reload the page afterwards; every vehicle then has a **CANary** section under **Diagnostics**.
+CANary is off on every server until the owner account turns it on under **Admin > CANary** (or from
+the phone, while setting a device up: the app offers **Switch CANary on** to the owner account). Every
+vehicle then has a **CANary** section under **Diagnostics**.
 
-![The CANary switch in Settings, Server](screenshots/desktop-canary-switch.jpg)
+![Admin, CANary: the switch and every device](screenshots/desktop-admin-canary.jpg)
+
+## Setting a device up
+
+With the Glovebox app, in the car with the ignition on: **Settings > CANary > Set up CANary**. The app
+finds CANary over Bluetooth, picks the car (by CANary's VIN when Glovebox knows it), gets a key for it
+from the server, gives CANary this server's address, the car and the key, and waits until Glovebox
+hears from it. See [Phone apps](apps.md). Without the app, the car's CANary settings on the web list the
+three values to enter on CANary's own page (**Device > Glovebox**) and make the key.
+
+Either way the device gets a key of its own, View + Edit, named "CANary · the car" and listed under
+**Admin > Phones & keys**. Setting it up again makes a new key and keeps the old one until the device
+checks in with the new one; then the old one is deleted, so a setup that didn't reach the device never
+leaves it without a working key. Which key each device uses, and where it came from, is kept in
+`data/canary/v<vehicle>/keys.json`; **Admin > CANary** shows it with when Glovebox last heard from the
+device, and warns about a device that checks in without a key once sign-in is on (it was set up while
+sign-in was off; set it up again from the app).
+
+The address the device uses is the one the phone is signed in with (or, set up by hand, **Admin >
+Server > Server address**). Use one that works away from home, so drives can come in through the phone
+on the road.
 
 While it is off:
 

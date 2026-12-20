@@ -1,33 +1,79 @@
 @using CarCareTracker.Helper
 @model CanaryViewModel
-@* The three values a device needs, each with a copy button. Shown before the first check-in and in the settings. *@
+@*
+    How a device gets set up for this vehicle: with the Glovebox app (it pairs over Bluetooth, gives CANary this
+    server's address and a key of its own, and checks that the first check-in arrives), or by hand on CANary's own
+    page with the three values below. Shown before the first check-in and in the settings.
+*@
+@{
+    var key = Model.CurrentKey;
+    var state = Model.KeyState;
+    long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+}
 <div class="cn-connect">
-    <h3>Enter these on the device</h3>
-    <p>Open the device's own page at <code>http://canary.local</code> while you are on the same network, choose Device, then Glovebox.</p>
-    <dl>
-        <dt>Glovebox address</dt>
-        <dd><code id="cnServerUrl">@Model.ServerUrl</code><button type="button" class="btn btn-outline-secondary btn-sm" onclick="canaryCopy('cnServerUrl', this)"><i class="bi bi-clipboard"></i><span class="gb-btn-label">Copy</span></button>
-            <small>The address you open Glovebox with from your home network. The car has to be able to reach it over Wi-Fi.</small></dd>
-        <dt>Vehicle number</dt>
-        <dd><code id="cnVehicleNumber">@Model.Vehicle.Id</code></dd>
-        <dt>API key</dt>
-        @if (Model.AuthEnabled)
-        {
-            <dd id="cnKeyRow">
-                @if (Model.CanEdit)
-                {
-                    <button type="button" class="btn btn-primary btn-sm" onclick="canaryCreateKey()"><i class="bi bi-key"></i><span class="gb-btn-label">Create a key for the device</span></button>
-                    <small>The key is shown once. It lets the device add odometer records and upload drives for vehicles you can edit, and nothing else.</small>
-                }
-                else
-                {
-                    <small>Ask someone who can edit this vehicle to create a key.</small>
-                }
-            </dd>
-        }
-        else
-        {
-            <dd><small>Not needed: this Glovebox has no login. Leave the field empty on the device.</small></dd>
-        }
-    </dl>
+    @if (Model.Device != null)
+    {
+        <h3>Connection</h3>
+        <dl>
+            <dt>Last heard from</dt>
+            <dd>@(Model.Device.SeenAt > 0 ? Model.Clock.Local(Model.Device.SeenAt).ToString("f") : "never") <small>CANary checks in when the car is on and it has Wi-Fi, or a phone with the Glovebox app nearby.</small></dd>
+            @if (Model.AuthEnabled)
+            {
+                <dt>Its key</dt>
+                <dd>
+                    @if (key != null)
+                    {
+                        <span>@(state != null && state.InUse == key.KeyId ? "In use" : "Not used by the device yet")</span>
+                        <small>Made @(key.IssuedAt > 0 ? "on " + DateTimeOffset.FromUnixTimeMilliseconds(key.IssuedAt).ToLocalTime().ToString("MMM d, yyyy") : "before Glovebox 0.8")@(string.IsNullOrWhiteSpace(key.Via) || key.Via == "found in use" ? "" : ", from " + key.Via). Setting CANary up again from the app gives it a new key and removes this one once it's in use. All keys are under Admin > Phones &amp; keys.</small>
+                    }
+                    else if (state?.Keyless == true)
+                    {
+                        <span class="cn-warn-text">None</span>
+                        <small>It checked in without a key while sign-in was off. Since sign-in is on now, set it up again from the Glovebox app so it gets one.</small>
+                    }
+                    else
+                    {
+                        <span>Not known yet</span>
+                    }
+                </dd>
+            }
+        </dl>
+    }
+    <h3>@(Model.Device == null ? "Set it up with the Glovebox app" : "Set it up again")</h3>
+    <ol class="cn-steps">
+        <li>Plug CANary into the car's OBD port and switch the ignition on.</li>
+        <li>In the Glovebox app, choose this car as <em>This phone's car</em>, then open Settings &rsaquo; CANary &rsaquo; Set up CANary.</li>
+        <li>The app finds CANary over Bluetooth and gives it this server's address and a key of its own. It checks that Glovebox hears from it, so you know it worked. Nothing to type.</li>
+    </ol>
+    <p class="cn-help">App not signed in yet? <em>Phones &amp; keys</em> in the account menu (Admin &rsaquo; Phones &amp; keys for admins) has <em>Link a phone</em>: it shows a code the app scans.</p>
+    <details class="cn-manual" @(Model.Device == null ? "" : "")>
+        <summary>Or enter it on CANary's own page</summary>
+        <p>Open CANary's page at <code>http://canary.local</code> while you're on the same network (or join its <code>CANary-…</code> Wi-Fi), choose Device, then Glovebox, and enter:</p>
+        <dl>
+            <dt>Glovebox address</dt>
+            <dd><code id="cnServerUrl">@Model.ServerUrl</code><button type="button" class="btn btn-outline-secondary btn-sm" onclick="canaryCopy('cnServerUrl', this)"><i class="bi bi-clipboard"></i><span class="gb-btn-label">Copy</span></button>
+                <small>The address CANary uses from Wi-Fi, set under Admin &rsaquo; Server.</small></dd>
+            <dt>Vehicle number</dt>
+            <dd><code id="cnVehicleNumber">@Model.Vehicle.Id</code></dd>
+            <dt>API key</dt>
+            @if (Model.AuthEnabled)
+            {
+                <dd id="cnKeyRow">
+                    @if (Model.CanEdit)
+                    {
+                        <button type="button" class="btn btn-primary btn-sm" onclick="canaryCreateKey()"><i class="bi bi-key"></i><span class="gb-btn-label">Make a key for the device</span></button>
+                        <small>Shown once. It lets the device add odometer records and upload drives for cars you can edit, and nothing else. The device's older key is removed once it uses this one.</small>
+                    }
+                    else
+                    {
+                        <small>Ask someone who can edit this car to make a key.</small>
+                    }
+                </dd>
+            }
+            else
+            {
+                <dd><small>Not needed: this Glovebox has no sign-in. Leave the field empty on the device.</small></dd>
+            }
+        </dl>
+    </details>
 </div>

@@ -731,3 +731,24 @@ function gbShowSaved(message) {
         if (typeof errorToast === "function") { errorToast(message); }
     });
 })();
+
+/* The account menu works on every page: its dialogs live on the garage page, so elsewhere it goes there and opens them (?open=…). */
+function gbAccountMenu(which) {
+    var fns = { profile: 'showAccountInformationModal', ownerProfile: 'showRootAccountInformationModal', household: 'showHouseholdModal', keys: 'showUserApiKeyModal' };
+    var fn = window[fns[which]];
+    if (typeof fn === 'function') {
+        fn();
+        return;
+    }
+    window.location.href = '/Home/Index?open=' + encodeURIComponent(which);
+}
+function gbLogOut() {
+    $.post('/Login/LogOut', function (data) {
+        if (data) {
+            if (typeof resetEventHub === 'function') {
+                resetEventHub();
+            }
+            window.location.href = data;
+        }
+    });
+}

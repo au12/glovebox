@@ -49,6 +49,20 @@ class GarageParserTest {
         assertEquals(null, g.vehicles[1].canaryDevice)
     }
 
+    @Test fun readsWhatA08ServerAddsForCanary() {
+        val newer = sample.replace("\"vehicles\":[", "\"account\":{\"name\":\"root\",\"permissions\":[\"View\",\"Edit\"],\"owner\":true,\"admin\":true},\"vehicles\":[")
+            .replace("\"firmware\":\"0.3.0\"}", "\"firmware\":\"0.4.0\",\"seenAt\":1766246400,\"vin\":\"WBA4B3C55GG123456\"}")
+        val g = GarageParser.parse(newer)
+        assertTrue(g.account.owner)
+        assertTrue(g.account.admin)
+        assertEquals(1766246400L, g.vehicles[0].canaryDevice?.seenAt)
+        assertEquals("WBA4B3C55GG123456", g.vehicles[0].canaryDevice?.vin)
+        val older = GarageParser.parse(sample)
+        assertEquals(false, older.account.owner)
+        assertEquals(0L, older.vehicles[0].canaryDevice?.seenAt)
+        assertEquals("", older.vehicles[0].canaryDevice?.vin)
+    }
+
     @Test fun describesWhenThingsAreDue() {
         val bmw = GarageParser.parse(sample).vehicle(1)!!
         assertEquals("Due in 1,988 mi", Due.headline(bmw.due[0], bmw.unit))

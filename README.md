@@ -39,7 +39,8 @@ Glovebox runs on the same code base and reads and writes exactly the same data, 
 - **Heads-up before it's due.** Set a default early warning (for example 500 miles or 14 days) and override it per reminder, so you have time to order parts before the due date arrives.
 - **A maintenance report worth handing over.** A summary page with what's coming up, where the money went and when routine items were last done, followed by the full service history grouped by year. It prints cleanly on Letter paper, in light or dark mode.
 - **Hide cost tracking.** One switch in Settings hides every cost field, column, total and chart. Amounts you've already entered are kept.
-- **Settings that make sense.** Grouped into Appearance, Vehicles, Notifications, Units, Costs, Records, Automation, Server and About, and every change saves on its own.
+- **Settings that make sense.** Grouped into Appearance, Vehicles, Notifications, Units, Costs, Records, Automation and About, and every change saves on its own.
+- **An admin page that does what it says.** Add your family with a password and the cars they see, or invite them by link; set a new password when someone forgets theirs; link someone's phone with a QR code; see every phone, CANary device and key with when it was last used, and sign one out; set the address phones use; back up. Anything that needs doing is listed at the top. See [Admin](docs/admin.md).
 - **No search.** The global search, garage search and per-table search are gone. Tag filters remain.
 - **Android and iPhone apps.** Your garage, what's due, notes and documents offline, quick add that works without signal, and CANary in the car over Bluetooth. The Android app is attached to every release; the iPhone app is in TestFlight. See [Phone apps](docs/apps.md).
 - **An API that is the same on every server.** Everything Glovebox keeps about a car can be read and written under `/api/app` with real dates, numbers and flags, whatever language the server runs in; LubeLogger's `/api/vehicle` routes are all still there. See [Phone apps](docs/apps.md#the-full-api-records-vehicles-files).
@@ -73,7 +74,7 @@ ghcr.io/au12/glovebox:latest
 
 Your database, photos, documents, translations and settings live in the mapped `/App/data` folder, and sign-in keys live in `/root/.aspnet/DataProtection-Keys`, so they carry over untouched. To go back, set the repository to `ghcr.io/hargata/lubelogger:latest` again. Notification settings and per-reminder heads-up values are extra fields that LubeLogger simply ignores.
 
-If you want a safety net, make a backup from LubeLogger's Settings page before you switch (in Glovebox it's **Settings > Server > Download backup**).
+If you want a safety net, make a backup from LubeLogger's Settings page before you switch (in Glovebox it's **Admin > Server > Download backup**).
 
 ### New install on Unraid
 
@@ -128,7 +129,7 @@ Every account sets up its own notifications. Tokens and passwords are stored on 
 
 ## CANary diagnostics
 
-> CANary is optional and **off by default**. Until an admin turns it on under **Settings > Server > CANary diagnostics**, Glovebox shows no trace of it: no tab, no extra scripts, nothing in the data folder. If you ran the earlier `ghcr.io/au12/glovebox:canary` image, switch the container to `latest`; your data is picked up and the switch is already on.
+> CANary is optional and **off by default**. Until the owner account turns it on under **Admin > CANary**, Glovebox shows no trace of it: no tab, no extra scripts, nothing in the data folder. If you ran the earlier `ghcr.io/au12/glovebox:canary` image, switch the container to `latest`; your data is picked up and the switch is already on.
 
 [CANary](https://github.com/au12/CANary) is open firmware for the MeatPi WiCAN Pro, a small device that stays plugged into the car's OBD-II port. It watches the engine on every drive and, each time the car is back on your Wi-Fi, checks in with Glovebox. Every vehicle gets a **CANary** section under **Diagnostics**:
 
@@ -164,11 +165,15 @@ Every account sets up its own notifications. Tokens and passwords are stored on 
 
 ### Connecting a device
 
-1. Turn on **Settings > Server > CANary diagnostics** (admin only) and reload the page.
-2. Open the vehicle, choose **CANary** and note the three values shown: the address of your Glovebox, the vehicle number and, if your Glovebox has a login, an API key (the page creates one for you).
+The easy way is the [Glovebox app](docs/apps.md): in the car with the ignition on, open **Settings > CANary > Set up CANary**. It finds the device over Bluetooth, picks the car, gives it this server's address and a key of its own (switching CANary on first if you're the owner account), and checks that Glovebox hears from it. After that, drives reach Glovebox through the phone when the car has no Wi-Fi.
+
+Without the app:
+
+1. Turn on **Admin > CANary**.
+2. Open the vehicle, choose **CANary**, then **Settings**, and note the three values shown: the address of your Glovebox, the vehicle number and, if your Glovebox has a login, a key (the page makes one for you).
 3. Enter them on the device's own page under **Device > Glovebox**. The first check-in appears within a minute.
 
-The device needs to reach Glovebox over your home Wi-Fi; nothing is sent anywhere else.
+Either way, nothing is sent anywhere but your Glovebox. **Admin > CANary** shows every device, when Glovebox last heard from it, and its key.
 
 ### How the report is made
 

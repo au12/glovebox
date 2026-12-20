@@ -6,11 +6,15 @@
 
 It fills the server with three invented vehicles and their records, turns CANary on, uploads the
 recorded test drive from tools/CanarySelfTest/fixtures, and saves desktop-*.jpg and mobile-*.jpg.
+Last, it turns sign-in on (owner "adam", password "glovebox-demo"), adds two people, phones, an
+invite and a key, sets the CANary device up with a key of its own, and saves the admin page
+(desktop-admin-*.jpg, mobile-admin-*.jpg).
 Needs `pip install playwright` and a Chromium (`playwright install chromium`, or set CHROME to a
 Chrome or Chromium program).
 """
 import datetime as dt
 import gzip
+import http.cookiejar
 import json
 import os
 import sys
@@ -113,9 +117,9 @@ def shoot(base, out, ids):
         ("garage", "/Home/Index", None),
         ("overview", f"/Vehicle/Index?vehicleId={ids[0]}", None),
         ("canary", f"/Vehicle/Index?vehicleId={ids[0]}", "canary"),
-        ("canary-switch", "/Home/Index?tab=settings", "server"),
         ("canary-own-tests", f"/Vehicle/Index?vehicleId={ids[0]}", "selftests"),
     ]
+    admin = ["overview", "people", "keys", "canary", "server"]
     with sync_playwright() as p:
         chrome = os.environ.get("CHROME")
         browser = p.chromium.launch(executable_path=chrome) if chrome else p.chromium.launch()
@@ -145,7 +149,66 @@ def shoot(base, out, ids):
                 pg.screenshot(path=str(out / f"{size}-{name}.jpg"), type="jpeg", quality=88)
                 print("saved", f"{size}-{name}.jpg")
             ctx.close()
+        people(base, ids)
+        for size, (w, h, mobile) in sizes.items():
+            ctx = browser.new_context(viewport={"width": w, "height": h}, device_scale_factor=2, is_mobile=mobile, has_touch=mobile)
+            ctx.request.post(base + "/Login/Login", form={"userName": "adam", "password": "glovebox-demo", "isPersistent": "true"})
+            pg = ctx.new_page()
+            for section in admin:
+                pg.goto(f"{base}/Admin#{section}", wait_until="networkidle")
+                pg.wait_for_timeout(600)
+                pg.screenshot(path=str(out / f"{size}-admin-{section}.jpg"), type="jpeg", quality=88, full_page=not mobile)
+                print("saved", f"{size}-admin-{section}.jpg")
+            pg.goto(f"{base}/Admin#people", wait_until="networkidle")
+            pg.locator(".gb-admin-person", has_text="sarah").click()
+            pg.wait_for_timeout(700)
+            pg.screenshot(path=str(out / f"{size}-admin-person.jpg"), type="jpeg", quality=88)
+            print("saved", f"{size}-admin-person.jpg")
+            ctx.close()
         browser.close()
+
+
+def people(base, ids):
+    """Sign-in on, a family on the server: two people, their phones, an invite, a Home Assistant key, and CANary's own key."""
+    call(base, "POST", "/Login/CreateLoginCreds", form={"userName": "adam", "password": "glovebox-demo"})
+    jar = http.cookiejar.CookieJar()
+    web = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+
+    def post(path, form):
+        req = urllib.request.Request(base + path, data=urllib.parse.urlencode(form, doseq=True).encode(), method="POST",
+                                     headers={"Content-Type": "application/x-www-form-urlencoded"})
+        with web.open(req, timeout=60) as r:
+            text = r.read()
+        try:
+            return json.loads(text)
+        except ValueError:
+            return text
+
+    for _ in range(40):
+        time.sleep(0.25)
+        try:
+            if post("/Login/Login", {"userName": "adam", "password": "glovebox-demo", "isPersistent": "true"}).get("success"):
+                break
+        except (OSError, AttributeError):
+            pass
+    post("/Admin/AddUser", {"userName": "sarah", "email": "sarah@example.com", "password": "tiguan-2018-demo", "isAdmin": "false", "vehicleIds": [str(ids[0])]})
+    post("/Admin/AddUser", {"userName": "max", "email": "", "password": "tacoma-2009-demo", "isAdmin": "false", "vehicleIds": [str(ids[2])]})
+    post("/Admin/Invite", {"email": "jamie@example.com", "send": "false"})
+    post("/Admin/AddKey", {"name": "Home Assistant", "access": "editor"})
+    post("/Admin/ServerAddress", {"address": "https://glovebox.example.com"})
+    owner = call(base, "POST", "/api/app/signin", {"username": "adam", "password": "glovebox-demo", "device": "Adam's Pixel 9"})["token"]
+    call(base, "POST", "/api/app/signin", {"username": "sarah", "password": "tiguan-2018-demo", "device": "Sarah's iPhone"})
+
+    def with_key(method, path, key, body):
+        req = urllib.request.Request(base + path, data=json.dumps(body).encode(), method=method, headers={"x-api-key": key, "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.loads(r.read())
+
+    setup = with_key("POST", f"/api/app/canary/setup?vehicleId={ids[0]}", owner, {})
+    now = int(time.time())
+    with_key("POST", f"/api/canary/checkin?vehicleId={ids[0]}", setup["apiKey"],
+             {"device": "canary-demo01", "name": "CANary-7F3A", "fw": "0.4.0", "board": "wican-pro", "vin": "3VV2B7AX5JM012345",
+              "odometer_km": 165790.0, "odometer_time": now, "battery_v": 12.6, "state": "off", "time": now, "tz_offset_min": -300, "link_code": "482913"})
 
 
 def main():

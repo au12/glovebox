@@ -144,8 +144,11 @@ def main():
         page = srv.get(f"/Vehicle/Index?vehicleId={vehicle}")[1].decode("utf-8", "replace")
         check("the vehicle page has no trace of CANary while it is off", "canary" not in page.lower())
         check("its pages answer 404 while it is off", srv.get(f"/Canary/Report?vehicleId={vehicle}")[0] == 404)
+        admin = srv.get("/Admin")[1].decode("utf-8", "replace")
+        check("the admin page shows the CANary switch, unchecked", 'id="adminCanary"' in admin and 'id="adminCanary" onchange="adminSetCanary(this)" checked' not in admin)
+        check("the admin page asks to turn sign-in on before people can be added", "Turn on sign-in to add people" in admin)
         settings = srv.get("/Home/Settings")[1].decode("utf-8", "replace")
-        check("Settings shows the switch, unchecked", 'id="enableCanary"' in settings and 'id="enableCanary" checked' not in settings)
+        check("Settings > Server points to the admin page", 'href="/Admin#people"' in settings and 'href="/Admin#canary"' in settings)
 
         print("Switched on")
         status, reply = srv.json("POST", "/Canary/SetEnabled", form={"enabled": "true"})
@@ -497,6 +500,170 @@ def main():
         check("/api/app stores 41.07 as 41.07 whatever the server's language", status == 201 and record.get("cost") == 41.07 and record.get("fuelConsumed") == 12.345, f"{status} {reply}")
         status, upstream = srv.json("GET", f"/api/vehicle/gasrecords?vehicleId={car}")
         check("and upstream's API shows it the server's way", status == 200 and upstream and upstream[0]["cost"].startswith("41,07"), str(upstream)[:200])
+    finally:
+        srv.stop()
+
+    print("A server with sign-in: people, phones and CANary keys")
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
+
+    plain = urllib.request.build_opener(NoRedirect)
+
+    def answer(method, path, body=None, headers=None):
+        """The status as sent, a redirect to the sign-in page included (urllib would follow it)."""
+        req = urllib.request.Request(srv.base + path, data=body, method=method, headers=headers or {})
+        try:
+            with plain.open(req, timeout=60) as r:
+                return r.status
+        except urllib.error.HTTPError as e:
+            return e.code
+
+    secure = work / "signin"
+    shutil.copytree(published, secure, ignore=shutil.ignore_patterns("data", "smoke.log"))
+    srv = Server(secure)
+    try:
+        srv.start()
+        jh = {"Content-Type": "application/json"}
+        status, added = srv.json("POST", "/api/vehicles/add", body=json.dumps({
+            "year": "2016", "make": "BMW", "model": "435i", "identifier": "LicensePlate", "licensePlate": "OWN1", "fuelType": "Gasoline"}).encode(), headers=jh)
+        car = ((added or {}).get("additionalData") or {}).get("vehicleId", 1)
+        srv.request("POST", "/Canary/SetEnabled", form={"enabled": "true"})
+        status, ok = srv.json("POST", "/Login/CreateLoginCreds", form={"userName": "owner", "password": "owner-pass-1"})
+        signed_in_needed = False
+        for _ in range(40):
+            if answer("GET", "/api/app/sync") in (401, 302):
+                signed_in_needed = True
+                break
+            time.sleep(0.25)
+        check("turning sign-in on makes the API ask for it", ok is True and signed_in_needed, f"{status} {ok}")
+        jar = __import__("http.cookiejar").cookiejar.CookieJar()
+        browser = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+
+        def web(method, path, form=None):
+            data = urllib.parse.urlencode(form, doseq=True).encode() if form is not None else None
+            req = urllib.request.Request(srv.base + path, data=data, method=method,
+                                         headers={"Content-Type": "application/x-www-form-urlencoded"} if data is not None else {})
+            try:
+                with browser.open(req, timeout=60) as r:
+                    body = r.read()
+                    code = r.status
+            except urllib.error.HTTPError as e:
+                body, code = e.read(), e.code
+            try:
+                return code, json.loads(body)
+            except ValueError:
+                return code, body.decode("utf-8", "replace")
+
+        status, reply = web("POST", "/Login/Login", {"userName": "owner", "password": "owner-pass-1", "isPersistent": "true"})
+        status, page = web("GET", "/Admin")
+        check("the owner account opens the admin page", status == 200 and "Owner account" in page and "Add a person" in page, str(status))
+
+        def phone(username, password, device):
+            status, reply = srv.json("POST", "/api/app/signin", body=json.dumps({"username": username, "password": password, "device": device}).encode(), headers=jh)
+            return (reply or {}).get("token"), reply
+
+        owner_token, reply = phone("owner", "owner-pass-1", "Owner's Pixel")
+        oh = {"x-api-key": owner_token or "", "Content-Type": "application/json"}
+        status, setup = srv.json("POST", f"/api/app/canary/setup?vehicleId={car}", body=b"{}", headers=oh)
+        key1 = (setup or {}).get("apiKey")
+        check("the owner account gets a key for CANary from the phone (0.7.1 refused it)", status == 200 and bool(key1) and setup.get("serverTime", 0) > 0, f"{status} {setup}")
+        checkin = {"device": "canary-signin", "name": "CANary-S1", "fw": "0.4.0", "board": "smoke-test", "vin": "WBA4B3C51GG123456",
+                   "profile": {"id": "smoke", "name": "Smoke", "hash": "00000000"}, "odometer_km": 100000.0, "odometer_time": int(time.time()),
+                   "state": "off", "time": int(time.time()), "pending_trips": 0, "link_code": "246810"}
+        status, reply = srv.json("POST", f"/api/canary/checkin?vehicleId={car}", body=json.dumps(checkin).encode(), headers={"x-api-key": key1 or "", **jh})
+        check("CANary checks in with that key", status == 200 and (reply or {}).get("ok"), f"{status} {reply}")
+        status, view = srv.json("GET", f"/api/app/canary/status?vehicleId={car}", headers=oh)
+        check("the phone sees that Glovebox heard from CANary, and the key it uses", status == 200 and view.get("enabled") and (view.get("device") or {}).get("seenAt", 0) >= setup.get("serverTime", 0) - 5
+              and (view.get("key") or {}).get("inUse") is True and (view.get("device") or {}).get("linkCode") == "246810", f"{status} {view}")
+        status, setup2 = srv.json("POST", f"/api/app/canary/setup?vehicleId={car}", body=b"{}", headers=oh)
+        key2 = (setup2 or {}).get("apiKey")
+        status, reply = srv.json("POST", f"/api/canary/checkin?vehicleId={car}", body=json.dumps(checkin).encode(), headers={"x-api-key": key1 or "", **jh})
+        check("setting it up again keeps the old key working until the device moves on", status == 200, str(status))
+        status, reply = srv.json("POST", f"/api/canary/checkin?vehicleId={car}", body=json.dumps(checkin).encode(), headers={"x-api-key": key2 or "", **jh})
+        status_old = answer("POST", f"/api/canary/checkin?vehicleId={car}", body=json.dumps(checkin).encode(), headers={"x-api-key": key1 or "", **jh})
+        check("once it checks in with the new key, the old one is gone", bool(key2) and key2 != key1 and status == 200 and status_old in (302, 401, 403), f"{status} {status_old}")
+        status, match = srv.json("GET", "/api/app/canary/vehicle?vin=WBA4B3C51GG123456", headers=oh)
+        check("the phone finds the car by CANary's VIN", status == 200 and match.get("vehicleId") == car, f"{status} {match}")
+
+        status, reply = web("POST", "/Admin/AddUser", {"userName": "sarah", "email": "sarah@example.com", "password": "sarah-pass-1", "isAdmin": "false", "vehicleIds": [str(car)]})
+        sarah = ((reply or {}).get("user") or {}).get("id")
+        check("an admin adds a person straight away, with a password and a car", status == 200 and reply.get("ok") and sarah, f"{status} {reply}")
+        status, reply = web("POST", "/Admin/AddUser", {"userName": "Sarah", "password": "whatever-1"})
+        check("a second person with the same name is refused", status == 400 and "already" in (reply or {}).get("error", ""), f"{status} {reply}")
+        sarah_token, reply = phone("sarah", "sarah-pass-1", "Sarah's iPhone")
+        sh = {"x-api-key": sarah_token or "", "Content-Type": "application/json"}
+        status, sync = srv.json("GET", "/api/app/sync", headers=sh)
+        check("the new person signs in on a phone and sees the car given to them", bool(sarah_token) and status == 200
+              and [v["id"] for v in sync.get("vehicles", [])] == [car] and sync["account"].get("owner") is False and sync["account"].get("admin") is False, f"{status} {str(sync)[:200]}")
+        status, sync = srv.json("GET", "/api/app/sync", headers=oh)
+        check("the owner's sync says it is the owner", status == 200 and sync["account"].get("owner") is True and sync["account"].get("admin") is True, str(sync.get("account")))
+        status, reply = web("POST", "/Admin/SetUserPassword", {"userId": str(sarah), "password": "new-sarah-pass"})
+        token, _ = phone("sarah", "new-sarah-pass", "Sarah's iPad")
+        check("an admin sets a new password and it works at once", status == 200 and bool(token), f"{status} {reply}")
+        status, reply = web("POST", "/Admin/SetUserVehicles", {"userId": str(sarah)})
+        status2, sync = srv.json("GET", "/api/app/sync", headers=sh)
+        check("taking a car away takes it off their phone", status == 200 and status2 == 200 and sync.get("vehicles") == [], f"{status} {str(sync)[:200]}")
+        web("POST", "/Admin/SetUserVehicles", {"userId": str(sarah), "vehicleIds": [str(car)]})
+        status, page = web("GET", "/Admin")
+        check("the admin page lists the person and their phones", status == 200 and "sarah" in page and ("Sarah&#x27;s iPhone" in page or "Sarah's iPhone" in page), str(status))
+        status, link = web("POST", "/Admin/LinkPhoneFor", {"userId": str(sarah), "device": "Sarah's Watch"})
+        linked = urllib.parse.parse_qs(urllib.parse.urlparse((link or {}).get("link", "x://x?")).query).get("token", [""])[0]
+        status2, sync = srv.json("GET", "/api/app/sync", headers={"x-api-key": linked})
+        check("an admin links a phone for someone: the code signs the app in as them", status == 200 and linked and status2 == 200 and sync["account"]["name"] != "", f"{status} {link}")
+        status, page = web("GET", "/Admin")
+        found = __import__("re").search(r'<script type="application/json" id="adminData">(.*?)</script>', page, __import__("re").S)
+        listed = json.loads(found.group(1)) if found else {"keys": []}
+        sarahs = [k["id"] for k in listed["keys"] if k["user"] == sarah and k["kind"] == "phone"]
+        revoked = sum(1 for kid in sarahs if web("POST", "/Admin/RevokeKey", {"keyId": str(kid)})[0] == 200)
+        status = answer("GET", "/api/app/sync", headers=sh)
+        status2 = answer("GET", "/api/app/sync", headers=oh)
+        check("removing a phone's key signs that phone out, and only that one", revoked == 3 and status in (401, 302) and status2 == 200, f"{revoked} keys, sync {status} / owner {status2}")
+        status, reply = web("POST", "/Admin/Invite", {"email": "brother@example.com", "send": "false"})
+        invite = (reply or {}).get("link", "")
+        status2, page = srv.request("GET", invite.replace(srv.base, "")) if invite.startswith(srv.base) else (0, b"")
+        check("an invite is a link to the sign-up page with the code filled in", status == 200 and "/Login/Registration?token=" in invite and status2 == 200
+              and reply["code"].encode() in page, f"{status} {reply}")
+        status, reply = web("POST", "/Admin/ServerAddress", {"address": "glovebox.example.com"})
+        stored = json.loads((secure / "data" / "config" / "serverConfig.json").read_text()) if (secure / "data" / "config" / "serverConfig.json").exists() else {}
+        check("the server address is saved as https://, beside the other server settings", status == 200 and reply.get("address") == "https://glovebox.example.com"
+              and stored.get("LUBELOGGER_DOMAIN") == "https://glovebox.example.com", f"{status} {reply} {stored}")
+        status, reply = web("POST", "/Admin/ServerAddress", {"address": "http://192.168.1.20:8080"})
+        check("a home-network address is accepted with a warning", status == 200 and "home network" in (reply.get("problem") or ""), f"{status} {reply}")
+        web("POST", "/Admin/ServerAddress", {"address": ""})
+        stored = json.loads((secure / "data" / "config" / "serverConfig.json").read_text())
+        check("clearing it removes only that setting", "LUBELOGGER_DOMAIN" not in stored, str(stored))
+        status, reply = web("POST", "/Admin/Registration", {"mode": "closed"})
+        status2, reply2 = web("POST", "/Admin/Invite", {"email": "cousin@example.com"})
+        check("with sign-up closed, invites are refused", status == 200 and status2 == 400, f"{status} {status2} {reply2}")
+        web("POST", "/Admin/Registration", {"mode": "invite"})
+
+        sarah_token, _ = phone("sarah", "new-sarah-pass", "Sarah's iPhone")
+        sh = {"x-api-key": sarah_token or "", "Content-Type": "application/json"}
+        web("POST", "/Canary/SetEnabled", {"enabled": "false"})
+        status, reply = srv.json("POST", f"/api/app/canary/setup?vehicleId={car}", body=b"{}", headers=oh)
+        status2, reply2 = srv.json("POST", f"/api/app/canary/setup?vehicleId={car}", body=b"{}", headers=sh)
+        check("with CANary off, setup says so, and only the owner may switch it on", status == 409 and reply.get("code") == "canary_off" and reply.get("canEnable") is True
+              and status2 == 409 and reply2.get("canEnable") is False, f"{status} {reply} / {status2} {reply2}")
+        status, _ = srv.json("POST", "/api/app/canary/enable", body=b"{}", headers=sh)
+        status2, reply2 = srv.json("POST", "/api/app/canary/enable", body=b"{}", headers=oh)
+        check("the owner switches CANary on from the phone; others can't", status == 403 and status2 == 200 and srv.request("GET", "/api/canary/hello", headers={"x-api-key": key2 or ""})[0] == 200,
+              f"{status} {status2} {reply2}")
+        status, setup = srv.json("POST", f"/api/app/canary/setup?vehicleId={car}", body=b"{}", headers=sh)
+        check("someone who can edit the car sets CANary up with a key of their own", status == 200 and bool(setup.get("apiKey")), f"{status} {setup}")
+
+        jar2 = __import__("http.cookiejar").cookiejar.CookieJar()
+        other = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar2))
+        other.open(urllib.request.Request(srv.base + "/Login/Login", data=urllib.parse.urlencode({"userName": "sarah", "password": "new-sarah-pass"}).encode(), method="POST"))
+        try:
+            code = other.open(urllib.request.Request(srv.base + "/Admin/AddUser", data=b"userName=x&password=12345678", method="POST")).status
+        except urllib.error.HTTPError as e:
+            code = e.code
+        check("someone who isn't an admin can't use the admin page", code == 403, str(code))
+        time.sleep(1)
+        status, page = web("GET", "/Admin#keys")
+        check("the admin page shows when each key was last used", status == 200 and "used just now" in page, str(status))
     finally:
         srv.stop()
 

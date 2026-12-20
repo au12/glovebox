@@ -200,7 +200,8 @@ private fun HomePage(activity: MainActivity, open: (SettingsPage) -> Unit) {
 
     SettingsGroup("This phone") {
         VehicleRow(s, data)
-        if (data.canaryOnServer || s.canaryMac != null) {
+        // The owner account sees CANary even while it is off on the server: setting it up switches it on.
+        if (data.canaryOnServer || s.canaryMac != null || data.account.owner) {
             RowLine()
             val (text, tone) = canaryStatus(s, link)
             NavRow(Icons.Outlined.MonitorHeart, "CANary", text, tone) {
@@ -334,7 +335,7 @@ private fun AccountPage() {
         InkButton("Sync now", Modifier.weight(1f), icon = Icons.Outlined.Sync) { SyncWorker.now(ctx) }
         QuietButton("Sign out", Modifier.weight(1f)) { confirmSignOut = true }
     }
-    Hint("To sign this phone out from elsewhere, delete its key (\"Glovebox app · …\") under Settings > API keys on the web.")
+    Hint("To sign this phone out from elsewhere: on the web, Admin › Phones & keys (or Phones & keys in your account menu), then Remove.")
     if (confirmSignOut) {
         AlertDialog(
             onDismissRequest = { confirmSignOut = false },

@@ -899,6 +899,15 @@ function loadTabFromURL() {
 $(function () {
     bindTabEvent();
     loadTabFromURL();
+    //Glovebox: the account menu on other pages sends people here to open its dialogs
+    var opener = new URLSearchParams(window.location.search).get('open');
+    if (opener && ['profile', 'ownerProfile', 'household', 'keys'].includes(opener)) {
+        var url = new URL(window.location.href);
+        url.searchParams.delete('open');
+        window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+        var fns = { profile: showAccountInformationModal, ownerProfile: showRootAccountInformationModal, household: showHouseholdModal, keys: showUserApiKeyModal };
+        fns[opener]();
+    }
     //bind to browser pop state
     window.addEventListener('popstate', function (event) {
         hideActiveModal();

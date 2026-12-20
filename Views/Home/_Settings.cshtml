@@ -436,53 +436,27 @@
 
             @if (isRoot)
             {
-                <!-- Server -->
+                <!-- Server: everything that affects everyone lives on the admin page now -->
                 <section class="gb-settings-page" data-settings-section="admin">
                     <header>
                         <h2>@translator.Translate(userLanguage, "Server")</h2>
-                        <p>@translator.Translate(userLanguage, "Settings that affect everyone on this Glovebox server.")</p>
+                        <p>@translator.Translate(userLanguage, "Settings that affect everyone on this Glovebox server are on the admin page.")</p>
                     </header>
-                    <div class="gb-group">
-                        <div class="gb-row">
-                            <div class="gb-row-text"><label for="enableAuth">@translator.Translate(userLanguage, "Require sign-in")</label><p>@translator.Translate(userLanguage, "Protects Glovebox with a username and password.")</p></div>
-                            <div class="gb-row-control form-switch"><input class="form-check-input" onchange="enableAuthCheckChanged()" type="checkbox" role="switch" id="enableAuth" checked="@cfg.EnableAuth"></div>
-                        </div>
-                        <div class="gb-row">
-                            <div class="gb-row-text"><label for="enableCanary">@translator.Translate(userLanguage, "CANary diagnostics")</label><p>@translator.Translate(userLanguage, "Adds a CANary section to every vehicle: engine-health checks, trouble codes and a weekly report from a CANary device in the car. Leave it off if you don't have one.") <a href="https://github.com/au12/glovebox/blob/main/docs/canary.md" target="_blank" rel="noopener">@translator.Translate(userLanguage, "How it works")</a></p></div>
-                            <div class="gb-row-control form-switch"><input class="form-check-input" onchange="setCanaryEnabled(this)" type="checkbox" role="switch" id="enableCanary" checked="@canaryStore.Enabled"></div>
-                        </div>
-                        <div class="gb-row">
-                            <div class="gb-row-text"><strong>@translator.Translate(userLanguage, "Backups")</strong><p>@translator.Translate(userLanguage, "A backup contains your database, photos, attachments and settings.")</p></div>
-                            <div class="gb-row-control">
-                                <button type="button" onclick="makeBackup()" class="btn btn-secondary"><i class="bi bi-download"></i>@translator.Translate(userLanguage, "Download backup")</button>
-                                <input onChange="restoreBackup(this)" type="file" accept=".zip" class="d-none" id="inputBackup">
-                                <button type="button" onclick="openRestoreBackup()" class="btn btn-ghost"><i class="bi bi-upload"></i>@translator.Translate(userLanguage, "Restore")</button>
-                            </div>
-                        </div>
-                        <div class="gb-row">
-                            <div class="gb-row-text"><strong>@translator.Translate(userLanguage, "Translations")</strong></div>
-                            <div class="gb-row-control">
-                                <button type="button" onclick="showTranslationDownloader()" class="btn btn-secondary"><i class="bi bi-translate"></i>@translator.Translate(userLanguage, "Get translations")</button>
-                                <input onChange="uploadLanguage(this)" type="file" accept=".json" class="d-none" id="inputLanguage">
-                                <button type="button" onclick="openUploadLanguage()" class="btn btn-ghost"><i class="bi bi-upload"></i>@translator.Translate(userLanguage, "Upload")</button>
-                            </div>
-                        </div>
-                        <div class="gb-row">
-                            <div class="gb-row-text"><strong>@translator.Translate(userLanguage, "Extra fields")</strong><p>@translator.Translate(userLanguage, "Add your own fields to any record type.")</p></div>
-                            <div class="gb-row-control"><button type="button" onclick="showExtraFieldModal()" class="btn btn-secondary"><i class="bi bi-ui-checks"></i>@translator.Translate(userLanguage, "Manage")</button></div>
-                        </div>
-                        @if (config.GetCustomWidgetsEnabled())
+                    <div class="gb-group gb-admin-jump">
+                        @foreach (var (part, icon, title, help) in new[] {
+                            ("people", "bi-people", "People", cfg.EnableAuth ? "Add your family, invite people, choose who sees which car" : "Sign-in is off: turn it on to add people"),
+                            ("keys", "bi-phone", "Phones & keys", "Link a phone, see every signed-in phone and key, sign one out"),
+                            ("canary", "bi-activity", "CANary", canaryStore.Enabled ? "On: devices, when each was last heard from, their keys" : "Off: switch it on to add a device"),
+                            ("signin", "bi-shield-lock", "Sign-in", cfg.EnableAuth ? "On: the owner account, who can join, single sign-on" : "Off: anyone on the network gets in"),
+                            ("server", "bi-hdd-network", "Server", "The address phones use, backups, email, extra fields, translations") })
                         {
-                            <div class="gb-row">
-                                <div class="gb-row-text"><strong>@translator.Translate(userLanguage, "Custom widgets")</strong></div>
-                                <div class="gb-row-control"><button type="button" onclick="showCustomWidgets()" class="btn btn-secondary"><i class="bi bi-code-slash"></i>@translator.Translate(userLanguage, "Edit")</button></div>
-                            </div>
+                            <a class="gb-row" href="/Admin#@part">
+                                <div class="gb-row-text"><strong><i class="bi @icon me-2"></i>@translator.Translate(userLanguage, title)</strong><p>@translator.Translate(userLanguage, help)</p></div>
+                                <div class="gb-row-control"><i class="bi bi-chevron-right"></i></div>
+                            </a>
                         }
-                        <div class="gb-row">
-                            <div class="gb-row-text"><strong>@translator.Translate(userLanguage, "Server configuration")</strong><p>@translator.Translate(userLanguage, "Database, email, single sign-on, server URL and other advanced options.")</p></div>
-                            <div class="gb-row-control"><a href="/setup" class="btn btn-secondary"><i class="bi bi-sliders"></i>@translator.Translate(userLanguage, "Open")</a></div>
-                        </div>
                     </div>
+                    <a href="/Admin" class="btn btn-primary"><i class="bi bi-shield-lock"></i>@translator.Translate(userLanguage, "Open Admin")</a>
                 </section>
             }
 

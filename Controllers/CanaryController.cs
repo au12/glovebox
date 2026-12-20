@@ -32,11 +32,13 @@ namespace CarCareTracker.Controllers
         private readonly IServiceRecordDataAccess _service;
         private readonly ICollisionRecordDataAccess _repairs;
         private readonly CanaryRecalls _recalls;
+        private readonly CanaryKeys _keys;
 
         public CanaryController(CanaryStore store, CanaryReportBuilder reports, CanaryCodeBook codeBook, CanaryGuide guide, ICanaryLogic logic,
             IVehicleDataAccess vehicles, IUserLogic userLogic, IConfigHelper config, ILogger<CanaryController> logger,
-            IServiceRecordDataAccess service, ICollisionRecordDataAccess repairs, CanaryRecalls recalls)
+            IServiceRecordDataAccess service, ICollisionRecordDataAccess repairs, CanaryRecalls recalls, CanaryKeys keys)
         {
+            _keys = keys;
             _recalls = recalls;
             _service = service;
             _repairs = repairs;
@@ -145,6 +147,16 @@ namespace CarCareTracker.Controllers
                     return Refuse("check-in is not valid JSON");
                 }
                 var result = _logic.Checkin(vehicleId, doc.RootElement, User, GetUserID());
+                try
+                {
+                    /* which key the device used: its older keys go once it has moved on to a new one */
+                    string key = Request.Headers["x-api-key"].ToString();
+                    _keys.Used(vehicleId, string.IsNullOrWhiteSpace(key) ? Request.Query["apiKey"].ToString() : key);
+                }
+                catch (Exception ex) when (!Middleware.DataStoreGuard.IsDataStoreFailure(ex))
+                {
+                    _logger.LogWarning($"CANary: the key of vehicle {vehicleId}'s device could not be noted: {ex.Message}");
+                }
                 var reply = new Dictionary<string, object>
                 {
                     ["ok"] = true,
@@ -305,7 +317,9 @@ namespace CarCareTracker.Controllers
                 Guide = _guide,
                 Clock = _reports.ClockFor(vehicleId),
                 AuthEnabled = _config.GetServerAuthEnabled(),
-                ServerUrl = $"{Request.Scheme}://{Request.Host}{Request.PathBase}",
+                ServerUrl = PublicUrl(),
+                CurrentKey = CanEdit(vehicleId) ? _keys.Current(vehicleId) : null,
+                KeyState = CanEdit(vehicleId) ? _keys.State(vehicleId) : null,
                 CanEdit = CanEdit(vehicleId),
                 OdometerUnit = _logic.OdometerUnit(vehicleId, User),
                 TripCount = trips.Count,
@@ -580,7 +594,10 @@ namespace CarCareTracker.Controllers
             return Json(OperationResponse.Succeed(mute ? "This check is no longer reported" : "This check is reported again"));
         }
 
-        /// <summary>Creates an API key for the device and shows it once.</summary>
+        /// <summary>
+        /// Creates a key for the device and shows it once (the web page's way; the phone app does this by itself).
+        /// The device's older keys are deleted once it checks in with this one.
+        /// </summary>
         [TypeFilter(typeof(CollaboratorFilter), Arguments = new object[] { false, true, HouseholdPermission.Edit })]
         [HttpPost]
         public IActionResult CreateKey(int vehicleId)
@@ -589,13 +606,17 @@ namespace CarCareTracker.Controllers
             {
                 return Json(OperationResponse.Failed("This Glovebox has no login, so the device needs no key."));
             }
-            var existing = _userLogic.GetAPIKeysByUserId(GetUserID()).Select(x => x.Name).ToHashSet();
-            string name = $"CANary vehicle {vehicleId}";
-            for (int n = 2; existing.Contains(name); n++)
-            {
-                name = $"CANary vehicle {vehicleId} ({n})";
-            }
-            return Json(_userLogic.CreateAPIKey(GetUserID(), name, new List<HouseholdPermission> { HouseholdPermission.View, HouseholdPermission.Edit }));
+            var issued = _keys.Issue(vehicleId, _vehicles.GetVehicleById(vehicleId), GetUserID(), "web page");
+            return Json(issued == null
+                ? OperationResponse.Failed("A key could not be made.")
+                : OperationResponse.Succeed("Key created", new { apiKey = issued.Value.Key, name = issued.Value.Record.Name }));
+        }
+
+        /// <summary>The address phones and devices reach this server at: the configured server URL, else this request's.</summary>
+        private string PublicUrl()
+        {
+            string domain = _config.GetServerDomain();
+            return !string.IsNullOrWhiteSpace(domain) ? domain.TrimEnd('/') : $"{Request.Scheme}://{Request.Host}{Request.PathBase}";
         }
 
         [TypeFilter(typeof(CollaboratorFilter), Arguments = new object[] { false, true, HouseholdPermission.Delete })]

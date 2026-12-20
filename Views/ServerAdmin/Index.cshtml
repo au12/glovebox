@@ -1,0 +1,667 @@
+@using CarCareTracker.Helper
+@using System.Text.Json
+@model GloveboxAdminViewModel
+@inject IConfigHelper config
+@inject ITranslationHelper translator
+@{
+    ViewData["Title"] = "Admin";
+    var userConfig = config.GetUserConfig(User);
+    var lang = userConfig.UserLanguage;
+    string T(string s) => translator.Translate(lang, s);
+    var keysSince = DateTimeOffset.FromUnixTimeSeconds(Model.KeysSince).ToLocalTime().ToString("MMM d");
+    string KeyUse(AdminKey k) => k.LastUsed.HasValue ? $"{T("used")} {Ago(k.LastUsed)}" : k.MadeAt.HasValue ? T("not used yet") : $"{T("not used since")} {keysSince}";
+    string KeyUseTitle(AdminKey k) => k.LastUsed.HasValue ? Exact(k.LastUsed) : k.MadeAt.HasValue ? $"{T("Made")} {Exact(k.MadeAt)}" : string.Empty;
+    var activeUsers = Model.Users.Count;
+    var phones = Model.Keys.Where(k => k.Kind == "phone").ToList();
+    var canaryKeys = Model.Keys.Where(k => k.Kind == "canary").ToList();
+    var otherKeys = Model.Keys.Where(k => k.Kind == "other").ToList();
+    var lastPhone = phones.Where(k => k.LastUsed.HasValue).Select(k => k.LastUsed).DefaultIfEmpty(null).Max();
+    var lastDevice = Model.Devices.Where(d => d.SeenAt > 0).Select(d => (long?)d.SeenAt).DefaultIfEmpty(null).Max();
+    var carsTotal = Model.Vehicles.Count(v => !v.Sold);
+    var invites = Model.Invites.Where(i => !i.ForExistingUser).ToList();
+    var resets = Model.Invites.Where(i => i.ForExistingUser).ToList();
+    var data = JsonSerializer.Serialize(new
+    {
+        isRoot = Model.IsRoot,
+        auth = Model.AuthEnabled,
+        emailReady = Model.EmailReady,
+        server = Model.ServerAddress,
+        registration = Model.Registration,
+        vehicles = Model.Vehicles.Select(v => new { id = v.Id, name = v.Name, sold = v.Sold }),
+        users = Model.Users.Select(u => new { id = u.Id, name = u.UserName, email = u.Email, admin = u.IsAdmin, password = u.HasPassword, cars = u.VehicleIds, visible = u.VisibleCount, you = u.IsYou, lastActive = u.LastActive }),
+        keysSince = keysSince,
+        keys = Model.Keys.Select(k => new { id = k.Id, user = k.UserId, kind = k.Kind, name = k.Display, access = k.Access, lastUsed = k.LastUsed, madeAt = k.MadeAt, canRevoke = k.CanRevoke, vehicle = k.VehicleName })
+    });
+}
+@functions {
+    static string Ago(long? unix)
+    {
+        if (unix is not > 0) return "never";
+        long s = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - unix.Value;
+        if (s < 90) return "just now";
+        if (s < 3600) return $"{s / 60} min ago";
+        if (s < 86400) return $"{s / 3600} h ago";
+        if (s < 14 * 86400) return $"{s / 86400} day{(s / 86400 == 1 ? "" : "s")} ago";
+        return DateTimeOffset.FromUnixTimeSeconds(unix.Value).ToLocalTime().ToString("MMM d, yyyy");
+    }
+    static string Exact(long? unix) => unix is > 0 ? DateTimeOffset.FromUnixTimeSeconds(unix.Value).ToLocalTime().ToString("f") : string.Empty;
+    static string HostOf(string url) => Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.Authority + (u.AbsolutePath == "/" ? "" : u.AbsolutePath) : url;
+    static string Fresh(long? unix, int warnDays)
+    {
+        if (unix is not > 0) return "info";
+        long d = (DateTimeOffset.UtcNow.ToUnixTimeSeconds() - unix.Value) / 86400;
+        return d >= warnDays ? "soon" : "ok";
+    }
+}
+@section Nav {
+    <partial name="_AppBar" />
+}
+@section Scripts {
+    <script src="~/js/settings.js?v=@StaticHelper.AssetVersion"></script>
+    <script src="~/lib/qrcode/qrcode.js"></script>
+    <script src="~/js/admin.js?v=@StaticHelper.AssetVersion"></script>
+}
+<div class="gb-page gb-admin" id="gbAdmin">
+    <div class="gb-garage-head" style="margin-bottom:1.25rem;">
+        <div>
+            <h1>@T("Admin")</h1>
+            <div class="gb-status-line">
+                <span>Glovebox @Model.GloveboxVersion</span>
+                <span>@Model.Database</span>
+                <span>@(Model.AuthEnabled ? T("Sign-in on") : T("Sign-in off"))</span>
+            </div>
+        </div>
+    </div>
+    <div class="gb-settings">
+        <nav class="gb-settings-nav" aria-label="@T("Admin sections")">
+            <button type="button" data-settings-page="overview"><i class="bi bi-speedometer2"></i>@T("Overview")</button>
+            <button type="button" data-settings-page="people"><i class="bi bi-people"></i>@T("People")</button>
+            <button type="button" data-settings-page="keys"><i class="bi bi-phone"></i>@T("Phones & keys")</button>
+            <button type="button" data-settings-page="canary"><i class="bi bi-activity"></i>CANary</button>
+            @if (Model.IsRoot)
+            {
+                <button type="button" data-settings-page="signin"><i class="bi bi-shield-lock"></i>@T("Sign-in")</button>
+                <button type="button" data-settings-page="server"><i class="bi bi-hdd-network"></i>@T("Server")</button>
+            }
+        </nav>
+
+        <div>
+            <!-- Overview -->
+            <section class="gb-settings-page" data-settings-section="overview" data-admin-part="overview">
+                <header>
+                    <h2>@T("Overview")</h2>
+                    <p>@T("How this Glovebox server is set up, and anything that needs doing.")</p>
+                </header>
+                @if (Model.Notices.Any())
+                {
+                    <div class="gb-admin-notices">
+                        @foreach (var n in Model.Notices)
+                        {
+                            <div class="gb-admin-notice gb-admin-notice--@n.Level">
+                                <i class="bi @(n.Level == "bad" ? "bi-exclamation-octagon-fill" : n.Level == "warn" ? "bi-exclamation-triangle-fill" : "bi-info-circle-fill")"></i>
+                                <p>@n.Text</p>
+                                @if (!string.IsNullOrEmpty(n.Section) && (Model.IsRoot || n.Section is not ("signin" or "server")))
+                                {
+                                    <button type="button" class="btn btn-sm btn-secondary" data-admin-go="@n.Section">@n.Action</button>
+                                }
+                            </div>
+                        }
+                    </div>
+                }
+                else
+                {
+                    <div class="gb-admin-allgood"><i class="bi bi-check-circle-fill"></i><span>@T("Everything is set up. Nothing needs doing.")</span></div>
+                }
+                <div class="gb-admin-tiles">
+                    <button type="button" class="gb-admin-tile" data-admin-go="people">
+                        <span class="gb-admin-tile-label"><i class="bi bi-people"></i>@T("People")</span>
+                        @if (Model.AuthEnabled)
+                        {
+                            <strong>@(activeUsers + 1)</strong>
+                            <small>@(activeUsers == 0 ? T("Just the owner account") : $"{activeUsers} {(activeUsers == 1 ? "person" : "people")} and the owner")@(invites.Count > 0 ? $" · {invites.Count} invited" : "")</small>
+                        }
+                        else
+                        {
+                            <strong>1</strong>
+                            <small>@T("Sign-in is off: one shared account")</small>
+                        }
+                    </button>
+                    <button type="button" class="gb-admin-tile" data-admin-go="keys">
+                        <span class="gb-admin-tile-label"><i class="bi bi-phone"></i>@T("Phones")</span>
+                        <strong>@phones.Count</strong>
+                        <small>@(phones.Count == 0 ? T("No phone signed in yet") : $"Last synced {Ago(lastPhone)}")</small>
+                    </button>
+                    <button type="button" class="gb-admin-tile" data-admin-go="canary">
+                        <span class="gb-admin-tile-label"><i class="bi bi-activity"></i>CANary</span>
+                        @if (Model.CanaryEnabled)
+                        {
+                            <strong>@Model.Devices.Count @(Model.Devices.Count == 1 ? "device" : "devices")</strong>
+                            <small>@(Model.Devices.Count == 0 ? T("On, waiting for a device") : $"Last heard from {Ago(lastDevice)}")</small>
+                        }
+                        else
+                        {
+                            <strong>@T("Off")</strong>
+                            <small>@T("Switch it on to add a device")</small>
+                        }
+                    </button>
+                    <button type="button" class="gb-admin-tile" data-admin-go="@(Model.IsRoot ? "signin" : "people")">
+                        <span class="gb-admin-tile-label"><i class="bi bi-shield-lock"></i>@T("Sign-in")</span>
+                        <strong>@(Model.AuthEnabled ? T("On") : T("Off"))</strong>
+                        <small>@(Model.AuthEnabled ? (Model.OidcConfigured ? $"Password and {Model.OidcName}" : T("With a password")) : T("Anyone on the network gets in"))</small>
+                    </button>
+                    <button type="button" class="gb-admin-tile" data-admin-go="@(Model.IsRoot ? "server" : "overview")">
+                        <span class="gb-admin-tile-label"><i class="bi bi-globe2"></i>@T("Server address")</span>
+                        <strong class="gb-admin-tile-host">@HostOf(Model.ServerAddress)</strong>
+                        <small>@(Model.ServerAddressProblem != null ? T("Only works at home") : Model.ServerAddressSource == "page" ? T("Not set: taken from this page") : T("What phones and CANary use"))</small>
+                    </button>
+                    <button type="button" class="gb-admin-tile" data-admin-go="@(Model.IsRoot ? "server" : "overview")">
+                        <span class="gb-admin-tile-label"><i class="bi bi-envelope"></i>@T("Email")</span>
+                        <strong>@(Model.EmailReady ? T("Set up") : T("Not set up"))</strong>
+                        <small>@(Model.EmailReady ? T("Invites and resets go by email") : T("Invites go out as links"))</small>
+                    </button>
+                </div>
+            </section>
+
+            <!-- People -->
+            <section class="gb-settings-page" data-settings-section="people" data-admin-part="people">
+                <header>
+                    <h2>@T("People")</h2>
+                    <p>@T("Everyone who signs in to this Glovebox, which cars they see, and their phones.")</p>
+                </header>
+                @if (!Model.AuthEnabled)
+                {
+                    <div class="gb-admin-empty">
+                        <i class="bi bi-person-lock"></i>
+                        <h3>@T("Turn on sign-in to add people")</h3>
+                        <p>@T("With sign-in off, everyone who opens Glovebox uses one shared account. Turn it on and you choose the owner account's name and password; then add your family here, each with their own sign-in, cars and phones.")</p>
+                        @if (Model.IsRoot)
+                        {
+                            <button type="button" class="btn btn-primary" onclick="adminTurnOnSignIn()"><i class="bi bi-shield-lock"></i>@T("Turn on sign-in")</button>
+                        }
+                    </div>
+                }
+                else
+                {
+                    <div class="gb-admin-toolbar">
+                        <button type="button" class="btn btn-primary" onclick="adminAddPerson()"><i class="bi bi-person-plus"></i>@T("Add a person")</button>
+                        @if (Model.Registration != "closed")
+                        {
+                            <button type="button" class="btn btn-secondary" onclick="adminInvite()"><i class="bi bi-link-45deg"></i>@T("Invite by link")</button>
+                        }
+                    </div>
+                    <div class="gb-group gb-admin-list">
+                        <div class="gb-admin-person gb-admin-person--owner">
+                            <span class="gb-avatar gb-admin-avatar-owner"><i class="bi bi-key-fill"></i></span>
+                            <div class="gb-admin-person-main">
+                                <strong>@T("Owner account") @if (Model.IsRoot) { <span class="gb-admin-you">@T("you")</span> }</strong>
+                                <p>@T("Made when sign-in was turned on. It can do everything and sees every car.")</p>
+                            </div>
+                            @if (Model.IsRoot)
+                            {
+                                <div class="gb-admin-chips">
+                                    <span class="gb-admin-tag"><i class="bi bi-phone"></i>@phones.Count(k => k.UserId == -1)</span>
+                                </div>
+                                <button type="button" class="btn btn-sm btn-secondary" onclick="adminOwnerAccount()">@T("Change sign-in")</button>
+                            }
+                        </div>
+                        @foreach (var u in Model.Users)
+                        {
+                            <button type="button" class="gb-admin-person" onclick="adminOpenPerson(@u.Id)">
+                                <span class="gb-avatar">@GloveboxFormat.Initials(u.UserName)</span>
+                                <div class="gb-admin-person-main">
+                                    <strong>@u.UserName @if (u.IsYou) { <span class="gb-admin-you">@T("you")</span> }</strong>
+                                    <p>@(string.IsNullOrWhiteSpace(u.Email) ? T("No email address") : u.Email)</p>
+                                </div>
+                                <div class="gb-admin-chips">
+                                    @if (u.IsAdmin)
+                                    {
+                                        <span class="gb-admin-tag gb-admin-tag--strong">@T("Admin")</span>
+                                    }
+                                    @if (!u.HasPassword)
+                                    {
+                                        <span class="gb-admin-tag">@T("Single sign-on")</span>
+                                    }
+                                    <span class="gb-admin-tag @(u.VisibleCount == 0 && carsTotal > 0 ? "gb-admin-tag--warn" : "")" title="@T("Cars they can see")"><i class="bi bi-car-front"></i>@u.VisibleCount/@carsTotal</span>
+                                    <span class="gb-admin-tag" title="@T("Phones signed in")"><i class="bi bi-phone"></i>@u.Phones</span>
+                                </div>
+                                <i class="bi bi-chevron-right gb-admin-chevron"></i>
+                            </button>
+                        }
+                    </div>
+                    @if (!Model.Users.Any())
+                    {
+                        <p class="gb-admin-help">@T("Nobody else yet. Add a person to give them their own sign-in, the cars they drive, and the Glovebox app on their phone.")</p>
+                    }
+                    @if (invites.Any() || resets.Any())
+                    {
+                        <h3 class="gb-section-label">@T("Waiting to sign up")</h3>
+                        <div class="gb-group">
+                            @foreach (var i in invites.Concat(resets))
+                            {
+                                <div class="gb-row">
+                                    <div class="gb-row-text">
+                                        <strong>@i.Email</strong>
+                                        <p>@(i.ForExistingUser ? T("Password reset, not used yet") : T("Invited")) · @T("code") <code>@i.Code</code></p>
+                                    </div>
+                                    <div class="gb-row-control">
+                                        @if (!i.ForExistingUser)
+                                        {
+                                            <button type="button" class="btn btn-sm btn-secondary" data-link="@i.Link" onclick="adminCopy(this.dataset.link, this)"><i class="bi bi-clipboard"></i>@T("Copy link")</button>
+                                            @if (Model.EmailReady)
+                                            {
+                                                <button type="button" class="btn btn-sm btn-ghost" data-email="@i.Email" onclick="adminInviteAgain(this.dataset.email)"><i class="bi bi-send"></i>@T("Email again")</button>
+                                            }
+                                        }
+                                        <button type="button" class="btn btn-sm btn-ghost" onclick="adminCancelInvite(@i.Id)" title="@T("Cancel")" aria-label="@T("Cancel")"><i class="bi bi-x-lg"></i></button>
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    }
+                }
+            </section>
+
+            <!-- Phones & keys -->
+            <section class="gb-settings-page" data-settings-section="keys" data-admin-part="keys">
+                <header>
+                    <h2>@T("Phones & keys")</h2>
+                    <p>@T("Every phone signed in to Glovebox, every CANary device, and every key an integration uses. Remove one and it's signed out at once.")</p>
+                </header>
+                <div class="gb-admin-toolbar">
+                    <button type="button" class="btn btn-primary" onclick="adminLinkPhone(@(Model.IsRoot ? -1 : Model.CurrentUserId), null)"><i class="bi bi-qr-code"></i>@T("Link a phone")</button>
+                    <button type="button" class="btn btn-secondary" onclick="adminAddKey()"><i class="bi bi-key"></i>@T("Make a key")</button>
+                </div>
+                @{
+                    var groups = new[] {
+                        (Title: T("Phones"), Icon: "bi-phone", Items: phones, Empty: T("No phone is signed in. Install the Glovebox app, then sign in with a password or scan the code from Link a phone.")),
+                        (Title: "CANary", Icon: "bi-activity", Items: canaryKeys, Empty: T("No CANary device has a key. The Glovebox app makes one when it sets a device up.")),
+                        (Title: T("Other keys"), Icon: "bi-key", Items: otherKeys, Empty: T("No other keys. Make one for an integration such as Home Assistant."))
+                    };
+                }
+                @foreach (var g in groups)
+                {
+                    <h3 class="gb-section-label">@g.Title</h3>
+                    <div class="gb-group">
+                        @if (!g.Items.Any())
+                        {
+                            <div class="gb-row"><div class="gb-row-text"><p class="m-0">@g.Empty</p></div></div>
+                        }
+                        @foreach (var k in g.Items)
+                        {
+                            <div class="gb-row gb-admin-key">
+                                <span class="gb-admin-key-icon"><i class="bi @g.Icon"></i></span>
+                                <div class="gb-row-text">
+                                    <strong>@(k.Kind == "canary" && k.VehicleName != null ? k.VehicleName : k.Display)</strong>
+                                    <p>
+                                        @k.Owner
+                                        @if (k.Kind == "other") { <span> · @k.Access</span> }
+                                        @if (k.Kind == "canary" && k.VehicleName != null && k.Display != k.VehicleName) { <span> · @k.Display</span> }
+                                        <span title="@KeyUseTitle(k)"> · @KeyUse(k)</span>
+                                    </p>
+                                </div>
+                                <div class="gb-row-control">
+                                    @if (k.CanRevoke)
+                                    {
+                                        <button type="button" class="btn btn-sm btn-ghost gb-admin-danger" data-name="@k.Display" onclick="adminRevokeKey(@k.Id, this.dataset.name, '@k.Kind')"><i class="bi bi-x-circle"></i>@T("Remove")</button>
+                                    }
+                                </div>
+                            </div>
+                        }
+                    </div>
+                }
+            </section>
+
+            <!-- CANary -->
+            <section class="gb-settings-page" data-settings-section="canary" data-admin-part="canary">
+                <header>
+                    <h2>CANary</h2>
+                    <p>@T("Engine-health checks, trouble codes and drives from a CANary device (a WiCAN Pro running CANary) in the car.")</p>
+                </header>
+                <div class="gb-group">
+                    <div class="gb-row">
+                        <div class="gb-row-text">
+                            <label for="adminCanary">@T("CANary diagnostics")</label>
+                            <p>@T("Adds a CANary section to every car and lets devices send their drives here. Off, nothing of it shows and nothing is stored.") <a href="https://github.com/au12/glovebox/blob/main/docs/canary.md" target="_blank" rel="noopener">@T("How it works")</a></p>
+                        </div>
+                        <div class="gb-row-control form-switch">
+                            <input class="form-check-input" type="checkbox" role="switch" id="adminCanary" onchange="adminSetCanary(this)" @(Model.CanaryEnabled ? "checked" : "") @(Model.IsRoot ? "" : "disabled")>
+                        </div>
+                    </div>
+                    @if (!Model.IsRoot)
+                    {
+                        <div class="gb-row"><div class="gb-row-text"><p class="m-0">@T("Only the owner account can switch CANary on or off.")</p></div></div>
+                    }
+                </div>
+                @if (Model.CanaryEnabled)
+                {
+                    <div class="gb-admin-steps">
+                        <h3>@T("Set up a device")</h3>
+                        <ol>
+                            <li>@T("Plug CANary into the car's OBD port and switch the ignition on.")</li>
+                            <li>@T("In the Glovebox app on your phone, open Settings, then CANary, and tap Set up CANary.")</li>
+                            <li>@T("The app finds CANary over Bluetooth, gives it this server's address and a key of its own, and checks that Glovebox hears from it. Nothing to type.")</li>
+                        </ol>
+                        <p class="gb-admin-help">@T("Without the app: open the car in Glovebox, choose CANary, then Settings, for the address, car number and a key to enter on CANary's own page.") @T("Phones and CANary reach this server at") <code>@Model.ServerAddress</code>.</p>
+                    </div>
+                    <h3 class="gb-section-label">@T("Devices")</h3>
+                    @if (!Model.Devices.Any())
+                    {
+                        <div class="gb-group"><div class="gb-row"><div class="gb-row-text"><p class="m-0">@T("No device has checked in yet. Once one is set up it shows here, with when Glovebox last heard from it.")</p></div></div></div>
+                    }
+                    @foreach (var d in Model.Devices)
+                    {
+                        <div class="gb-group gb-admin-device">
+                            <div class="gb-admin-device-head">
+                                <span class="gb-admin-key-icon"><i class="bi bi-activity"></i></span>
+                                <div class="gb-admin-device-title">
+                                    <a href="/Vehicle/Index?vehicleId=@d.VehicleId&tab=canary"><strong>@d.VehicleName</strong></a>
+                                    <small>@(string.IsNullOrWhiteSpace(d.DeviceName) ? "CANary" : d.DeviceName)@(string.IsNullOrWhiteSpace(d.Firmware) ? "" : $" · {d.Firmware}")</small>
+                                </div>
+                                <span class="gb-pill gb-pill--@(d.Problem != null && d.Keyless ? "overdue" : Fresh(d.SeenAt, 14))" title="@Exact(d.SeenAt)">@(d.SeenAt > 0 ? $"Heard from {Ago(d.SeenAt)}" : "Never heard from")</span>
+                            </div>
+                            @if (d.Problem != null)
+                            {
+                                <div class="gb-admin-device-problem"><i class="bi bi-exclamation-triangle-fill"></i>@d.Problem</div>
+                            }
+                            <dl class="gb-admin-facts">
+                                <div><dt>@T("Drives on file")</dt><dd>@d.Drives</dd></div>
+                                <div><dt>@T("Waiting to upload")</dt><dd>@d.PendingTrips</dd></div>
+                                <div><dt>@T("Space used")</dt><dd>@CarCareTracker.Canary.CanaryFormat.Bytes(d.RawBytes)</dd></div>
+                                <div><dt>@T("Check-ins")</dt><dd>@d.Checkins</dd></div>
+                                @if (!string.IsNullOrWhiteSpace(d.LinkCode))
+                                {
+                                    <div><dt>@T("Phone pairing code")</dt><dd><code>@d.LinkCode</code></dd></div>
+                                }
+                                @if (!string.IsNullOrWhiteSpace(d.Vin))
+                                {
+                                    <div><dt>VIN</dt><dd><code>@d.Vin</code></dd></div>
+                                }
+                                <div class="gb-admin-facts-wide"><dt>@T("Key")</dt><dd>@(d.KeyName == null ? (Model.AuthEnabled ? T("None") : T("Not needed without sign-in")) : $"{d.KeyOwner}{(string.IsNullOrWhiteSpace(d.KeyVia) || d.KeyVia == "found in use" ? "" : $", made on {d.KeyVia}")} · {(d.KeyInUse ? $"in use, {Ago(d.KeyUsedAt)}" : "waiting for the device's first check-in with it")}")</dd></div>
+                            </dl>
+                            <div class="gb-admin-device-actions">
+                                <a class="btn btn-sm btn-secondary" href="/Vehicle/Index?vehicleId=@d.VehicleId&tab=canary"><i class="bi bi-clipboard2-pulse"></i>@T("Open the report")</a>
+                                @if (d.KeyId.HasValue)
+                                {
+                                    <button type="button" class="btn btn-sm btn-ghost gb-admin-danger" data-name="@d.VehicleName" onclick="adminRevokeCanaryKey(@d.VehicleId, @d.KeyId, this.dataset.name)"><i class="bi bi-x-circle"></i>@T("Remove its key")</button>
+                                }
+                            </div>
+                        </div>
+                    }
+                    var withoutDevice = Model.Vehicles.Where(v => !v.HasDevice && !v.Sold).ToList();
+                    if (withoutDevice.Any())
+                    {
+                        <p class="gb-admin-help">@T("No device yet:") @string.Join(", ", withoutDevice.Select(v => v.Name)).</p>
+                    }
+                }
+            </section>
+
+            @if (Model.IsRoot)
+            {
+                <!-- Sign-in -->
+                <section class="gb-settings-page" data-settings-section="signin" data-admin-part="signin">
+                    <header>
+                        <h2>@T("Sign-in")</h2>
+                        <p>@T("Who can get in, and how.")</p>
+                    </header>
+                    <div class="gb-group">
+                        <div class="gb-row">
+                            <div class="gb-row-text">
+                                <label for="adminAuth">@T("Require sign-in")</label>
+                                <p>@T("Everyone signs in with their own name and password. Off, anyone who can reach this server uses one shared account. Phones and CANary keep working either way.")</p>
+                            </div>
+                            <div class="gb-row-control form-switch">
+                                <input class="form-check-input" type="checkbox" role="switch" id="adminAuth" onchange="adminSetSignIn(this)" @(Model.AuthEnabled ? "checked" : "")>
+                            </div>
+                        </div>
+                        @if (Model.AuthEnabled)
+                        {
+                            <div class="gb-row">
+                                <div class="gb-row-text">
+                                    <strong>@T("Owner account")</strong>
+                                    <p>@T("The account made when sign-in was turned on. Change its name or password here; you'll sign in again afterwards.")</p>
+                                </div>
+                                <div class="gb-row-control"><button type="button" class="btn btn-secondary" onclick="adminOwnerAccount()"><i class="bi bi-key"></i>@T("Change")</button></div>
+                            </div>
+                        }
+                    </div>
+                    @if (Model.AuthEnabled)
+                    {
+                        <div class="gb-group">
+                            <h3>@T("Who can join")</h3>
+                            <div class="gb-admin-choice">
+                                @foreach (var (value, title, help) in new[] {
+                                    ("invite", T("People you add or invite"), T("Add people yourself, or send an invite link they use to choose their own password.")),
+                                    ("open", T("Anyone can ask for an invite"), T("The sign-in page offers sign-up: people enter their email and get a code. Needs email.")),
+                                    ("closed", T("Only people you add"), T("No sign-up page at all. Invite links don't work.")) })
+                                {
+                                    <label class="gb-admin-choice-item">
+                                        <input type="radio" name="adminRegistration" value="@value" @(Model.Registration == value ? "checked" : "") @(value == "open" && !Model.EmailReady ? "disabled" : "") onchange="adminSetRegistration(this.value)">
+                                        <span><strong>@title</strong><small>@help</small></span>
+                                    </label>
+                                }
+                            </div>
+                        </div>
+                        <div class="gb-group">
+                            <div class="gb-row">
+                                <div class="gb-row-text">
+                                    <strong>@T("Single sign-on")</strong>
+                                    <p>@(Model.OidcConfigured ? $"Set up with {Model.OidcName}{(Model.OidcOnly ? "; passwords are turned off" : "")}." : T("Not set up. Sign in with an OpenID provider such as Authentik or Google instead of a password."))</p>
+                                </div>
+                                <div class="gb-row-control"><a href="/setup" class="btn btn-secondary"><i class="bi bi-sliders"></i>@T("Settings")</a></div>
+                            </div>
+                            <div class="gb-row">
+                                <div class="gb-row-text">
+                                    <strong>@T("Stay signed in for")</strong>
+                                    <p>@Model.CookieDays @T("days in a browser. Phones stay signed in until their key is removed.")</p>
+                                </div>
+                                <div class="gb-row-control"><a href="/setup" class="btn btn-ghost"><i class="bi bi-sliders"></i>@T("Change")</a></div>
+                            </div>
+                        </div>
+                    }
+                </section>
+
+                <!-- Server -->
+                <section class="gb-settings-page" data-settings-section="server" data-admin-part="server">
+                    <header>
+                        <h2>@T("Server")</h2>
+                        <p>@T("This Glovebox server: its address, backups and everything else that affects everyone.")</p>
+                    </header>
+                    <div class="gb-group">
+                        <h3>@T("Server address")</h3>
+                        <div class="gb-row stack">
+                            <div class="gb-row-text">
+                                <p class="mt-0">@T("The address phones and CANary devices use to reach Glovebox, and the one in email links. Use the address you open Glovebox with from anywhere: a domain or your reverse proxy's address, not a home-network one, so drives can come in from the road.")</p>
+                            </div>
+                            <div class="gb-row-control">
+                                <div class="input-group">
+                                    <input type="url" class="form-control" id="adminServerAddress" value="@Model.ServerAddressSetting" placeholder="@Model.ServerAddress" autocomplete="off" spellcheck="false">
+                                    <button type="button" class="btn btn-primary" onclick="adminSaveServerAddress()">@T("Save")</button>
+                                </div>
+                            </div>
+                            <p class="gb-admin-help mb-0" id="adminServerAddressNow">
+                                @(Model.ServerAddressSource == "setting" ? T("In use:") : Model.ServerAddressSource == "container" ? T("Set by the container's LUBELOGGER_DOMAIN variable:") : T("Not set, so each phone gets the address its page was opened with:")) <code>@Model.ServerAddress</code>
+                            </p>
+                            @if (Model.ServerAddressProblem != null)
+                            {
+                                <div class="gb-callout warn" id="adminServerAddressProblem"><i class="bi bi-exclamation-triangle"></i><span>@Model.ServerAddressProblem</span></div>
+                            }
+                        </div>
+                    </div>
+                    <div class="gb-group">
+                        <div class="gb-row">
+                            <div class="gb-row-text"><strong>@T("Backups")</strong><p>@T("One file with the database, photos, documents, settings and CANary's data.")</p></div>
+                            <div class="gb-row-control">
+                                <button type="button" onclick="makeBackup()" class="btn btn-secondary"><i class="bi bi-download"></i>@T("Download backup")</button>
+                                <input onChange="restoreBackup(this)" type="file" accept=".zip" class="d-none" id="inputBackup">
+                                <button type="button" onclick="openRestoreBackup()" class="btn btn-ghost"><i class="bi bi-upload"></i>@T("Restore")</button>
+                            </div>
+                        </div>
+                        <div class="gb-row">
+                            <div class="gb-row-text"><strong>@T("Email")</strong><p>@(Model.EmailReady ? T("Set up: invites, password resets and reminders can go by email.") : T("Not set up. Invites go out as links you send yourself."))</p></div>
+                            <div class="gb-row-control"><a href="/setup" class="btn btn-secondary"><i class="bi bi-envelope"></i>@(Model.EmailReady ? T("Change") : T("Set up"))</a></div>
+                        </div>
+                        <div class="gb-row">
+                            <div class="gb-row-text"><strong>@T("Extra fields")</strong><p>@T("Add your own fields to any record type.")</p></div>
+                            <div class="gb-row-control"><button type="button" onclick="showExtraFieldModal()" class="btn btn-secondary"><i class="bi bi-ui-checks"></i>@T("Manage")</button></div>
+                        </div>
+                        <div class="gb-row">
+                            <div class="gb-row-text"><strong>@T("Translations")</strong><p>@T("Download Glovebox in another language, or upload your own.")</p></div>
+                            <div class="gb-row-control">
+                                <button type="button" onclick="showTranslationDownloader()" class="btn btn-secondary"><i class="bi bi-translate"></i>@T("Get translations")</button>
+                                <input onChange="uploadLanguage(this)" type="file" accept=".json" class="d-none" id="inputLanguage">
+                                <button type="button" onclick="openUploadLanguage()" class="btn btn-ghost"><i class="bi bi-upload"></i>@T("Upload")</button>
+                            </div>
+                        </div>
+                        @if (Model.CustomWidgets)
+                        {
+                            <div class="gb-row">
+                                <div class="gb-row-text"><strong>@T("Custom widgets")</strong></div>
+                                <div class="gb-row-control"><button type="button" onclick="showCustomWidgets()" class="btn btn-secondary"><i class="bi bi-code-slash"></i>@T("Edit")</button></div>
+                            </div>
+                        }
+                        <div class="gb-row">
+                            <div class="gb-row-text"><strong>@T("Advanced server settings")</strong><p>@T("Database, email, single sign-on, logos, reminders' urgency, scheduled tasks and more. Some take a restart.")</p></div>
+                            <div class="gb-row-control"><a href="/setup" class="btn btn-secondary"><i class="bi bi-sliders"></i>@T("Open")</a></div>
+                        </div>
+                    </div>
+                    <div class="gb-group">
+                        <h3>@T("About this server")</h3>
+                        <dl class="gb-admin-facts gb-admin-facts--rows">
+                            <div><dt>Glovebox</dt><dd>@Model.GloveboxVersion</dd></div>
+                            <div><dt>@T("Based on LubeLogger")</dt><dd>@Model.LubeLoggerVersion</dd></div>
+                            <div><dt>@T("Database")</dt><dd>@Model.Database</dd></div>
+                            <div><dt>@T("Time zone")</dt><dd>@Model.TimeZone</dd></div>
+                            <div><dt>CANary</dt><dd>@(Model.CanaryEnabled ? T("On") : T("Off"))</dd></div>
+                        </dl>
+                    </div>
+                </section>
+            }
+        </div>
+    </div>
+</div>
+
+<!-- A person -->
+<div class="modal fade" id="adminPersonModal" tabindex="-1" aria-hidden="true" aria-labelledby="apTitle">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable modal-fullscreen-sm-down">
+        <div class="modal-content">
+            <div class="modal-header">
+                <div class="gb-admin-modal-title">
+                    <span class="gb-avatar" id="apAvatar"></span>
+                    <div><h5 class="modal-title" id="apTitle"></h5><small id="apSubtitle"></small></div>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="@T("Close")"></button>
+            </div>
+            <div class="modal-body gb-admin-modal">
+                <div class="gb-group">
+                    <h3>@T("Details")</h3>
+                    <div class="gb-row stack">
+                        <div class="gb-admin-fields">
+                            <label class="gb-field-label mt-0" for="apName">@T("User name")</label>
+                            <input type="text" class="form-control" id="apName" autocomplete="off" spellcheck="false" maxlength="64">
+                            <label class="gb-field-label" for="apEmail">@T("Email")</label>
+                            <input type="email" class="form-control" id="apEmail" autocomplete="off" placeholder="@T("Optional: for password resets and reminders")">
+                        </div>
+                        <div class="gb-row-control"><button type="button" class="btn btn-secondary" onclick="adminSaveDetails()">@T("Save details")</button></div>
+                    </div>
+                    <div class="gb-row">
+                        <div class="gb-row-text"><label for="apAdmin">@T("Admin")</label><p>@T("Can add people, set passwords, and manage phones, keys and CANary devices.")</p></div>
+                        <div class="gb-row-control form-switch"><input class="form-check-input" type="checkbox" role="switch" id="apAdmin" onchange="adminSetAdmin(this)"></div>
+                    </div>
+                </div>
+                <div class="gb-group">
+                    <h3>@T("Cars")</h3>
+                    <div class="gb-row stack">
+                        <div id="apCars" class="gb-admin-cars"></div>
+                        <p class="gb-admin-help mb-0" id="apCarsHelp"></p>
+                    </div>
+                </div>
+                <div class="gb-group">
+                    <h3>@T("Password")</h3>
+                    <div class="gb-row stack">
+                        <p class="gb-admin-help mt-0 mb-0" id="apPasswordState"></p>
+                        <div class="input-group">
+                            <input type="text" class="form-control" id="apPassword" autocomplete="new-password" spellcheck="false" placeholder="@T("New password, 8 characters or more")">
+                            <button type="button" class="btn btn-secondary" onclick="adminMakePassword('apPassword')"><i class="bi bi-magic"></i>@T("Make one up")</button>
+                        </div>
+                        <div class="gb-row-control"><button type="button" class="btn btn-primary" onclick="adminSavePassword()">@T("Set password")</button></div>
+                    </div>
+                </div>
+                <div class="gb-group">
+                    <h3>@T("Phones and keys")</h3>
+                    <div id="apKeys"></div>
+                    <div class="gb-row">
+                        <div class="gb-row-text"><strong>@T("Set up their phone")</strong><p>@T("Shows a code their Glovebox app scans to sign in as them. No password needed.")</p></div>
+                        <div class="gb-row-control"><button type="button" class="btn btn-secondary" onclick="adminLinkPhone(adminPerson().id, adminPerson().name)"><i class="bi bi-qr-code"></i>@T("Link a phone")</button></div>
+                    </div>
+                </div>
+                <div class="gb-group">
+                    <div class="gb-row">
+                        <div class="gb-row-text"><strong>@T("Household")</strong><p>@T("People who share this person's cars, as viewers, editors or managers.")</p></div>
+                        <div class="gb-row-control"><button type="button" class="btn btn-secondary" onclick="adminHousehold(adminPerson().id)"><i class="bi bi-house"></i>@T("Household")</button></div>
+                    </div>
+                    <div class="gb-row" id="apDeleteRow">
+                        <div class="gb-row-text"><strong>@T("Delete this person")</strong><p>@T("Their sign-in, phones and keys go. The cars and their records stay.")</p></div>
+                        <div class="gb-row-control"><button type="button" class="btn btn-outline-danger" onclick="adminDeletePerson()"><i class="bi bi-trash"></i>@T("Delete")</button></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Add a person -->
+<div class="modal fade" id="adminAddModal" tabindex="-1" aria-hidden="true" aria-labelledby="aaTitle">
+    <div class="modal-dialog modal-dialog-scrollable modal-fullscreen-sm-down">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="aaTitle">@T("Add a person")</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="@T("Close")"></button>
+            </div>
+            <div class="modal-body gb-admin-modal">
+                <form id="adminAddForm" onsubmit="adminAddPersonSave(); return false;" autocomplete="off">
+                    <label class="gb-field-label mt-0" for="aaName">@T("User name")</label>
+                    <input type="text" class="form-control" id="aaName" maxlength="64" spellcheck="false" autocapitalize="none" required>
+                    <small class="gb-admin-help">@T("What they sign in with, like sam.")</small>
+                    <label class="gb-field-label" for="aaEmail">@T("Email")</label>
+                    <input type="email" class="form-control" id="aaEmail" placeholder="@T("Optional")">
+                    <small class="gb-admin-help">@T("For password resets and reminder emails.")</small>
+                    <label class="gb-field-label" for="aaPassword">@T("Password")</label>
+                    <div class="input-group">
+                        <input type="text" class="form-control" id="aaPassword" autocomplete="new-password" spellcheck="false" placeholder="@T("8 characters or more")">
+                        <button type="button" class="btn btn-secondary" onclick="adminMakePassword('aaPassword')"><i class="bi bi-magic"></i>@T("Make one up")</button>
+                    </div>
+                    <small class="gb-admin-help">@T("You'll see it again on the next screen to pass on. They can't change it themselves yet; set a new one here any time.")</small>
+                    <label class="gb-field-label">@T("Cars they can see and edit")</label>
+                    <div id="aaCars" class="gb-admin-cars"></div>
+                    <div class="form-check form-switch mt-3">
+                        <input class="form-check-input" type="checkbox" role="switch" id="aaAdmin">
+                        <label class="form-check-label" for="aaAdmin">@T("Admin: can add people and manage phones and keys")</label>
+                    </div>
+                </form>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-ghost" data-bs-dismiss="modal">@T("Cancel")</button>
+                <button type="submit" form="adminAddForm" class="btn btn-primary" id="aaSave"><i class="bi bi-person-plus"></i>@T("Add person")</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" data-bs-focus="false" id="householdModal" tabindex="-1" role="dialog" aria-hidden="true">
+    <div class="modal-dialog" role="document">
+        <div class="modal-content" id="householdModalContent"></div>
+    </div>
+</div>
+<div class="modal fade" data-bs-focus="false" id="extraFieldModal" tabindex="-1" role="dialog" aria-hidden="true">
+    <div class="modal-dialog modal-lg" role="document"><div class="modal-content" id="extraFieldModalContent"></div></div>
+</div>
+<div class="modal fade" data-bs-focus="false" id="translationEditorModal" tabindex="-1" role="dialog" aria-hidden="true">
+    <div class="modal-dialog modal-lg" role="document"><div class="modal-content" id="translationEditorModalContent"></div></div>
+</div>
+<div class="modal fade" data-bs-focus="false" id="translationDownloadModal" tabindex="-1" role="dialog" aria-hidden="true">
+    <div class="modal-dialog modal-lg" role="document"><div class="modal-content" id="translationDownloadModalContent"></div></div>
+</div>
+<div class="modal fade" data-bs-focus="false" id="customWidgetModal" tabindex="-1" role="dialog" aria-hidden="true">
+    <div class="modal-dialog modal-lg" role="document"><div class="modal-content" id="customWidgetModalContent"></div></div>
+</div>
+<script type="application/json" id="adminData">@Html.Raw(data)</script>

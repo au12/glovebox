@@ -85,7 +85,7 @@ function canaryCreateKey() {
         if (data.success && data.additionalData) {
             $('[id="cnKeyRow"]').html('<code id="cnApiKey"></code>'
                 + '<button type="button" class="btn btn-outline-secondary btn-sm" onclick="canaryCopy(\'cnApiKey\', this)"><i class="bi bi-clipboard"></i><span class="gb-btn-label">Copy</span></button>'
-                + '<small>Copy it now: it is not shown again. It is listed with your other API keys in Settings, where it can be removed.</small>');
+                + '<small>Copy it now: it isn\'t shown again. It\'s listed under Admin &rsaquo; Phones &amp; keys, where it can be removed.</small>');
             $('[id="cnApiKey"]').text(data.additionalData.apiKey);
         } else {
             errorToast(data.message);

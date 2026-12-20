@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Signing in: with a user name and password (or none, on a server without sign-in), the code from
-/// "Link a phone", or an API key. The phone gets a token of its own, listed with the API keys.
+/// "Link a phone", or an API key. The phone gets a token of its own, listed under Admin > Phones & keys on the web.
 struct SignInView: View {
     var prefilled: Links.Link?
     @State private var server = ""
@@ -36,7 +36,7 @@ struct SignInView: View {
                 Section {
                     Button { scanning = true } label: { Label("Scan the code from Link a phone", systemImage: "qrcode.viewfinder") }
                 } footer: {
-                    Text("In Glovebox on the web: API Keys, Link a phone. Works with any sign-in, OpenID included.")
+                    Text("In Glovebox on the web: Admin › Phones & keys › Link a phone (or Phones & keys in your account menu). Works with any sign-in, OpenID included.")
                 }
                 Section("Or sign in") {
                     TextField("Server, like glovebox.example.com", text: $server)

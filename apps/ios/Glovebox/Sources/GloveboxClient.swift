@@ -7,6 +7,8 @@ struct GloveboxClient {
     struct HttpError: LocalizedError {
         let code: Int
         let message: String
+        /// The whole answer, for anything more the server said (such as `code` and `canEnable` from a CANary setup).
+        var body: Data = Data()
         var errorDescription: String? { message }
     }
 
@@ -49,6 +51,12 @@ struct GloveboxClient {
     func guide() async throws -> Data { try await request("GET", "/api/app/guide") }
     /// What a CANary device needs to send this car's drives here (Glovebox 0.7.1+): the car, its unit and, on a server with a login, a new key.
     func canarySetup(vehicleId: Int) async throws -> Data { try await request("POST", "/api/app/canary/setup?vehicleId=\(vehicleId)", body: Data("{}".utf8)) }
+    /// The server's side of a car's CANary (Glovebox 0.8+): switched on or not, when it last heard from the device, its key.
+    func canaryStatus(vehicleId: Int) async throws -> Data { try await request("GET", "/api/app/canary/status?vehicleId=\(vehicleId)") }
+    /// Switches CANary on for the whole server (Glovebox 0.8+; the owner account only).
+    func canaryEnable() async throws -> Data { try await request("POST", "/api/app/canary/enable", body: Data("{}".utf8)) }
+    /// Which of this account's cars a VIN belongs to (Glovebox 0.8+).
+    func canaryVehicle(vin: String) async throws -> Data { try await request("GET", "/api/app/canary/vehicle?vin=\(enc(vin))") }
 
     func meta() async throws -> Data { try await request("GET", "/api/app/meta") }
     func records(vehicleId: Int, kind: String) async throws -> Data { try await request("GET", "/api/app/vehicles/\(vehicleId)/records/\(enc(kind))") }
@@ -217,7 +225,7 @@ struct GloveboxClient {
                 case 404: return "Not found on this server. Is it Glovebox 0.5 or later?"
                 default: return "HTTP \(code)"
                 }
-            }())
+            }(), body: data.prefix(4000))
         }
         if let first = data.first(where: { $0 > 0x20 }), first == UInt8(ascii: "<") {
             throw HttpError(code: 401, message: "Got a web page instead of data: sign in again.")

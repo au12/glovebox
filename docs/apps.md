@@ -57,14 +57,31 @@ The engine is copied in from au12/CANary by `apps/android/tools/sync-canary.sh` 
 GPL-3.0, so an APK that contains it is GPL-3.0 as a whole.
 
 **CANary in the car over Bluetooth.** With a WiCAN Pro running CANary 0.3.0 or later, **Settings >
-CANary** walks through setting it up, in the car with the ignition on: choose the car, find CANary,
-connect, and send drives to Glovebox. Connecting needs no code for the first phone on CANary 0.4 and
-later (within 15 minutes of CANary starting, while no phone is paired); otherwise the code comes from
-Glovebox (CANary sends it with every check-in, and Glovebox gives it only to people who can edit that
-car), or is typed in from CANary's **Device > Phone app** page. Once connected, the app gives CANary
-this server's address, the car and a key of its own (`POST /api/app/canary/setup`), sets its clock and
-asks it to check in, so nothing has to be typed into CANary's own page. CANary's home Wi-Fi can be
-added from the same page. After that the app connects only while the phone is on the
+CANary** sets it up in four steps, in the car with the ignition on, and mostly by itself:
+
+1. **Find CANary** over Bluetooth.
+2. **Connect.** No code for the first phone on CANary 0.4 and later (within 15 minutes of CANary
+   starting, while no phone is paired). Otherwise the code comes from Glovebox (CANary sends it with
+   every check-in; Glovebox gives it to people who can edit that car, and shows it under Admin >
+   CANary), or from CANary's **Device > Phone app** page.
+3. **The car.** Picked by itself when Glovebox already knows CANary's VIN (from an earlier check-in,
+   or a VIN in the car's plate or an extra field), or when there is only one car; otherwise chosen
+   from a list. If CANary turns out to be in a different car than this phone's, the app asks which.
+4. **Send drives to Glovebox.** The app gets a key of its own for CANary from the server
+   (`POST /api/app/canary/setup`), gives CANary this server's address, the car and the key, sets its
+   clock and asks it to check in, then waits until Glovebox says it heard from CANary
+   (`GET /api/app/canary/status`). The step goes green only then. If CANary is switched off on the
+   server and you're signed in as the owner account, **Switch CANary on** does it from the phone
+   (`POST /api/app/canary/enable`); anyone else is told to ask the owner. If Glovebox doesn't hear
+   from CANary, the app says why in plain words, from CANary's own last error (a refused key, an
+   address that needs https, no connection), with **Try again**.
+
+Nothing has to be typed into CANary's own page. Once set up, **Settings > CANary** shows how it stands
+at both ends: where CANary sends its drives, when Glovebox last heard from it, drives waiting to send,
+and any problem, with **Fix it** (a new key and the settings again, then the same check) or **Check
+the connection**. CANary's home Wi-Fi can be added from the same page.
+
+After that the app connects only while the phone is on the
 car's Bluetooth or CANary's pages are open in the app, and lets go a few minutes after you leave, or
 as soon as CANary has finished sending its drive through the phone. Over the link:
 
@@ -138,11 +155,17 @@ the `APPLE_*` secrets are set (the same as Tidepool's). Nothing here has been ru
 
 - **With a user name and password:** enter the server's address and your sign-in in the app. On a
   server without sign-in, the address is enough.
-- **With OpenID, or without typing a password:** in the web app open your account, **API Keys**,
-  **Link a phone**, name the phone, and scan the code with the app. The code is shown once.
+- **With OpenID, or without typing a password:** on the web, open **Admin > Phones & keys > Link a
+  phone** (or **Phones & keys** in your account menu if you aren't an admin), name the phone, and scan
+  the code with the app. The code is shown once. On the phone itself, **Open in the Glovebox app** does
+  the same without the camera.
+- **For someone else:** an admin opens them under **Admin > People** and taps **Link a phone**: their
+  app signs in as them with a token of their own, no password needed. Adding a person offers it straight
+  away.
 
-Each phone gets a token of its own, listed with your API keys as `Glovebox app · <phone>`. Delete it
-there to sign out a lost phone. Signing out in the app deletes it too. Tokens are ordinary
+Each phone gets a token of its own, `Glovebox app · <phone>`, listed under **Admin > Phones & keys**
+with when it was last used. Remove it there to sign out a lost phone. Signing out in the app deletes it
+too. Tokens are ordinary
 LubeLogger API keys with view and edit rights, stored in the same table, so they survive a switch
 between Glovebox and LubeLogger images (LubeLogger simply doesn't use the app routes below).
 
@@ -158,7 +181,10 @@ All routes take the token in the `x-api-key` header.
 | `POST /api/app/signout` | Deletes the token it was called with. |
 | `GET /api/app/sync?version=` | Everything kept offline, in one reply: who is signed in and what the token may do (`account`), the server's language and currency, and the vehicles you can see (not sold), each with its photo, plate, odometer and the day of that reading, its usual pace, what's due in the web garage's order (soonest first, with the same status, gauge and heads-up as the web), notes, the documents on every kind of record, recent history, how many records of each kind, and the figures at a glance (fuel economy, costs). `version` changes whenever any of it does; pass the last one and an unchanged reply is just `{"version", "unchanged": true}`. |
 | `GET /api/app/canary?vehicleId=&week=` | A vehicle's CANary week as data: findings with their sentence, causes and what to check first; trouble codes with their meaning and stored conditions; the car's own tests; the device's last check-in, battery and service counters. 404 while CANary is off. |
-| `POST /api/app/canary/setup?vehicleId=` | What a CANary device needs to send this car's check-ins and drives here: `{"ok", "vehicleId", "vehicleName", "odometerUnit", "apiKey"}`. `apiKey` is a new key (View + Edit, named "CANary vehicle N" like the one the web page makes) on a server with a login, `null` without one. The app passes it to CANary over Bluetooth. Needs Edit on the car; 404 while CANary is off. From 0.7.1. |
+| `POST /api/app/canary/setup?vehicleId=` | What a CANary device needs to send this car's check-ins and drives here: `{"ok", "vehicleId", "vehicleName", "odometerUnit", "apiKey", "serverTime", "serverUrl"}`. `apiKey` is a new key (View + Edit, named "CANary · the car", owned by whoever sets it up, the owner account included) on a server with a login, `null` without one; the device's older keys are deleted once it checks in with this one. The app passes it to CANary over Bluetooth. Needs Edit on the car. While CANary is off: 409 `{"code": "canary_off", "canEnable"}`. From 0.7.1; 0.7.1 refused the owner account and answered 404 while off. |
+| `GET /api/app/canary/status?vehicleId=` | The server's side of a car's CANary: `enabled`, `canEnable` (the owner account may switch it on), `auth`, `serverTime`, `serverUrl`, the device (`seenAt` in unix seconds, `checkins`, `drives`, `pendingTrips`, `firmware`, `vin`, `linkCode` for editors), the key it uses (`name`, `owner`, `via`, `inUse`) and `keyless` (it checks in without a key). From 0.8. |
+| `POST /api/app/canary/enable` | Switches CANary on for the server. The owner account only (403 otherwise). From 0.8. |
+| `GET /api/app/canary/vehicle?vin=` | Which of your cars a VIN belongs to: the one whose CANary reported it, or one with it in the plate or an extra field. `{"vehicleId", "vehicleName"}`, or `vehicleId: null`. From 0.8. |
 | `GET /api/app/guide` | The "What does this mean?" guide, with an ETag so an unchanged copy isn't downloaded again. |
 | `GET /api/app/web?to=/path` | Opens a page of the web app inside the app: sets the normal sign-in cookie for the token's user and redirects to the page. Only app tokens, only pages of this server. |
 

@@ -24,8 +24,7 @@ namespace CarCareTracker.Controllers
     [Authorize]
     public class AppController : Controller
     {
-        public const string KeyPrefix = "Glovebox app · ";
-        private static readonly List<HouseholdPermission> AppPermissions = new() { HouseholdPermission.View, HouseholdPermission.Edit };
+        public const string KeyPrefix = AppTokens.PhonePrefix;
         private static readonly ConcurrentDictionary<string, (int Count, DateTime Since)> Failures = new();
 
         private readonly IVehicleDataAccess _vehicles;
@@ -57,6 +56,8 @@ namespace CarCareTracker.Controllers
         private readonly IWebHostEnvironment _env;
         private readonly IDataProtector _cookieProtector;
         private readonly ILogger<AppController> _logger;
+        private readonly CanaryKeys _canaryKeys;
+        private readonly CarCareTracker.Middleware.KeyActivity _activity;
 
         public AppController(IVehicleDataAccess vehicles, IReminderRecordDataAccess reminders, IReminderHelper reminderHelper, INoteDataAccess notes,
             IServiceRecordDataAccess service, ICollisionRecordDataAccess repairs, IUpgradeRecordDataAccess upgrades, ITaxRecordDataAccess taxes,
@@ -64,8 +65,11 @@ namespace CarCareTracker.Controllers
             CanaryStore canary, CanaryReportBuilder reports, CanaryCodeBook codeBook, CanaryGuide guide, ICanaryLogic canaryLogic,
             IWebHostEnvironment env, IDataProtectionProvider protection, ILogger<AppController> logger, CanaryRecalls recalls,
             IPlanRecordDataAccess plans, ISupplyRecordDataAccess supplies, IEquipmentRecordDataAccess equipment,
-            IInspectionRecordDataAccess inspections, IGloveboxHelper glovebox, IGasHelper gasHelper)
+            IInspectionRecordDataAccess inspections, IGloveboxHelper glovebox, IGasHelper gasHelper, CanaryKeys canaryKeys,
+            CarCareTracker.Middleware.KeyActivity activity)
         {
+            _canaryKeys = canaryKeys;
+            _activity = activity;
             _recalls = recalls;
             _plans = plans;
             _supplies = supplies;
@@ -174,25 +178,9 @@ namespace CarCareTracker.Controllers
 
         private string? MakeToken(int userId, string? device)
         {
-            string name = (device ?? "phone").Trim();
-            name = new string(name.Where(c => !char.IsControl(c)).ToArray());
-            if (name.Length == 0) name = "phone";
-            if (name.Length > 40) name = name[..40];
-            var existing = _keys.GetAPIKeyRecordsByUserId(userId).Select(x => x.Name.ToLowerInvariant()).ToHashSet();
-            string keyName = KeyPrefix + name;
-            for (int n = 2; existing.Contains(keyName.ToLowerInvariant()) && n < 100; n++)
-            {
-                keyName = $"{KeyPrefix}{name} ({n})";
-            }
-            var result = _userLogic.CreateAPIKey(userId, keyName, AppPermissions);
-            if (!result.Success)
-            {
-                return null;
-            }
-            /* OperationResponse carries the key in an anonymous object */
-            var json = JsonSerializer.Serialize(result.AdditionalData);
-            using var doc = JsonDocument.Parse(json);
-            return doc.RootElement.TryGetProperty("apiKey", out var k) ? k.GetString() : null;
+            var made = AppTokens.CreatePhoneToken(_userLogic, _keys, userId, device);
+            if (made != null) _activity.Made(made.Value.Record.Id);
+            return made?.Key;
         }
 
         private APIKey? CurrentKey()
@@ -478,7 +466,7 @@ namespace CarCareTracker.Controllers
                     /* the car's CANary device, so the phone can pair with it over Bluetooth without typing its code;
                        only for people who can edit the vehicle */
                     canaryDevice = _canary.Enabled && canEdit && _canary.GetDevice(v.Id) is { } dev
-                        ? new { id = dev.Device, name = dev.Name, linkCode = dev.LinkCode, firmware = dev.Fw }
+                        ? new { id = dev.Device, name = dev.Name, linkCode = dev.LinkCode, firmware = dev.Fw, seenAt = dev.SeenAt, vin = dev.HomeVin.Length == 17 ? dev.HomeVin : dev.Vin }
                         : null,
                     due,
                     notes,
@@ -509,6 +497,9 @@ namespace CarCareTracker.Controllers
             var account = new
             {
                 name = User.Identity?.Name ?? string.Empty,
+                /* the owner account may switch server-wide things on (CANary) from the phone; admins manage people */
+                owner = IsRoot,
+                admin = IsRoot || User.IsInRole(nameof(UserData.IsAdmin)),
                 permissions = Permissions(),
                 /* the sections this person has switched on in Settings > Vehicles */
                 sections = Sections.Where(x => userConfig.VisibleTabs.Contains(x.Section)).Select(x => x.Kind).ToList(),
@@ -623,8 +614,11 @@ namespace CarCareTracker.Controllers
         /// <summary>
         /// Setting up a CANary device from the phone: what the device needs to send its check-ins and drives
         /// to this server for one vehicle. The app passes it on to the device over Bluetooth, so nobody types
-        /// an address or a key into CANary's own page. A new API key (View + Edit, named like the one the web
-        /// page makes) comes with it when the server has a login; a server without one needs no key.
+        /// an address or a key into CANary's own page. On a server with sign-in, a new key comes with it (View +
+        /// Edit, "CANary · the car", owned by whoever sets it up, the owner account included); the device's older
+        /// keys are deleted once it checks in with this one (<see cref="CanaryKeys"/>). A server without sign-in
+        /// needs no key. With CANary switched off, the answer says so and whether this account may switch it on
+        /// (<c>POST /api/app/canary/enable</c>), so the app can offer that instead of a dead end.
         /// </summary>
         [TypeFilter(typeof(APIKeyFilter), Arguments = new object[] { HouseholdPermission.Edit })]
         [TypeFilter(typeof(CollaboratorFilter), Arguments = new object[] { false, true, HouseholdPermission.Edit })]
@@ -634,46 +628,155 @@ namespace CarCareTracker.Controllers
         {
             if (!_canary.Enabled)
             {
-                Response.StatusCode = 404;
-                return Json(new { ok = false, error = "CANary is switched off on this server. An admin can switch it on in Settings > Server." });
+                Response.StatusCode = 409;
+                return Json(new
+                {
+                    ok = false,
+                    code = "canary_off",
+                    canEnable = IsRoot,
+                    error = IsRoot ? "CANary is switched off on this server. Switch it on to go on."
+                        : "CANary is switched off on this server. Ask whoever runs it to switch it on in Admin > CANary."
+                });
             }
             var vehicle = _vehicles.GetVehicleById(vehicleId);
             if (vehicle == null || vehicle.Id == default)
             {
                 Response.StatusCode = 404;
-                return Json(new { ok = false, error = "That vehicle isn't in Glovebox." });
+                return Json(new { ok = false, code = "no_vehicle", error = "That vehicle isn't in Glovebox." });
             }
             string? key = null;
             if (_config.GetServerAuthEnabled())
             {
-                if (UserId <= 0)
-                {
-                    Response.StatusCode = 403;
-                    return Json(new { ok = false, error = "Sign in to make a key for CANary." });
-                }
-                var existing = _keys.GetAPIKeyRecordsByUserId(UserId).Select(x => x.Name).ToHashSet();
-                string name = $"CANary vehicle {vehicleId}";
-                for (int n = 2; existing.Contains(name) && n < 100; n++)
-                {
-                    name = $"CANary vehicle {vehicleId} ({n})";
-                }
-                var result = _userLogic.CreateAPIKey(UserId, name, AppPermissions);
-                if (!result.Success)
+                var via = CurrentKey() is { } phone && phone.Name.StartsWith(KeyPrefix, StringComparison.Ordinal) ? AppTokens.DisplayName(phone.Name) : "phone app";
+                var issued = _canaryKeys.Issue(vehicleId, vehicle, UserId, via);
+                if (issued == null)
                 {
                     Response.StatusCode = 500;
-                    return Json(new { ok = false, error = "A key for CANary could not be made." });
+                    return Json(new { ok = false, code = "no_key", error = "Glovebox couldn't make a key for CANary. Try again; if it keeps failing, check the server's log." });
                 }
-                using var doc = JsonDocument.Parse(JsonSerializer.Serialize(result.AdditionalData));
-                key = doc.RootElement.TryGetProperty("apiKey", out var k) ? k.GetString() : null;
+                key = issued.Value.Key;
             }
             return Json(new
             {
                 ok = true,
                 vehicleId = vehicle.Id,
-                vehicleName = $"{vehicle.Year} {vehicle.Make} {vehicle.Model}".Trim(),
+                vehicleName = CanaryKeys.VehicleName(vehicle),
                 apiKey = key,
-                odometerUnit = _canaryLogic.OdometerUnit(vehicleId, User)
+                odometerUnit = _canaryLogic.OdometerUnit(vehicleId, User),
+                /* the server's clock, so the app can tell a check-in after this moment without trusting its own */
+                serverTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                serverUrl = PublicUrl()
             });
+        }
+
+        /// <summary>
+        /// Everything the phone shows about a car's CANary on the server's side: whether CANary is on (and whether
+        /// this account may switch it on), when Glovebox last heard from the device, how many drives it has, and
+        /// the key it uses. The phone puts this beside what the device itself says over Bluetooth.
+        /// </summary>
+        [TypeFilter(typeof(CollaboratorFilter), Arguments = new object[] { false, true })]
+        [HttpGet]
+        [Route("/api/app/canary/status")]
+        public IActionResult CanaryStatus(int vehicleId)
+        {
+            long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            bool auth = _config.GetServerAuthEnabled();
+            if (!_canary.Enabled)
+            {
+                return Json(new { ok = true, enabled = false, canEnable = IsRoot, auth, serverTime = now });
+            }
+            var vehicle = _vehicles.GetVehicleById(vehicleId);
+            if (vehicle == null || vehicle.Id == default)
+            {
+                Response.StatusCode = 404;
+                return Json(new { ok = false, code = "no_vehicle", error = "That vehicle isn't in Glovebox." });
+            }
+            bool canEdit = IsRoot || _userLogic.UserCanEditVehicle(UserId, vehicleId, HouseholdPermission.Edit);
+            var device = _canary.GetDevice(vehicleId);
+            var trips = device == null ? new List<CanaryTrip>() : _canary.TripsSnapshot(vehicleId);
+            var keys = canEdit ? _canaryKeys.State(vehicleId) : null;
+            var current = canEdit ? _canaryKeys.Current(vehicleId) : null;
+            string Owner(int id) => id == -1 ? "the owner account" : _loginLogic.GetAllUsers().FirstOrDefault(u => u.Id == id)?.UserName ?? "a deleted user";
+            return Json(new
+            {
+                ok = true,
+                enabled = true,
+                canEnable = IsRoot,
+                auth,
+                serverTime = now,
+                serverUrl = PublicUrl(),
+                vehicle = new { id = vehicle.Id, name = CanaryKeys.VehicleName(vehicle) },
+                device = device == null ? null : new
+                {
+                    id = device.Device,
+                    name = device.Name,
+                    firmware = device.Fw,
+                    vin = device.Vin,
+                    seenAt = device.SeenAt,
+                    firstSeenAt = device.FirstSeenAt,
+                    checkins = device.Checkins,
+                    pendingTrips = device.PendingTrips,
+                    drives = trips.Count,
+                    lastDrive = trips.Where(t => t.Start > 0).Select(t => (long?)t.Start).DefaultIfEmpty(null).Max(),
+                    linkCode = canEdit ? device.LinkCode : null
+                },
+                key = current == null ? null : new
+                {
+                    name = AppTokens.DisplayName(current.Name),
+                    owner = Owner(current.UserId),
+                    via = current.Via,
+                    issuedAt = current.IssuedAt / 1000,
+                    inUse = keys != null && keys.InUse == current.KeyId,
+                    usedAt = keys?.UsedAt ?? 0
+                },
+                /* a device that checks in without a key stops reaching Glovebox once sign-in is turned on */
+                keyless = keys?.Keyless == true && device != null
+            });
+        }
+
+        /// <summary>Switches CANary on for the whole server, from the phone's setup. Only the owner account may.</summary>
+        [Authorize(Roles = nameof(UserData.IsRootUser))]
+        [TypeFilter(typeof(APIKeyFilter), Arguments = new object[] { HouseholdPermission.Edit })]
+        [HttpPost]
+        [Route("/api/app/canary/enable")]
+        public IActionResult CanaryEnable()
+        {
+            try
+            {
+                _canary.SetEnabled(true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogError($"CANary: the server switch could not be saved: {ex.Message}");
+                Response.StatusCode = 500;
+                return Json(new { ok = false, error = "Glovebox couldn't save the setting. Is its data folder writable?" });
+            }
+            _logger.LogInformation("CANary switched on from the phone app");
+            return Json(new { ok = true });
+        }
+
+        /// <summary>
+        /// Which of this person's cars a VIN belongs to: the one whose CANary device reported it, or one with the VIN
+        /// in its plate or an extra field. Lets the phone pick the car by itself when CANary tells it the VIN.
+        /// </summary>
+        [HttpGet]
+        [Route("/api/app/canary/vehicle")]
+        public IActionResult CanaryVehicleForVin(string? vin)
+        {
+            string v = (vin ?? string.Empty).Trim();
+            if (v.Length != 17)
+            {
+                return Json(new { ok = true, vehicleId = (int?)null });
+            }
+            var mine = MyVehicles();
+            Vehicle? match = null;
+            if (_canary.Enabled)
+            {
+                match = mine.FirstOrDefault(x => _canary.GetDevice(x.Id) is { } d && (string.Equals(d.HomeVin, v, StringComparison.OrdinalIgnoreCase) || string.Equals(d.Vin, v, StringComparison.OrdinalIgnoreCase)));
+            }
+            match ??= mine.FirstOrDefault(x => string.Equals(x.LicensePlate?.Trim(), v, StringComparison.OrdinalIgnoreCase)
+                || (x.ExtraFields ?? new()).Any(f => string.Equals(f.Value?.Trim(), v, StringComparison.OrdinalIgnoreCase)));
+            return Json(new { ok = true, vehicleId = match?.Id, vehicleName = match == null ? null : CanaryKeys.VehicleName(match) });
         }
 
         /// <summary>The "What does this mean?" guide, for the app to keep offline. The ETag lets it skip unchanged copies.</summary>

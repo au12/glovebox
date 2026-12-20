@@ -41,6 +41,10 @@ data class GAccount(
     /** The record kinds switched on in Settings > Vehicles on the web. Empty on a new server: then the app shows them all. */
     val sections: List<String> = emptyList(),
     val hideCosts: Boolean = false,
+    /** Signed in as the owner account: may switch CANary on for the server from the phone. */
+    val owner: Boolean = false,
+    /** An admin (or the owner): manages people, phones and keys on the web's Admin page. */
+    val admin: Boolean = false,
 ) {
     val canDelete: Boolean get() = "Delete" in permissions
     val canEdit: Boolean get() = "Edit" in permissions
@@ -137,7 +141,8 @@ data class GRecall(val campaign: String, val component: String, val summary: Str
 
 data class GFillUp(val tripId: String, val date: String, val odometer: Int?, val from: Int, val to: Int)
 
-data class GCanaryDevice(val id: String, val name: String, val linkCode: String?, val firmware: String)
+/** The car's CANary device as Glovebox knows it. [seenAt]: unix seconds of its last check-in (0 from a server before 0.8). */
+data class GCanaryDevice(val id: String, val name: String, val linkCode: String?, val firmware: String, val seenAt: Long = 0, val vin: String = "")
 
 data class GNote(val id: Int, val title: String, val text: String, val pinned: Boolean, val files: List<GFile>, val tags: List<String> = emptyList())
 
@@ -176,6 +181,8 @@ object GarageParser {
                 permissions = account.strings("permissions").toSet(),
                 sections = account.strings("sections"),
                 hideCosts = account.bool("hideCosts"),
+                owner = account.bool("owner"),
+                admin = account.bool("admin"),
             ),
             vehicles = (0 until vehicles.length()).mapNotNull { vehicles.optJSONObject(it) }.map(::vehicle).distinctBy { it.id },
         )
@@ -197,7 +204,8 @@ object GarageParser {
             canEdit = o.bool("canEdit"),
             canary = o.bool("canary"),
             canaryDevice = o.optJSONObject("canaryDevice")?.let { d ->
-                GCanaryDevice(d.str("id"), d.str("name"), d.str("linkCode").takeIf { it.length == 6 && it.all(Char::isDigit) }, d.str("firmware"))
+                GCanaryDevice(d.str("id"), d.str("name"), d.str("linkCode").takeIf { it.length == 6 && it.all(Char::isDigit) }, d.str("firmware"),
+                    d.optLong("seenAt", 0).coerceAtLeast(0), d.str("vin"))
             },
             due = o.objects("due").map(::due).distinctBy { it.id },
             notes = o.objects("notes").map { n ->

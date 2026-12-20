@@ -130,12 +130,12 @@ fun SignInScreen(scannedLink: String? = null, onScan: (() -> Unit)? = null) {
             1 -> {
                 OutlinedTextField(code, { code = it }, label = { Text("Link code") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                     placeholder = { Text("glovebox://link?…") })
-                Hint("In Glovebox on the web: your account, API Keys, Link a phone. Scan the code, or paste the link here.")
+                Hint("In Glovebox on the web: Admin › Phones & keys › Link a phone (or Phones & keys in your account menu). Scan the code, or paste the link here.")
             }
             else -> {
                 OutlinedTextField(code, { code = it }, label = { Text("API key") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                     visualTransformation = PasswordVisualTransformation())
-                Hint("An Editor key from Settings, API Keys. This also works with a LubeLogger server, for the odometer only.")
+                Hint("An Editor key from Admin › Phones & keys › Make a key. This also works with a LubeLogger server, for the odometer only.")
             }
         }
         if (error != null) Text(error!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)

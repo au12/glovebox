@@ -262,3 +262,11 @@ select.cn-chip.cn-add { max-width: 220px; background-color: transparent; color: 
 .cn-recall summary { cursor: pointer; }
 .cn-recall small { color: var(--gb-muted, #6b7380); margin-left: 6px; }
 .cn-recall p { margin: 6px 0 0; font-size: .92em; }
+/* setting a device up: the app first, CANary's own page as the fallback (0.8) */
+.cn-steps { margin: 6px 0 0; padding-left: 1.3rem; display: flex; flex-direction: column; gap: 6px; line-height: 1.45; }
+.cn-help { color: var(--gb-text-2); font-size: .9rem; margin: 10px 0 0; }
+.cn-manual { margin-top: 16px; border: 1px solid var(--gb-line); border-radius: var(--gb-r-md); padding: 10px 14px; }
+.cn-manual summary { font-weight: 600; cursor: pointer; }
+.cn-manual[open] summary { margin-bottom: 8px; }
+.cn-manual > p { color: var(--gb-text-2); }
+.cn-warn-text { color: var(--gb-amber-text); font-weight: 600; }

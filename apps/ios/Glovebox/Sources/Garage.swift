@@ -49,6 +49,10 @@ struct GAccount {
     /// The record kinds switched on in Settings > Vehicles on the web. Empty on a new server: then the app shows them all.
     var sections: [String] = []
     var hideCosts = false
+    /// Signed in as the owner account: may switch CANary on for the server from the phone.
+    var owner = false
+    /// An admin (or the owner): manages people, phones and keys on the web's Admin page.
+    var admin = false
     var canEdit: Bool { permissions.contains("Edit") }
     var canDelete: Bool { permissions.contains("Delete") }
 }
@@ -155,7 +159,8 @@ struct GStats {
     var costPerDistance: Double?
 }
 
-struct GCanaryDevice { let id: String; let name: String; let linkCode: String?; let firmware: String }
+/// The car's CANary device as Glovebox knows it. `seenAt`: unix seconds of its last check-in (0 from a server before 0.8).
+struct GCanaryDevice { let id: String; let name: String; let linkCode: String?; let firmware: String; var seenAt: Int64 = 0; var vin = "" }
 
 /// A safety recall for the model and year (NHTSA), from Glovebox's last check.
 struct GRecall: Identifiable { let campaign: String; let component: String; let summary: String; let remedy: String; let date: String; let parkIt: Bool; var id: String { campaign } }
@@ -225,7 +230,8 @@ enum GarageParser {
         let server = root["server"] as? [String: Any] ?? [:]
         var account = GAccount()
         if let a = root["account"] as? [String: Any] {
-            account = GAccount(known: true, name: str(a["name"]), permissions: Set(strings(a["permissions"])), sections: strings(a["sections"]), hideCosts: bool(a["hideCosts"]))
+            account = GAccount(known: true, name: str(a["name"]), permissions: Set(strings(a["permissions"])), sections: strings(a["sections"]), hideCosts: bool(a["hideCosts"]),
+                               owner: bool(a["owner"]), admin: bool(a["admin"]))
         }
         var seen = Set<Int>()
         return GarageData(version: str(root["version"]), canaryOnServer: bool(server["canary"]), serverAuth: bool(server["auth"]), serverVersion: str(server["glovebox"]),
@@ -238,7 +244,8 @@ enum GarageParser {
         if let d = o["canaryDevice"] as? [String: Any] {
             let code = str(d["linkCode"])
             device = GCanaryDevice(id: str(d["id"]), name: str(d["name"]),
-                                   linkCode: code.count == 6 && code.allSatisfy { $0.isASCII && $0.isNumber } ? code : nil, firmware: str(d["firmware"]))
+                                   linkCode: code.count == 6 && code.allSatisfy { $0.isASCII && $0.isNumber } ? code : nil, firmware: str(d["firmware"]),
+                                   seenAt: max(0, (d["seenAt"] as? NSNumber)?.int64Value ?? 0), vin: str(d["vin"]))
         }
         let image = str(o["image"])
         let stats = o["stats"] as? [String: Any] ?? [:]
