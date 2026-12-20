@@ -4,10 +4,6 @@ using Microsoft.AspNetCore.SignalR;
 
 namespace CarCareTracker.Logic
 {
-    public interface IEventLogic
-    {
-        void PublishEvent(int userId, WebHookPayload webHookPayload);
-    }
     public class EventLogic: IEventLogic
     {
         private readonly IConfigHelper _config;

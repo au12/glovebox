@@ -1,8 +1,38 @@
 ﻿@using CarCareTracker.Helper
 @model SettingsViewModel
 @inject ITranslationHelper translator
+<<<<<<< Updated upstream
 @{
     var userLanguage = Model.UserConfig.UserLanguage;
+=======
+@inject IConfigHelper config
+@inject CarCareTracker.Logic.INtfyNotificationLogic ntfyLogic
+@inject CarCareTracker.Canary.CanaryStore canaryStore
+@inject CarCareTracker.Logic.IServiceCatalog serviceCatalog
+@{
+    var userLanguage = Model.UserConfig.UserLanguage;
+    var catalogItems = serviceCatalog.List();
+    var cfg = Model.UserConfig;
+    var ntfy = cfg.Ntfy ?? new NtfyConfig();
+    var isRoot = User.IsInRole(nameof(UserData.IsRootUser));
+    var distanceUnit = cfg.UseMPG ? "mi" : "km";
+    var colorMode = cfg.UseSystemColorMode ? "system" : (cfg.UseDarkMode ? "dark" : "light");
+    var sections = new List<(ImportMode Mode, string Icon, string Label, string Help)>
+    {
+        (ImportMode.ReminderRecord, "bi-bell", "Reminders", "Upcoming maintenance by date or mileage"),
+        (ImportMode.ServiceRecord, "bi-wrench-adjustable", "Service records", "Routine maintenance you've done"),
+        (ImportMode.RepairRecord, "bi-tools", "Repairs", "Fixes and breakdowns"),
+        (ImportMode.UpgradeRecord, "bi-stars", "Upgrades", "Modifications and improvements"),
+        (ImportMode.GasRecord, "bi-fuel-pump", "Fuel", "Fill-ups and fuel economy"),
+        (ImportMode.OdometerRecord, "bi-speedometer", "Odometer", "Mileage readings"),
+        (ImportMode.NoteRecord, "bi-journal-text", "Notes", "Specs, part numbers, anything else"),
+        (ImportMode.TaxRecord, "bi-receipt", "Taxes & fees", "Registration, insurance, tolls"),
+        (ImportMode.PlanRecord, "bi-kanban", "Planner", "Plan upcoming work as a board"),
+        (ImportMode.InspectionRecord, "bi-clipboard-check", "Inspections", "Checklists and inspection results"),
+        (ImportMode.EquipmentRecord, "bi-disc", "Equipment", "Tires, wheels and swappable parts"),
+        (ImportMode.SupplyRecord, "bi-box-seam", "Supplies", "Parts and fluids on hand")
+    };
+>>>>>>> Stashed changes
 }
 
 <div class="row">
@@ -180,6 +210,7 @@
                         </div>
                     </div>
                 </div>
+<<<<<<< Updated upstream
             </div>
         }
     </div>
@@ -199,6 +230,366 @@
                     <select class="form-select" onchange="updateSettings()" id="defaultTheme">
                         <!option value="" @(string.IsNullOrWhiteSpace(Model.UserConfig.UserTheme) ? "selected" : "")>@translator.Translate(userLanguage, "Default")</!option>
                         @foreach (string uiTheme in Model.UIThemes)
+=======
+                <div class="gb-group">
+                    <div class="gb-row">
+                        <div class="gb-row-text"><label for="defaultTab">@translator.Translate(userLanguage, "Open vehicles on")</label><p>@translator.Translate(userLanguage, "The section you see first when opening a vehicle.")</p></div>
+                        <div class="gb-row-control">
+                            <select class="form-select" onchange="updateSettings()" id="defaultTab">
+                                <!option @(StaticHelper.DefaultTabSelected(cfg, ImportMode.Dashboard)) value="Dashboard">@translator.Translate(userLanguage, "Overview")</!option>
+                                @foreach (var navItem in sections)
+                                {
+                                    <!option @(StaticHelper.DefaultTabSelected(cfg, navItem.Mode)) value="@navItem.Mode">@translator.Translate(userLanguage, navItem.Label)</!option>
+                                }
+                            </select>
+                        </div>
+                    </div>
+                    <div class="gb-row">
+                        <div class="gb-row-text"><label for="quickAddTab">@translator.Translate(userLanguage, "The + button on a phone")</label><p>@translator.Translate(userLanguage, "Ask what to add, or go straight to the record you add most. The full list stays under More.")</p></div>
+                        <div class="gb-row-control">
+                            <select class="form-select" onchange="updateSettings()" id="quickAddTab">
+                                <!option @(string.IsNullOrWhiteSpace(cfg.QuickAddTab) ? "selected" : "") value="">@translator.Translate(userLanguage, "Ask each time")</!option>
+                                @foreach (var quick in new[] { ("gas", "Fuel-up"), ("odometer", "Odometer"), ("servicerecord", "Service"), ("accident", "Repair"), ("upgrade", "Upgrade"), ("notes", "Note") })
+                                {
+                                    <!option @(cfg.QuickAddTab == quick.Item1 ? "selected" : "") value="@quick.Item1">@translator.Translate(userLanguage, quick.Item2)</!option>
+                                }
+                            </select>
+                        </div>
+                    </div>
+                    <div class="gb-row">
+                        <div class="gb-row-text"><label for="hideSoldVehicles">@translator.Translate(userLanguage, "Hide sold vehicles")</label></div>
+                        <div class="gb-row-control form-switch"><input class="form-check-input" onchange="updateSettings()" type="checkbox" role="switch" id="hideSoldVehicles" checked="@cfg.HideSoldVehicles"></div>
+                    </div>
+                    <div class="gb-row">
+                        <div class="gb-row-text"><label for="showCalendar">@translator.Translate(userLanguage, "Reminder calendar")</label><p>@translator.Translate(userLanguage, "Adds a calendar of date-based reminders next to the garage.")</p></div>
+                        <div class="gb-row-control form-switch"><input class="form-check-input" onchange="updateSettings(true)" type="checkbox" role="switch" id="showCalendar" checked="@cfg.ShowCalendar"></div>
+                    </div>
+                    <div class="gb-row @(isRoot ? "" : "d-none")">
+                        <div class="gb-row-text"><label for="enableShopSupplies">@translator.Translate(userLanguage, "Shop supplies")</label><p>@translator.Translate(userLanguage, "A shared stock of parts and fluids that isn't tied to one vehicle.")</p></div>
+                        <div class="gb-row-control form-switch"><input class="form-check-input" onchange="updateSettings(true)" type="checkbox" role="switch" id="enableShopSupplies" checked="@cfg.EnableShopSupplies"></div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Notifications -->
+            <section class="gb-settings-page" data-settings-section="notifications">
+                <header>
+                    <h2>@translator.Translate(userLanguage, "Notifications")</h2>
+                    <p>@translator.Translate(userLanguage, "Get reminder alerts on your phone with ntfy. Install the ntfy app, subscribe to your topic, then fill this in.")</p>
+                </header>
+                <form id="gbNtfyForm" onsubmit="gbSaveNtfy(); return false;">
+                    <div class="gb-group">
+                        <div class="gb-row">
+                            <div class="gb-row-text"><label for="ntfyEnabled">@translator.Translate(userLanguage, "Send reminder notifications")</label><p>@translator.Translate(userLanguage, "Checked every 15 minutes and right after you add a record.")</p></div>
+                            <div class="gb-row-control form-switch"><input class="form-check-input" type="checkbox" role="switch" id="ntfyEnabled" checked="@ntfy.Enabled"></div>
+                        </div>
+                        <div class="gb-row stack">
+                            <div class="row g-3">
+                                <div class="col-md-6">
+                                    <label class="gb-field-label mt-0" for="ntfyServerUrl">@translator.Translate(userLanguage, "Server")</label>
+                                    @if (isRoot)
+                                    {
+                                        <input type="url" class="form-control" id="ntfyServerUrl" value="@ntfy.ServerUrl" placeholder="https://ntfy.sh" autocomplete="off">
+                                    }
+                                    else
+                                    {
+                                        <input type="url" class="form-control" id="ntfyServerUrl" value="@ntfyLogic.GetAdminServerUrl()" readonly aria-describedby="ntfyServerHelp">
+                                        <small class="text-body-secondary" id="ntfyServerHelp">@translator.Translate(userLanguage, "Set by your administrator.")</small>
+                                    }
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="gb-field-label mt-0" for="ntfyTopic">@translator.Translate(userLanguage, "Topic")</label>
+                                    <input type="text" class="form-control" id="ntfyTopic" value="@ntfy.Topic" placeholder="glovebox-reminders" autocomplete="off" spellcheck="false">
+                                    <small class="text-body-secondary">@translator.Translate(userLanguage, "On the public ntfy.sh server anyone who knows the topic can read it, so make it hard to guess.")</small>
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="gb-field-label mt-0" for="ntfyAccessToken">@translator.Translate(userLanguage, "Access token (optional)")</label>
+                                    <input type="password" class="form-control" id="ntfyAccessToken" value="" placeholder="@(string.IsNullOrWhiteSpace(ntfy.AccessToken) ? "tk_..." : translator.Translate(userLanguage, "Saved, leave blank to keep"))" autocomplete="new-password">
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="gb-field-label mt-0" for="ntfyAppUrl">@translator.Translate(userLanguage, "Open this address when tapped")</label>
+                                    <input type="url" class="form-control" id="ntfyAppUrl" value="@ntfy.AppUrl" placeholder="https://glovebox.example.com" autocomplete="off">
+                                </div>
+                                <div class="col-12">
+                                    <a class="small" data-bs-toggle="collapse" href="#gbNtfyBasicAuth" role="button" aria-expanded="@(!string.IsNullOrWhiteSpace(ntfy.Username) ? "true" : "false")">@translator.Translate(userLanguage, "Use a username and password instead")</a>
+                                    <div class="collapse @(!string.IsNullOrWhiteSpace(ntfy.Username) ? "show" : "")" id="gbNtfyBasicAuth">
+                                        <div class="row g-3 mt-0">
+                                            <div class="col-md-6">
+                                                <label class="gb-field-label mt-0" for="ntfyUsername">@translator.Translate(userLanguage, "Username")</label>
+                                                <input type="text" class="form-control" id="ntfyUsername" value="@ntfy.Username" autocomplete="off">
+                                            </div>
+                                            <div class="col-md-6">
+                                                <label class="gb-field-label mt-0" for="ntfyPassword">@translator.Translate(userLanguage, "Password")</label>
+                                                <input type="password" class="form-control" id="ntfyPassword" value="" placeholder="@(string.IsNullOrWhiteSpace(ntfy.Password) ? "" : translator.Translate(userLanguage, "Saved, leave blank to keep"))" autocomplete="new-password">
+                                            </div>
+                                        </div>
+                                    </div>
+                                    @if (!string.IsNullOrWhiteSpace(ntfy.AccessToken) || !string.IsNullOrWhiteSpace(ntfy.Password))
+                                    {
+                                        <div class="form-check mt-2">
+                                            <input class="form-check-input" type="checkbox" id="ntfyClearSecrets">
+                                            <label class="form-check-label small" for="ntfyClearSecrets">@translator.Translate(userLanguage, "Forget the saved token and password")</label>
+                                        </div>
+                                    }
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="gb-group">
+                        <h3>@translator.Translate(userLanguage, "When to notify")</h3>
+                        <div class="gb-row">
+                            <div class="gb-row-text"><label for="ntfyHeadsUp"><span class="gb-dot gb-dot--info me-2"></span>@translator.Translate(userLanguage, "Heads-up before it's due")</label><p>@translator.Translate(userLanguage, "An early warning so you have time to order parts or book the shop.")</p></div>
+                            <div class="gb-row-control form-switch"><input class="form-check-input" type="checkbox" role="switch" id="ntfyHeadsUp" checked="@ntfy.NotifyHeadsUp"></div>
+                        </div>
+                        <div class="gb-row" id="gbHeadsUpDefaults">
+                            <div class="gb-row-text"><strong>@translator.Translate(userLanguage, "Default heads-up")</strong><p>@translator.Translate(userLanguage, "Whichever comes first. Each reminder can override this.")</p></div>
+                            <div class="gb-row-control">
+                                <div class="input-group" style="width:9.5rem;"><input type="number" min="0" inputmode="numeric" class="form-control" id="ntfyHeadsUpDistance" value="@ntfy.HeadsUpDistance" aria-label="@translator.Translate(userLanguage, "Distance")"><span class="input-group-text">@distanceUnit</span></div>
+                                <div class="input-group" style="width:9.5rem;"><input type="number" min="0" inputmode="numeric" class="form-control" id="ntfyHeadsUpDays" value="@ntfy.HeadsUpDays" aria-label="@translator.Translate(userLanguage, "Days")"><span class="input-group-text">@translator.Translate(userLanguage, "days")</span></div>
+                            </div>
+                        </div>
+                        <div class="gb-row">
+                            <div class="gb-row-text"><label for="ntfyDueSoon"><span class="gb-dot gb-dot--soon me-2"></span>@translator.Translate(userLanguage, "Due soon")</label><p>@translator.Translate(userLanguage, "Within your due-soon threshold (30 days or 100 distance by default).")</p></div>
+                            <div class="gb-row-control form-switch"><input class="form-check-input" type="checkbox" role="switch" id="ntfyDueSoon" checked="@ntfy.NotifyDueSoon"></div>
+                        </div>
+                        <div class="gb-row">
+                            <div class="gb-row-text"><label for="ntfyUrgent"><span class="gb-dot gb-dot--urgent me-2"></span>@translator.Translate(userLanguage, "Urgent")</label><p>@translator.Translate(userLanguage, "Within your urgent threshold (7 days or 50 distance by default).")</p></div>
+                            <div class="gb-row-control form-switch"><input class="form-check-input" type="checkbox" role="switch" id="ntfyUrgent" checked="@ntfy.NotifyUrgent"></div>
+                        </div>
+                        <div class="gb-row">
+                            <div class="gb-row-text"><label for="ntfyOverdue"><span class="gb-dot gb-dot--overdue me-2"></span>@translator.Translate(userLanguage, "Overdue")</label></div>
+                            <div class="gb-row-control">
+                                <select class="form-select form-select-sm" id="ntfyOverdueRepeat" style="min-width:0;width:auto;" aria-label="@translator.Translate(userLanguage, "Repeat")">
+                                    <!option value="0" @(ntfy.OverdueRepeatDays == 0 ? "selected" : "")>@translator.Translate(userLanguage, "Once")</!option>
+                                    <!option value="1" @(ntfy.OverdueRepeatDays == 1 ? "selected" : "")>@translator.Translate(userLanguage, "Daily")</!option>
+                                    <!option value="3" @(ntfy.OverdueRepeatDays == 3 ? "selected" : "")>@translator.Translate(userLanguage, "Every 3 days")</!option>
+                                    <!option value="7" @(ntfy.OverdueRepeatDays == 7 ? "selected" : "")>@translator.Translate(userLanguage, "Weekly")</!option>
+                                </select>
+                                <span class="form-switch"><input class="form-check-input" type="checkbox" role="switch" id="ntfyOverdue" checked="@ntfy.NotifyOverdue"></span>
+                            </div>
+                        </div>
+                        <div class="gb-row">
+                            <div class="gb-row-text"><label for="ntfyQuiet">@translator.Translate(userLanguage, "Quiet hours")</label><p>@translator.Translate(userLanguage, "Hold notifications overnight and send them in the morning.")</p></div>
+                            <div class="gb-row-control">
+                                <select class="form-select form-select-sm" id="ntfyQuietStart" style="min-width:0;width:auto;" aria-label="@translator.Translate(userLanguage, "Start")">
+                                    @for (int h = 0; h < 24; h++)
+                                    {
+                                        <!option value="@h" @(ntfy.QuietHoursStart == h ? "selected" : "")>@DateTime.Today.AddHours(h).ToString("t")</!option>
+                                    }
+                                </select>
+                                <span class="text-body-secondary">@translator.Translate(userLanguage, "to")</span>
+                                <select class="form-select form-select-sm" id="ntfyQuietEnd" style="min-width:0;width:auto;" aria-label="@translator.Translate(userLanguage, "End")">
+                                    @for (int h = 0; h < 24; h++)
+                                    {
+                                        <!option value="@h" @(ntfy.QuietHoursEnd == h ? "selected" : "")>@DateTime.Today.AddHours(h).ToString("t")</!option>
+                                    }
+                                </select>
+                                <span class="form-switch"><input class="form-check-input" type="checkbox" role="switch" id="ntfyQuiet" checked="@ntfy.QuietHoursEnabled"></span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="gb-group">
+                        <div class="gb-row">
+                            <div class="gb-row-text">
+                                <strong>@translator.Translate(userLanguage, "Example")</strong>
+                                <div class="gb-ntfy-preview mt-2">
+                                    <img class="gb-ntfy-icon" src="/defaults/glovebox_icon_192.png?v=@StaticHelper.AssetVersion" alt="" />
+                                    <div>
+                                        <strong>@translator.Translate(userLanguage, "Heads-up: Oil change due in 480") @distanceUnit</strong>
+                                        <p>@translator.Translate(userLanguage, "2016 BMW 435i. Due at 49,000") @distanceUnit. @translator.Translate(userLanguage, "Odometer is at 48,520") @distanceUnit.</p>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="gb-row">
+                            <div class="d-flex flex-wrap gap-2 w-100">
+                                <button type="submit" class="btn btn-primary"><i class="bi bi-check2"></i>@translator.Translate(userLanguage, "Save notification settings")</button>
+                                <button type="button" class="btn btn-secondary" onclick="gbTestNtfy()"><i class="bi bi-send"></i>@translator.Translate(userLanguage, "Send a test")</button>
+                                <button type="button" class="btn btn-ghost" onclick="gbCheckNtfyNow()"><i class="bi bi-arrow-repeat"></i>@translator.Translate(userLanguage, "Check reminders now")</button>
+                            </div>
+                        </div>
+                    </div>
+                </form>
+            </section>
+
+            <!-- Units -->
+            <section class="gb-settings-page" data-settings-section="units">
+                <header>
+                    <h2>@translator.Translate(userLanguage, "Units")</h2>
+                    <p>@translator.Translate(userLanguage, "Units apply to how values are shown and calculated. Existing records aren't converted.")</p>
+                </header>
+                <div class="gb-group">
+                    <div class="gb-row">
+                        <div class="gb-row-text"><strong>@translator.Translate(userLanguage, "Distance and fuel")</strong><p>@translator.Translate(userLanguage, "Imperial uses miles, gallons and MPG. Metric uses kilometers, liters and L/100km.")</p></div>
+                        <div class="gb-row-control">
+                            <div class="gb-segmented" role="radiogroup">
+                                <input type="radio" name="gbUnits" id="unitsImperial" value="imperial" @(cfg.UseMPG ? "checked" : "") onchange="updateSettings(true)"><label for="unitsImperial">@translator.Translate(userLanguage, "Imperial")</label>
+                                <input type="radio" name="gbUnits" id="unitsMetric" value="metric" @(!cfg.UseMPG ? "checked" : "") onchange="updateSettings(true)"><label for="unitsMetric">@translator.Translate(userLanguage, "Metric")</label>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="gb-row">
+                        <div class="gb-row-text"><label for="useUKMPG">@translator.Translate(userLanguage, "UK gallons")</label><p>@translator.Translate(userLanguage, "Enter fuel in liters; MPG is calculated with imperial (UK) gallons.")</p></div>
+                        <div class="gb-row-control form-switch"><input class="form-check-input" onchange="updateSettings()" type="checkbox" role="switch" id="useUKMPG" checked="@cfg.UseUKMPG"></div>
+                    </div>
+                    <div class="gb-row">
+                        <div class="gb-row-text"><label for="useThreeDecimalGasConsumption">@translator.Translate(userLanguage, "Three decimals for fuel amounts")</label></div>
+                        <div class="gb-row-control form-switch"><input class="form-check-input" onchange="updateSettings()" type="checkbox" role="switch" id="useThreeDecimalGasConsumption" checked="@cfg.UseThreeDecimalGasConsumption"></div>
+                    </div>
+                    <div class="gb-row">
+                        <div class="gb-row-text"><label for="automaticDecimalFormat">@translator.Translate(userLanguage, "Type numbers without the decimal point")</label><p>@translator.Translate(userLanguage, "Typing 1234 enters 12.34.")</p></div>
+                        <div class="gb-row-control form-switch"><input class="form-check-input" onchange="updateSettings()" type="checkbox" role="switch" id="automaticDecimalFormat" checked="@cfg.AutomaticDecimalFormat"></div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Costs -->
+            <section class="gb-settings-page" data-settings-section="costs">
+                <header>
+                    <h2>@translator.Translate(userLanguage, "Costs")</h2>
+                    <p>@translator.Translate(userLanguage, "Not interested in money? Turn cost tracking off to hide every cost field, column, total and chart.")</p>
+                </header>
+                <div class="gb-group">
+                    <div class="gb-row">
+                        <div class="gb-row-text"><label for="trackCosts">@translator.Translate(userLanguage, "Track costs")</label><p>@translator.Translate(userLanguage, "Turning this off only hides costs. Amounts you've already entered are kept and come back if you turn it on again.")</p></div>
+                        <div class="gb-row-control form-switch"><input class="form-check-input" onchange="updateSettings(true)" type="checkbox" role="switch" id="trackCosts" checked="@(!cfg.HideCostTracking)"></div>
+                    </div>
+                    <div class="gb-row gb-cost-only">
+                        <div class="gb-row-text"><label for="hideZero">@translator.Translate(userLanguage, "Show zero costs as ---")</label></div>
+                        <div class="gb-row-control form-switch"><input class="form-check-input" onchange="updateSettings()" type="checkbox" role="switch" id="hideZero" checked="@cfg.HideZero"></div>
+                    </div>
+                    <div class="gb-row gb-cost-only">
+                        <div class="gb-row-text"><label for="useThreeDecimal">@translator.Translate(userLanguage, "Three decimals for fuel prices")</label></div>
+                        <div class="gb-row-control form-switch"><input class="form-check-input" onchange="updateSettings()" type="checkbox" role="switch" id="useThreeDecimal" checked="@cfg.UseThreeDecimalGasCost"></div>
+                    </div>
+                    <div class="gb-row gb-cost-only">
+                        <div class="gb-row-text"><label for="useUnitForFuelCost">@translator.Translate(userLanguage, "Enter fuel cost per unit by default")</label><p>@translator.Translate(userLanguage, "Price per gallon or liter instead of the total.")</p></div>
+                        <div class="gb-row-control form-switch"><input class="form-check-input" onchange="updateSettings()" type="checkbox" role="switch" id="useUnitForFuelCost" checked="@cfg.UseUnitForFuelCost"></div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Records -->
+            <section class="gb-settings-page" data-settings-section="records">
+                <header>
+                    <h2>@translator.Translate(userLanguage, "Records")</h2>
+                    <p>@translator.Translate(userLanguage, "How lists of records look and behave.")</p>
+                </header>
+                <div class="gb-group">
+                    <div class="gb-row">
+                        <div class="gb-row-text"><label for="useDescending">@translator.Translate(userLanguage, "Newest first")</label></div>
+                        <div class="gb-row-control form-switch"><input class="form-check-input" onchange="updateSettings()" type="checkbox" role="switch" id="useDescending" checked="@cfg.UseDescending"></div>
+                    </div>
+                    <div class="gb-row">
+                        <div class="gb-row-text"><label for="useMarkDownOnSavedNotes">@translator.Translate(userLanguage, "Preview notes as formatted text in forms")</label><p>@translator.Translate(userLanguage, "Shows markdown rendered when you open a record. Notes in the Notes section always open formatted.")</p></div>
+                        <div class="gb-row-control form-switch"><input class="form-check-input" onchange="updateSettings()" type="checkbox" role="switch" id="useMarkDownOnSavedNotes" checked="@cfg.UseMarkDownOnSavedNotes"></div>
+                    </div>
+                    <div class="gb-row">
+                        <div class="gb-row-text"><label for="enableNotesColumnWrap">@translator.Translate(userLanguage, "Wrap long notes in lists")</label></div>
+                        <div class="gb-row-control form-switch"><input class="form-check-input" onchange="updateSettings()" type="checkbox" role="switch" id="enableNotesColumnWrap" checked="@cfg.EnableNotesColumnWrap"></div>
+                    </div>
+                    <div class="gb-row">
+                        <div class="gb-row-text"><label for="enableExtraFieldColumns">@translator.Translate(userLanguage, "Extra field columns")</label><p>@translator.Translate(userLanguage, "Lets you show extra fields as columns in lists.")</p></div>
+                        <div class="gb-row-control form-switch"><input class="form-check-input" onchange="updateSettings()" type="checkbox" role="switch" id="enableExtraFieldColumns" checked="@cfg.EnableExtraFieldColumns"></div>
+                    </div>
+                    <div class="gb-row">
+                        <div class="gb-row-text"><label for="useGridInMobile">@translator.Translate(userLanguage, "Tables on phones")</label><p>@translator.Translate(userLanguage, "Show lists as tables instead of cards on small screens.")</p></div>
+                        <div class="gb-row-control form-switch"><input class="form-check-input" onchange="updateSettings()" type="checkbox" role="switch" id="useGridInMobile" checked="@cfg.UseGridInMobile"></div>
+                    </div>
+                    <div class="gb-row">
+                        <div class="gb-row-text"><label for="enableCsvImports">@translator.Translate(userLanguage, "CSV import and export")</label></div>
+                        <div class="gb-row-control form-switch"><input class="form-check-input" onchange="updateSettings()" type="checkbox" role="switch" id="enableCsvImports" checked="@cfg.EnableCsvImports"></div>
+                    </div>
+                </div>
+                <div class="gb-group mt-3">
+                    <div class="gb-row" style="align-items:flex-start;">
+                        <div class="gb-row-text">
+                            <strong>@translator.Translate(userLanguage, "Service types")</strong>
+                            <p>@translator.Translate(userLanguage, "Shown in the dropdown when you add a service or a reminder. Built-in names stay; you can add your own.")</p>
+                        </div>
+                        <div class="gb-row-control" style="min-width:min(100%,18rem);">
+                            <ul id="gbCatalogList" class="list-unstyled mb-2 gb-catalog-list">
+                                @foreach (var item in catalogItems)
+                                {
+                                    <li class="d-flex align-items-center justify-content-between gap-2 py-1" data-name="@item.Name">
+                                        <span>@item.Name</span>
+                                        @if (!item.BuiltIn)
+                                        {
+                                            <button type="button" class="btn btn-link btn-sm text-danger p-0" onclick="gbCatalogRemove(@System.Text.Json.JsonSerializer.Serialize(item.Name))" title="@translator.Translate(userLanguage, "Remove")"><i class="bi bi-x-lg"></i></button>
+                                        }
+                                    </li>
+                                }
+                            </ul>
+                            <div class="input-group input-group-sm">
+                                <input type="text" id="gbCatalogNewName" class="form-control" placeholder="@translator.Translate(userLanguage, "e.g. Timing belt")" maxlength="120">
+                                <button type="button" class="btn btn-secondary" onclick="gbCatalogAddFromSettings()">@translator.Translate(userLanguage, "Add")</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Automation -->
+            <section class="gb-settings-page" data-settings-section="automation">
+                <header>
+                    <h2>@translator.Translate(userLanguage, "Automation")</h2>
+                    <p>@translator.Translate(userLanguage, "Small time savers when logging records.")</p>
+                </header>
+                <div class="gb-group">
+                    <div class="gb-row">
+                        <div class="gb-row-text"><label for="enableAutoReminderRefresh">@translator.Translate(userLanguage, "Roll overdue recurring reminders forward automatically")</label><p>@translator.Translate(userLanguage, "Overdue recurring reminders move to their next interval without being logged.")</p></div>
+                        <div class="gb-row-control form-switch"><input class="form-check-input" onchange="updateSettings()" type="checkbox" role="switch" id="enableAutoReminderRefresh" checked="@cfg.EnableAutoReminderRefresh"></div>
+                    </div>
+                    <div class="gb-row">
+                        <div class="gb-row-text"><label for="enableAutoOdometerInsert">@translator.Translate(userLanguage, "Add an odometer reading with every record")</label><p>@translator.Translate(userLanguage, "When adding service, repair, upgrade or fuel records, or completing a plan.")</p></div>
+                        <div class="gb-row-control form-switch"><input class="form-check-input" onchange="updateSettings()" type="checkbox" role="switch" id="enableAutoOdometerInsert" checked="@cfg.EnableAutoOdometerInsert"></div>
+                    </div>
+                    <div class="gb-row">
+                        <div class="gb-row-text"><label for="enableAutoFillOdometer">@translator.Translate(userLanguage, "Prefill the odometer field")</label><p>@translator.Translate(userLanguage, "New records start with the latest odometer reading.")</p></div>
+                        <div class="gb-row-control form-switch"><input class="form-check-input" onchange="updateSettings()" type="checkbox" role="switch" id="enableAutoFillOdometer" checked="@cfg.EnableAutoFillOdometer"></div>
+                    </div>
+                </div>
+            </section>
+
+            @if (isRoot)
+            {
+                <!-- Server -->
+                <section class="gb-settings-page" data-settings-section="admin">
+                    <header>
+                        <h2>@translator.Translate(userLanguage, "Server")</h2>
+                        <p>@translator.Translate(userLanguage, "Settings that affect everyone on this Glovebox server.")</p>
+                    </header>
+                    <div class="gb-group">
+                        <div class="gb-row">
+                            <div class="gb-row-text"><label for="enableAuth">@translator.Translate(userLanguage, "Require sign-in")</label><p>@translator.Translate(userLanguage, "Protects Glovebox with a username and password.")</p></div>
+                            <div class="gb-row-control form-switch"><input class="form-check-input" onchange="enableAuthCheckChanged()" type="checkbox" role="switch" id="enableAuth" checked="@cfg.EnableAuth"></div>
+                        </div>
+                        <div class="gb-row">
+                            <div class="gb-row-text"><label for="enableCanary">@translator.Translate(userLanguage, "CANary diagnostics")</label><p>@translator.Translate(userLanguage, "Adds a CANary section to every vehicle: engine-health checks, trouble codes and a weekly report from a CANary device in the car. Leave it off if you don't have one.") <a href="https://github.com/au12/glovebox/blob/main/docs/canary.md" target="_blank" rel="noopener">@translator.Translate(userLanguage, "How it works")</a></p></div>
+                            <div class="gb-row-control form-switch"><input class="form-check-input" onchange="setCanaryEnabled(this)" type="checkbox" role="switch" id="enableCanary" checked="@canaryStore.Enabled"></div>
+                        </div>
+                        <div class="gb-row">
+                            <div class="gb-row-text"><strong>@translator.Translate(userLanguage, "Backups")</strong><p>@translator.Translate(userLanguage, "A backup contains your database, photos, attachments and settings.")</p></div>
+                            <div class="gb-row-control">
+                                <button type="button" onclick="makeBackup()" class="btn btn-secondary"><i class="bi bi-download"></i>@translator.Translate(userLanguage, "Download backup")</button>
+                                <input onChange="restoreBackup(this)" type="file" accept=".zip" class="d-none" id="inputBackup">
+                                <button type="button" onclick="openRestoreBackup()" class="btn btn-ghost"><i class="bi bi-upload"></i>@translator.Translate(userLanguage, "Restore")</button>
+                            </div>
+                        </div>
+                        <div class="gb-row">
+                            <div class="gb-row-text"><strong>@translator.Translate(userLanguage, "Translations")</strong></div>
+                            <div class="gb-row-control">
+                                <button type="button" onclick="showTranslationDownloader()" class="btn btn-secondary"><i class="bi bi-translate"></i>@translator.Translate(userLanguage, "Get translations")</button>
+                                <input onChange="uploadLanguage(this)" type="file" accept=".json" class="d-none" id="inputLanguage">
+                                <button type="button" onclick="openUploadLanguage()" class="btn btn-ghost"><i class="bi bi-upload"></i>@translator.Translate(userLanguage, "Upload")</button>
+                            </div>
+                        </div>
+                        <div class="gb-row">
+                            <div class="gb-row-text"><strong>@translator.Translate(userLanguage, "Extra fields")</strong><p>@translator.Translate(userLanguage, "Add your own fields to any record type.")</p></div>
+                            <div class="gb-row-control"><button type="button" onclick="showExtraFieldModal()" class="btn btn-secondary"><i class="bi bi-ui-checks"></i>@translator.Translate(userLanguage, "Manage")</button></div>
+                        </div>
+                        @if (config.GetCustomWidgetsEnabled())
+>>>>>>> Stashed changes
                         {
                             <!option value="@uiTheme" @(Model.UserConfig.UserTheme == uiTheme ? "selected" : "")>@uiTheme</!option>
                         }

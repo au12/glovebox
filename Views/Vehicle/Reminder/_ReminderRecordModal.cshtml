@@ -25,6 +25,7 @@
     <button type="button" class="btn-close" onclick="hideAddReminderRecordModal()" aria-label="Close"></button>
 </div>
 <div class="modal-body" onkeydown="handleEnter(this)">
+<<<<<<< Updated upstream
     <form>
         <div class="form-group">
             <div class="row">
@@ -36,6 +37,34 @@
                     <div class="form-check">
                         <input class="form-check-input" onclick="enableRecurring()" type="radio" name="reminderMetricOptions" id="reminderMetricDate" value="@(ReminderMetric.Date)" checked="@(Model.Metric == ReminderMetric.Date)">
                         <label class="form-check-label" for="reminderMetricDate">@translator.Translate(userLanguage,"Date")</label>
+=======
+    <form onsubmit="return false;">
+        <div class="row g-4">
+            <div class="col-md-6 col-12" id="reminderOptions">
+                <input type="text" id="workAroundInput" style="height:0px; width:0px; display:none;">
+                @{
+                    ViewData["InputId"] = "reminderDescription";
+                    ViewData["SelectId"] = "reminderCatalog";
+                    ViewData["Selected"] = Model.Description;
+                }
+                @await Html.PartialAsync("_ServiceCatalogPicker")
+                <label for="reminderDescription">@translator.Translate(userLanguage, "What needs doing?")</label>
+                <input type="text" id="reminderDescription" class="form-control" placeholder="@translator.Translate(userLanguage, "e.g. Oil change")" value="@Model.Description">
+                <label>@translator.Translate(userLanguage, "Remind me by")</label>
+                <div class="gb-segmented" role="radiogroup">
+                    <input type="radio" name="reminderMetricOptions" id="reminderMetricOdometer" value="@(ReminderMetric.Odometer)" onclick="gbReminderMetricChanged()" checked="@(Model.Metric == ReminderMetric.Odometer)">
+                    <label for="reminderMetricOdometer"><i class="bi bi-speedometer"></i>@translator.Translate(userLanguage, "Odometer")</label>
+                    <input type="radio" name="reminderMetricOptions" id="reminderMetricDate" value="@(ReminderMetric.Date)" onclick="gbReminderMetricChanged()" checked="@(Model.Metric == ReminderMetric.Date)">
+                    <label for="reminderMetricDate"><i class="bi bi-calendar-event"></i>@translator.Translate(userLanguage, "Date")</label>
+                    <input type="radio" name="reminderMetricOptions" id="reminderMetricBoth" value="@(ReminderMetric.Both)" onclick="gbReminderMetricChanged()" checked="@(Model.Metric == ReminderMetric.Both)">
+                    <label for="reminderMetricBoth">@translator.Translate(userLanguage, "Whichever first")</label>
+                </div>
+                <div id="gbReminderOdometerField" class="@(showOdometer ? "" : "d-none")">
+                    <label for="reminderMileage">@translator.Translate(userLanguage, "Due at odometer")</label>
+                    <div class="input-group">
+                        <input type="number" inputmode="numeric" id="reminderMileage" class="form-control" placeholder="@translator.Translate(userLanguage, "Future odometer reading")" value="@(isNew ? "" : Model.Mileage)">
+                        <span class="input-group-text">@shortUnit</span>
+>>>>>>> Stashed changes
                     </div>
                     <div class="input-group">
                         <input type="text" id="reminderDate" class="form-control" placeholder="@translator.Translate(userLanguage,"Future Date")" value="@Model.Date">

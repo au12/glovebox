@@ -1,0 +1,382 @@
+name: Build and publish
+
+# CI runs for releases only, not for pull requests or ordinary pushes. A release always changes
+# VERSION (the version bump), so other pushes to main don't start this workflow at all; one that
+# changes VERSION or CHANGELOG.md without a new version stops after the Version job.
+# Run it by hand (Actions, Build and publish, Run workflow) to check and build the image in between.
+on:
+  push:
+    branches: [main]
+    paths: ['VERSION', 'CHANGELOG.md']
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Never cancel a run on main: a later push there must not cut a release short.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/glovebox
+
+jobs:
+  # A push to main whose VERSION has no tag yet is a release:
+  # the image gets version tags, then the tag and GitHub release are made.
+  # A run started by hand on main with an untagged version is a release too.
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      release: ${{ steps.v.outputs.release }}
+      # Whether the rest runs: every release, and every run started by hand.
+      build: ${{ steps.v.outputs.build }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="$(tr -d '[:space:]' < VERSION)"
+          if ! printf '%s' "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::VERSION must hold a version like 1.2.3, found '$v'."; exit 1
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          release=false
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            if ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$v" >/dev/null 2>&1; then release=true; fi
+          fi
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          build=$release
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then build=true; fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "Version $v, release: $release"
+          if [ "$release" = true ] && ! grep -q "^## v$v " CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no '## v$v' section."; exit 1
+          fi
+
+  check:
+    name: Build and test
+    needs: version
+    if: needs.version.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+      # The CANary analysis is a port of the device firmware's own. This replays a drive the
+      # device recorded and fails if the server would reach different verdicts.
+      - name: CANary self-test
+        run: dotnet run --project tools/CanarySelfTest
+      # Automatic odometer inserts keep the chain of readings in date order (#10).
+      - name: Odometer regression checks
+        run: dotnet run --project tools/odometer-regression/OdometerRegression.csproj -c Release
+      # A record's date is a calendar day: it must read as the day that was entered after the server's
+      # time zone changes, and be stored exactly the way upstream LubeLogger stores it (#11).
+      - name: Calendar date regression checks
+        run: dotnet run --project tools/calendar-date-regression/CalendarDateRegression.csproj -c Release
+      # Service goals: starters, nested due rows, and a failed inspection point left due.
+      - name: Goal regression checks
+        run: dotnet run --project tools/goal-regression/GoalRegression.csproj -c Release
+      - name: Build
+        run: dotnet publish -c Release -o out
+      # Starts the built app on an empty data folder and checks what a release must never break.
+      - name: Smoke test
+        run: python3 tools/smoke/smoke.py out
+      - name: Server log
+        if: failure()
+        run: find /tmp -name smoke.log -path '*glovebox-smoke-*' -exec tail -n 80 {} \; 2>/dev/null || true
+
+  image:
+    name: Docker image
+    needs: [check, version]
+    if: needs.version.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Image name (lowercase)
+        run: echo "IMAGE=${IMAGE,,}" >> "$GITHUB_ENV"
+
+      # No emulation needed: the Dockerfile compiles on the runner's own architecture for each
+      # target and the final stage only copies files.
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE }}
+          # latest is what Unraid pulls, so it moves only with a release. Runs started by hand get only the sha tag.
+          tags: |
+            type=raw,value=latest,enable=${{ needs.version.outputs.release == 'true' }}
+            type=semver,pattern={{version}},value=v${{ needs.version.outputs.version }},enable=${{ needs.version.outputs.release == 'true' }}
+            type=semver,pattern={{major}}.{{minor}},value=v${{ needs.version.outputs.version }},enable=${{ needs.version.outputs.release == 'true' }}
+            type=semver,pattern={{major}},value=v${{ needs.version.outputs.version }},enable=${{ needs.version.outputs.release == 'true' && !startsWith(needs.version.outputs.version, '0.') }}
+            type=sha,format=short
+          labels: |
+            org.opencontainers.image.title=Glovebox
+            org.opencontainers.image.description=Self-hosted vehicle maintenance: what's due next, reminders with ntfy push notifications, records, and CANary engine-health reports.
+            org.opencontainers.image.licenses=MIT
+
+      - id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Attest
+        uses: actions/attest-build-provenance@v3
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+  # The Android app, built for every release and every run started by hand, attached to the release.
+  # Without the ANDROID_KEYSTORE_BASE64 secret the APK is signed with a throwaway debug key and can't
+  # update an installed copy (a warning says so).
+  android:
+    name: Android app
+    needs: version
+    if: needs.version.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: apps/android
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@v4
+      - name: NDK and CMake for CANary's engine
+        run: sdkmanager --install "ndk;29.0.14206865" "cmake;3.31.6" > /dev/null
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+      - name: Signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No ANDROID_KEYSTORE_BASE64 secret, so this APK is signed with a throwaway debug key and can't update an installed copy."
+          fi
+      # Robolectric downloads Android's runtime jars from Maven Central on its own, outside Gradle's
+      # cache and retries; keep them between runs (they live in ~/.m2) so a flaky download can't fail a release.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-jars-v1
+      - name: Tests and lint
+        # -PrecordScreenshots also saves every screen as docs/screenshots/android-*.png (in the artifact).
+        # A second try when the first fails on such a download.
+        run: |
+          ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug -PrecordScreenshots || {
+            echo "::warning::Android tests failed once; trying again in case it was a download"
+            sleep 30
+            ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug -PrecordScreenshots
+          }
+      - name: Build
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          V: ${{ needs.version.outputs.version }}
+        run: |
+          ./gradlew --no-daemon :app:assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk "Glovebox-$V.apk"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: android
+          path: |
+            apps/android/Glovebox-*.apk
+            apps/android/app/build/reports/
+            docs/screenshots/android-*.png
+          if-no-files-found: warn
+          retention-days: 30
+
+  ios:
+    name: iPhone app
+    needs: version
+    if: needs.version.outputs.build == 'true'
+    # Intel Macs: GitHub's Apple-silicon pool (macos-26) is short of capacity, and a job it can't place
+    # is dropped after 15 minutes ("not acquired by Runner of type hosted"). On 2026-12-18 that cancelled
+    # every iPhone and TestFlight job for nine hours. Same image and Xcode, a separate pool.
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: apps/ios
+    steps:
+      - uses: actions/checkout@v7
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Generate the Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Tests
+        run: |
+          set -o pipefail
+          # The newest iPhone simulator this Xcode has.
+          sim=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | test("iOS")) | .value[] | select(.name | startswith("iPhone"))] | last | .udid')
+          xcodebuild test -project Glovebox.xcodeproj -scheme Glovebox -destination "id=$sim" CODE_SIGNING_ALLOWED=NO 2>&1 \
+            | tee test.log | grep -E "error:|Test Case .* failed|Executed [0-9]+ tests|TEST (SUCCEEDED|FAILED)" || true
+          grep -q "TEST SUCCEEDED" test.log
+      - name: Build
+        env:
+          V: ${{ needs.version.outputs.version }}
+        run: |
+          set -o pipefail
+          xcodebuild -project Glovebox.xcodeproj -scheme Glovebox -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            MARKETING_VERSION="$V" CURRENT_PROJECT_VERSION="${{ github.run_number }}" build 2>&1 \
+            | tee build.log | grep -E "error:|warning: .*(deprecated|unused)|BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "BUILD SUCCEEDED" build.log
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/Glovebox.app Payload/
+          zip -qr "Glovebox-$V-unsigned.ipa" Payload
+      - name: Show errors
+        if: failure()
+        run: grep -hE "error:" -A3 test.log build.log 2>/dev/null | head -200 || true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ios
+          path: apps/ios/Glovebox-*-unsigned.ipa
+          if-no-files-found: warn
+          retention-days: 30
+
+  # Signed build to TestFlight, for a release or a run started by hand, the same way as Tidepool.
+  # Xcode makes the certificate and profile itself with the App Store Connect API key (Admin role).
+  # Skipped without the APPLE_* secrets; a failed upload warns and never blocks a release.
+  testflight:
+    name: TestFlight
+    needs: [version, ios]
+    if: needs.version.outputs.build == 'true'
+    continue-on-error: true
+    # Intel Macs: GitHub's Apple-silicon pool (macos-26) is short of capacity, and a job it can't place
+    # is dropped after 15 minutes ("not acquired by Runner of type hosted"). On 2026-12-18 that cancelled
+    # every iPhone and TestFlight job for nine hours. Same image and Xcode, a separate pool.
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: apps/ios
+    env:
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+      APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+      APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+      BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
+      V: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        if: env.APPLE_API_KEY_P8 != ''
+      - uses: maxim-lobanov/setup-xcode@v1
+        if: env.APPLE_API_KEY_P8 != ''
+        with:
+          xcode-version: latest-stable
+      - name: Archive, sign and upload
+        if: env.APPLE_API_KEY_P8 != ''
+        run: |
+          set -euo pipefail
+          brew install xcodegen
+          xcodegen generate
+          key="$RUNNER_TEMP/AuthKey_$APPLE_API_KEY_ID.p8"
+          printf '%s' "$APPLE_API_KEY_P8" | base64 --decode > "$key"
+          auth=(-allowProvisioningUpdates -authenticationKeyPath "$key" -authenticationKeyID "$APPLE_API_KEY_ID" -authenticationKeyIssuerID "$APPLE_API_ISSUER_ID")
+          cat > "$RUNNER_TEMP/export.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>teamID</key><string>$APPLE_TEAM_ID</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict></plist>
+          PLIST
+          # Archive unsigned, then let the export sign with Apple's cloud-managed distribution certificate.
+          # Signing the archive made a new Apple Development certificate on every fresh runner, until the
+          # account hit Apple's limit ("Your account has reached the maximum number of certificates").
+          xcodebuild archive -project Glovebox.xcodeproj -scheme Glovebox -configuration Release -destination generic/platform=iOS \
+            -archivePath "$RUNNER_TEMP/Glovebox.xcarchive" DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" MARKETING_VERSION="$V" 2>&1 | tee archive.log | grep -E "error:|ARCHIVE (SUCCEEDED|FAILED)" || true
+          grep -q "ARCHIVE SUCCEEDED" archive.log
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Glovebox.xcarchive" -exportOptionsPlist "$RUNNER_TEMP/export.plist" \
+            -exportPath "$RUNNER_TEMP/export" "${auth[@]}" 2>&1 | tee export.log
+          grep -qE "Upload succeeded|EXPORT SUCCEEDED" export.log
+          echo "::notice::Glovebox $V (build $BUILD_NUMBER) is uploaded. TestFlight shows it once Apple has processed it."
+      - name: Why it failed
+        if: failure()
+        run: |
+          grep -hE "error:|No profiles|No Accounts|Provisioning|bundle identifier|App Store Connect" archive.log export.log 2>/dev/null | sort -u | head -40 || true
+          echo "::error::If the app record can't be found, create Glovebox in App Store Connect (bundle ID com.au12.glovebox). If no certificate or profile can be made, the API key needs the Admin role. If it finds no profiles, register an iPhone under Devices."
+      - name: No signing secrets
+        if: env.APPLE_API_KEY_P8 == ''
+        working-directory: ${{ runner.temp }} # nothing is checked out without the secrets
+        run: echo "No APPLE_* secrets, so nothing goes to TestFlight."
+
+  release:
+    name: GitHub release
+    needs: [version, image, android, ios]
+    if: needs.version.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: android
+          path: android
+      - uses: actions/download-artifact@v8
+        with:
+          name: ios
+          path: ios
+      - name: Create tag and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          # Notes: this version's section of CHANGELOG.md, without its heading.
+          awk -v h="## v$V " 'index($0, h) == 1 { on = 1; next } on && /^## v/ { exit } on' CHANGELOG.md > notes.md
+          [ -s notes.md ] || { echo "::error::Empty changelog section for v$V"; exit 1; }
+          # the android artifact also holds the screenshots, so its files keep their repository paths
+          apk=$(find android -name "Glovebox-$V.apk" | head -1)
+          [ -n "$apk" ] && [ -s "$apk" ] || { echo "::error::The Android app is missing from the release"; exit 1; }
+          ipa=$(find ios -name "Glovebox-$V-unsigned.ipa" | head -1)
+          [ -n "$ipa" ] && [ -s "$ipa" ] || { echo "::error::The iPhone app is missing from the release"; exit 1; }
+          gh release create "v$V" "$apk" "$ipa" --target "$GITHUB_SHA" --title "v$V" --notes-file notes.md
+          gh release view "v$V" --json tagName,assets --jq '.tagName, (.assets[].name)'

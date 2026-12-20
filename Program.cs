@@ -121,6 +121,26 @@ if (StaticHelper.CheckConfigBoolean(builder.Configuration, "LUBELOGGER_AUTO_EVEN
 
 //configure signalr
 builder.Services.AddSingleton<IEventLogic, EventLogic>();
+<<<<<<< Updated upstream
+=======
+
+//CANary: engine-health data uploaded by a device in the car
+var canaryStore = new CarCareTracker.Canary.CanaryStore(Path.Combine(builder.Environment.ContentRootPath, "data", "canary"));
+builder.Services.AddSingleton(canaryStore);
+//Glovebox: repeating service goals (grouping file under data/goals; schedules stay on reminders)
+var goalStore = new CarCareTracker.Logic.GoalStore(Path.Combine(builder.Environment.ContentRootPath, "data", "goals"));
+builder.Services.AddSingleton(goalStore);
+builder.Services.AddSingleton<CarCareTracker.Logic.IGoalLogic, CarCareTracker.Logic.GoalLogic>();
+builder.Services.AddSingleton<CarCareTracker.Logic.IServiceCatalog>(new CarCareTracker.Logic.ServiceCatalogStore(Path.Combine(builder.Environment.ContentRootPath, "data", "catalog")));
+builder.Services.AddSingleton(new CarCareTracker.Canary.CanaryReportBuilder(canaryStore));
+builder.Services.AddSingleton(new CarCareTracker.Canary.CanaryCodeBook(Path.Combine(builder.Environment.WebRootPath, "defaults", "canary_dtc.json")));
+builder.Services.AddSingleton(new CarCareTracker.Canary.CanaryGuide(Path.Combine(builder.Environment.WebRootPath, "defaults", "canary_guide.json")));
+builder.Services.AddSingleton(sp => new CarCareTracker.Canary.CanaryRecalls(Path.Combine(builder.Environment.ContentRootPath, "data", "canary"), sp.GetRequiredService<IHttpClientFactory>()));
+builder.Services.AddSingleton<ICanaryLogic, CanaryLogic>();
+builder.Services.AddHostedService<CanaryWorker>();
+//Glovebox: per-vehicle indexes for PostgreSQL (LiteDB gets them when the file is opened).
+builder.Services.AddHostedService<StorageStartup>();
+>>>>>>> Stashed changes
 builder.Services.AddSignalR();
 
 //configure Auth

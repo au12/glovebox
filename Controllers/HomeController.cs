@@ -28,6 +28,12 @@ namespace CarCareTracker.Controllers
         private readonly ITranslationHelper _translationHelper;
         private readonly IMailHelper _mailHelper;
         private readonly IHttpClientFactory _httpClientFactory;
+<<<<<<< Updated upstream
+=======
+        private readonly IGloveboxHelper _gloveboxHelper;
+        private readonly INtfyNotificationLogic _ntfyLogic;
+        private readonly IGoalLogic _goalLogic;
+>>>>>>> Stashed changes
         public HomeController(ILogger<HomeController> logger,
             IVehicleDataAccess dataAccess,
             IUserLogic userLogic,
@@ -41,7 +47,14 @@ namespace CarCareTracker.Controllers
             IReminderHelper reminderHelper,
             ITranslationHelper translationHelper,
             IMailHelper mailHelper,
+<<<<<<< Updated upstream
             IHttpClientFactory httpClientFactory)
+=======
+            IHttpClientFactory httpClientFactory,
+            IGloveboxHelper gloveboxHelper,
+            INtfyNotificationLogic ntfyLogic,
+            IGoalLogic goalLogic)
+>>>>>>> Stashed changes
         {
             _logger = logger;
             _dataAccess = dataAccess;
@@ -57,6 +70,12 @@ namespace CarCareTracker.Controllers
             _translationHelper = translationHelper;
             _mailHelper = mailHelper;
             _httpClientFactory = httpClientFactory;
+<<<<<<< Updated upstream
+=======
+            _gloveboxHelper = gloveboxHelper;
+            _ntfyLogic = ntfyLogic;
+            _goalLogic = goalLogic;
+>>>>>>> Stashed changes
         }
         private int GetUserID()
         {
@@ -93,6 +112,23 @@ namespace CarCareTracker.Controllers
                     DashboardMetrics = x.DashboardMetrics,
                     VehicleIdentifier = x.VehicleIdentifier
                 };
+<<<<<<< Updated upstream
+=======
+                //Glovebox: every card shows the odometer and what's coming up next.
+                var userConfig = _config.GetUserConfig(User);
+                var vehicleRecords = _vehicleLogic.GetVehicleRecords(x.Id);
+                var latestOdometer = _gloveboxHelper.GetLatestOdometer(vehicleRecords);
+                vehicleVM.LastReportedMileage = latestOdometer.Mileage;
+                vehicleVM.LastOdometerDate = latestOdometer.Date;
+                vehicleVM.DistanceUnit = _gloveboxHelper.GetDistanceUnit(x, userConfig);
+                var reminders = _reminderRecordDataAccess.GetReminderRecordsByVehicleId(x.Id);
+                vehicleVM.DueItems = _goalLogic.FilterDueItems(x.Id, _gloveboxHelper.GetDueItems(reminders, latestOdometer.Mileage, _gloveboxHelper.GetAverageDailyDistance(vehicleRecords), userConfig.Ntfy, DateTime.Now));
+                vehicleVM.OverdueCount = vehicleVM.DueItems.Count(y => y.Urgency == ReminderUrgency.PastDue);
+                vehicleVM.UrgentCount = vehicleVM.DueItems.Count(y => y.Urgency == ReminderUrgency.VeryUrgent);
+                vehicleVM.DueSoonCount = vehicleVM.DueItems.Count(y => y.Urgency == ReminderUrgency.Urgent);
+                vehicleVM.HeadsUpCount = vehicleVM.DueItems.Count(y => y.InHeadsUpWindow);
+                vehicleVM.HasReminders = vehicleVM.OverdueCount + vehicleVM.UrgentCount > 0;
+>>>>>>> Stashed changes
                 //dashboard metrics
                 if (x.DashboardMetrics.Any())
                 {

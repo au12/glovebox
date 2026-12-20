@@ -269,6 +269,44 @@ namespace CarCareTracker.Helper
                         File.Copy(file, $"{existingPath}/{Path.GetFileName(file)}", true);
                     }
                 }
+<<<<<<< Updated upstream
+=======
+                //Glovebox: CANary's files (data/canary), when the backup has them
+                var canaryPath = Path.Combine(tempPath, "canary");
+                if (Directory.Exists(canaryPath))
+                {
+                    var existingPath = Path.Combine(_webEnv.ContentRootPath, "data", "canary");
+                    if (clearExisting && Directory.Exists(existingPath))
+                    {
+                        Directory.Delete(existingPath, true);
+                    }
+                    CopyFolder(canaryPath, existingPath, true);
+                    //what was read before the restore no longer matches the files
+                    _canaryStore.Reload();
+                }
+                //Glovebox: service goals (data/goals)
+                var goalsPath = Path.Combine(tempPath, "goals");
+                if (Directory.Exists(goalsPath))
+                {
+                    var existingPath = Path.Combine(_webEnv.ContentRootPath, "data", "goals");
+                    if (clearExisting && Directory.Exists(existingPath))
+                    {
+                        Directory.Delete(existingPath, true);
+                    }
+                    CopyFolder(goalsPath, existingPath, true);
+                }
+                //Glovebox: service type catalog (data/catalog)
+                var catalogPath = Path.Combine(tempPath, "catalog");
+                if (Directory.Exists(catalogPath))
+                {
+                    var existingPath = Path.Combine(_webEnv.ContentRootPath, "data", "catalog");
+                    if (clearExisting && Directory.Exists(existingPath))
+                    {
+                        Directory.Delete(existingPath, true);
+                    }
+                    CopyFolder(catalogPath, existingPath, true);
+                }
+>>>>>>> Stashed changes
                 if (File.Exists(dataPath))
                 {
                     //Relinquish current DB file lock
@@ -435,6 +473,28 @@ namespace CarCareTracker.Helper
                 Directory.CreateDirectory(newPath);
                 File.Copy(serverConfigPath, $"{newPath}/{Path.GetFileName(serverConfigPath)}");
             }
+<<<<<<< Updated upstream
+=======
+            //Glovebox: CANary's files (data/canary): settings, drive analyses and raw logs. Uploads still
+            //in progress are left out; the device sends them again.
+            var canaryPath = Path.Combine(_webEnv.ContentRootPath, "data", "canary");
+            if (Directory.Exists(canaryPath))
+            {
+                CopyFolder(canaryPath, Path.Combine(tempPath, "canary"), false);
+            }
+            //Glovebox: service goals (data/goals): which reminders belong together as a repeating job.
+            var goalsPath = Path.Combine(_webEnv.ContentRootPath, "data", "goals");
+            if (Directory.Exists(goalsPath))
+            {
+                CopyFolder(goalsPath, Path.Combine(tempPath, "goals"), false);
+            }
+            //Glovebox: service type catalog (data/catalog) for description dropdowns.
+            var catalogPath = Path.Combine(_webEnv.ContentRootPath, "data", "catalog");
+            if (Directory.Exists(catalogPath))
+            {
+                CopyFolder(catalogPath, Path.Combine(tempPath, "catalog"), false);
+            }
+>>>>>>> Stashed changes
             var destFilePath = $"{tempPath}.zip";
             ZipFile.CreateFromDirectory(tempPath, destFilePath);
             //delete temp directory

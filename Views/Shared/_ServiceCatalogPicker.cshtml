@@ -1,0 +1,29 @@
+@using CarCareTracker.Helper
+@using CarCareTracker.Logic
+@inject ITranslationHelper translator
+@inject IConfigHelper config
+@inject IServiceCatalog catalog
+@{
+    var userLanguage = config.GetUserConfig(User).UserLanguage;
+    var inputId = ViewData["InputId"] as string ?? "serviceRecordDescription";
+    var selectId = ViewData["SelectId"] as string ?? (inputId + "Catalog");
+    var selected = ViewData["Selected"] as string ?? string.Empty;
+    var items = catalog.List();
+}
+<label for="@selectId">@translator.Translate(userLanguage, "Service type")</label>
+<select id="@selectId" class="form-select gb-service-catalog" data-gb-catalog-for="@inputId">
+    <!option value="">@translator.Translate(userLanguage, "Choose a type…")</!option>
+    @foreach (var item in items)
+    {
+        var isSelected = string.Equals(item.Name, selected, StringComparison.OrdinalIgnoreCase);
+        <!option value="@item.Name" @(isSelected ? "selected" : "")>@item.Name</!option>
+    }
+    <!option value="__add__">@translator.Translate(userLanguage, "Add to this list…")</!option>
+</select>
+<script>
+    (function () {
+        if (typeof gbBindServiceCatalog === 'function') {
+            gbBindServiceCatalog('@selectId', '@inputId');
+        }
+    })();
+</script>
