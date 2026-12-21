@@ -29,7 +29,7 @@ struct CanaryPagesView: View {
             case let .refused(reason, _):
                 Form {
                     Section {
-                        Text("\(reason). Enter the 6-digit code from CANary's Device page (Phone app). Glovebox fills it in by itself once CANary has checked in over Wi-Fi.")
+                        Text("\(reason). Enter the 6-digit code from CANary's page under Settings › Phone app. Glovebox fills it in by itself once CANary has checked in over Wi-Fi.")
                         TextField("Pairing code", text: $code).keyboardType(.numberPad)
                         Button("Pair") { link.retry(code: code) }.disabled(code.count != 6 || !code.allSatisfy(\.isNumber))
                     }
@@ -89,6 +89,7 @@ final class Bridge: NSObject, WKURLSchemeHandler, WKScriptMessageHandlerWithRepl
     static let scheme = "canary-app"
     static let script = """
     window.CANARY_APP = true;
+    window.CANARY_APP_FEATURES = \(CanaryAppCalls.features);
     (function () {
       const f = window.fetch.bind(window);
       window.fetch = function (input, init) {
@@ -148,6 +149,10 @@ final class Bridge: NSObject, WKURLSchemeHandler, WKScriptMessageHandlerWithRepl
     }
 
     func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) async -> (Any?, String?) {
+        // saving files, opening links, fetching CANary releases: see CanaryAppCalls
+        if let m = message.body as? [String: Any], let kind = m["kind"] as? String {
+            return (await CanaryAppCalls.handle(kind, m), nil)
+        }
         guard let m = message.body as? [String: Any], let method = m["method"] as? String, let urlString = m["url"] as? String,
               let url = URL(string: urlString, relativeTo: URL(string: "\(Self.scheme)://device/")) else {
             return (["status": 400, "body": "{}"], nil)

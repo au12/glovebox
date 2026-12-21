@@ -173,7 +173,7 @@ Without the app:
 
 1. Turn on **Admin > CANary**.
 2. Open the vehicle, choose **CANary**, then **Settings**, and note the three values shown: the address of your Glovebox, the vehicle number and, if your Glovebox has a login, a key (the page makes one for you).
-3. Enter them on the device's own page under **Device > Glovebox**. The first check-in appears within a minute.
+3. Enter them on the device's own page under **Settings > Glovebox**. The first check-in appears within a minute.
 
 Either way, nothing is sent anywhere but your Glovebox. **Admin > CANary** shows every device, when Glovebox last heard from it, and its key.
 

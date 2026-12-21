@@ -18,7 +18,7 @@ With the Glovebox app, in the car with the ignition on: **Settings > CANary > Se
 finds CANary over Bluetooth, picks the car (by CANary's VIN when Glovebox knows it), gets a key for it
 from the server, gives CANary this server's address, the car and the key, and waits until Glovebox
 hears from it. See [Phone apps](apps.md). Without the app, the car's CANary settings on the web list the
-three values to enter on CANary's own page (**Device > Glovebox**) and make the key.
+three values to enter on CANary's own page (**Settings > Glovebox**) and make the key.
 
 Either way the device gets a key of its own, View + Edit, named "CANary · the car" and listed under
 **Admin > Phones & keys**. Setting it up again makes a new key and keeps the old one until the device

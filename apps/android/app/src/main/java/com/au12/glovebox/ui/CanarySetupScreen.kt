@@ -189,7 +189,7 @@ fun CanarySetupFlow(activity: MainActivity, onOpenCanary: () -> Unit, onDone: ()
                 Notice(st.reason + ".", icon = Icons.Outlined.ReportProblem, tone = DueStatus.URGENT)
                 Text("CANary wants its 6-digit pairing code. To find it:", style = MaterialTheme.typography.bodyMedium)
                 Bullet("If CANary has checked in with Glovebox before: it's on the web under Admin › CANary, beside the car.")
-                Bullet("Or on this phone, join the Wi-Fi network called ${s.canaryName?.takeIf { it.startsWith("CANary") } ?: "CANary-…"} (password canary-setup). CANary's page opens; the code is under Device › Phone app.")
+                Bullet("Or on this phone, join the Wi-Fi network called ${s.canaryName?.takeIf { it.startsWith("CANary") } ?: "CANary-…"} (password canary-setup). CANary's page opens; the code is under Settings › Phone app.")
                 Bullet("Or, if no phone has ever been paired with it: switch the car off and on again and tap Try again within 15 minutes. CANary 0.4 and later need no code then.")
                 OutlinedTextField(code, { v -> code = v.filter(Char::isDigit).take(6) }, label = { Text("Pairing code") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), modifier = Modifier.fillMaxWidth())
@@ -362,7 +362,7 @@ fun CanaryPage(onOpenCanary: () -> Unit, onSetUp: () -> Unit, onForgotten: () ->
     if (link is LinkState.Refused) {
         SetupCard(Icons.Outlined.ReportProblem, "Enter CANary's code",
             "It's on the web under Admin › CANary once CANary has checked in, and Glovebox fills it in here by itself. Otherwise join the Wi-Fi network called " +
-                "${s.canaryName?.takeIf { it.startsWith("CANary") } ?: "CANary-…"} (password canary-setup) on this phone; the code is on CANary's page under Device › Phone app.") {
+                "${s.canaryName?.takeIf { it.startsWith("CANary") } ?: "CANary-…"} (password canary-setup) on this phone; the code is on CANary's page under Settings › Phone app.") {
             OutlinedTextField(code, { v -> code = v.filter(Char::isDigit).take(6) }, label = { Text("Pairing code") }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), modifier = Modifier.fillMaxWidth())
             InkButton("Pair", Modifier.fillMaxWidth(), enabled = code.length == 6) { CanaryPairing.retry(ctx, code) }

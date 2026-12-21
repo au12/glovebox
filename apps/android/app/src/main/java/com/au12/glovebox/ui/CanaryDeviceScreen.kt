@@ -66,7 +66,7 @@ fun CanaryDeviceScreen(onExit: () -> Unit) {
             Hint("No CANary on this phone yet. Set up the car's CANary in Settings › CANary. A car with only an OBD dongle can run CANary's checks on the phone instead: Settings › OBD dongle.", Modifier.padding(16.dp))
             return
         }
-        CanaryPages(onExit) { m, p, q, b -> PhoneCanary.api(m, p, q, b).let { (s, t) -> Triple(s, "application/json", t.toByteArray()) } }
+        CanaryPages(onExit, onPhone = true) { m, p, q, b -> PhoneCanary.api(m, p, q, b).let { (s, t) -> Triple(s, "application/json", t.toByteArray()) } }
         return
     }
     // Hold the link open while the pages are showing, even outside the car.
@@ -98,7 +98,7 @@ fun CanaryDeviceScreen(onExit: () -> Unit) {
 private fun CodeEntry(reason: String, onCode: (String) -> Unit) {
     var code by remember { mutableStateOf("") }
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Hint("$reason. Enter the 6-digit code from CANary's Device page (Phone app). Glovebox fills it in by itself once CANary has checked in over Wi-Fi.")
+        Hint("$reason. Enter the 6-digit code from CANary's page under Settings › Phone app. Glovebox fills it in by itself once CANary has checked in over Wi-Fi.")
         OutlinedTextField(code, { v -> code = v.filter(Char::isDigit).take(6) }, label = { Text("Pairing code") },
             singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), modifier = Modifier.fillMaxWidth())
         Button(onClick = { onCode(code) }, enabled = code.length == 6) { Text("Pair") }
@@ -107,7 +107,7 @@ private fun CodeEntry(reason: String, onCode: (String) -> Unit) {
 
 @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
 @Composable
-private fun CanaryPages(onExit: () -> Unit, api: CanaryApi) {
+private fun CanaryPages(onExit: () -> Unit, onPhone: Boolean = false, api: CanaryApi) {
     val ctx = LocalContext.current
     var view: WebView? = null
     BackHandler { val w = view; if (w != null && w.canGoBack()) w.goBack() else onExit() }
@@ -126,8 +126,11 @@ private fun CanaryPages(onExit: () -> Unit, api: CanaryApi) {
                     val path = url.path.orEmpty().trimStart('/').ifBlank { "index.html" }
                     if (path.startsWith("api/")) {
                         val (status, type, body) = api.call("GET", "/$path", url.query, null)
+                        // a part of a big answer says how big the whole is ("…; total=N"), for the page's progress
+                        val headers = mutableMapOf("Cache-Control" to "no-store")
+                        Regex("total=(\\d+)").find(type)?.let { headers["X-Canary-Total"] = it.groupValues[1] }
                         return WebResourceResponse(type.substringBefore(';'), "utf-8", status, if (status in 200..299) "OK" else "Error",
-                            mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(body))
+                            headers, ByteArrayInputStream(body))
                     }
                     if (path.contains("..")) return null
                     val bytes = runCatching { c.assets.open("canary/web/$path").use { it.readBytes() } }.getOrNull()
@@ -137,7 +140,7 @@ private fun CanaryPages(onExit: () -> Unit, api: CanaryApi) {
                         "svg" -> "image/svg+xml"; "png" -> "image/png"; "woff2" -> "font/woff2"; "webmanifest" -> "application/manifest+json"
                         else -> "application/octet-stream"
                     }
-                    val data = if (path == "index.html") inject(String(bytes)).toByteArray() else bytes
+                    val data = if (path == "index.html") inject(String(bytes), onPhone).toByteArray() else bytes
                     return WebResourceResponse(type, "utf-8", ByteArrayInputStream(data))
                 }
             }
@@ -160,6 +163,11 @@ private class Bridge(private val context: Context, private val api: CanaryApi) {
         return "$status\n$text"
     }
 
+    /** Saving files, opening links and fetching CANary releases: see [CanaryAppCalls]. */
+    @JavascriptInterface
+    fun call(kind: String, args: String): String = runCatching { CanaryAppCalls.call(context, kind, JSONObject(args)) }
+        .getOrElse { JSONObject().put("ok", false).put("error", it.message ?: "That didn't work") }.toString()
+
     /** Clearing codes goes into the car's history in Glovebox (through the outbox, so it survives being offline). */
     private fun noteCleared(reply: String) {
         val s = Settings.get(context).current
@@ -177,8 +185,8 @@ private class Bridge(private val context: Context, private val api: CanaryApi) {
 }
 
 /** Routes the pages' non-GET API calls through the bridge, since WebView can't see request bodies. */
-private fun inject(html: String): String {
-    val script = """<script>window.CANARY_APP=true;(function(){const f=window.fetch.bind(window);window.fetch=function(input,init){init=init||{};
+private fun inject(html: String, onPhone: Boolean): String {
+    val script = """<script>window.CANARY_APP=true;window.CANARY_APP_FEATURES=${CanaryAppCalls.FEATURES};${if (onPhone) "window.CANARY_APP_ENGINE=true;" else ""}(function(){const f=window.fetch.bind(window);window.fetch=function(input,init){init=init||{};
 const m=(init.method||'GET').toUpperCase();const url=typeof input==='string'?input:input.url;
 if(m==='GET'||!/^(\/|https:\/\/canary\.phone\/)api\//.test(url))return f(input,init);
 const r=CanaryBridge.api(m,url,typeof init.body==='string'?init.body:null);const i=r.indexOf('\n');

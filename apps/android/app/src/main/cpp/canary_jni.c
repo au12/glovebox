@@ -438,6 +438,23 @@ JNIEXPORT jbyteArray JNICALL Java_com_au12_glovebox_canary_CanaryNative_api(JNIE
     cn_buf_init(&out);
     cn_buf_put(&out, head, strlen(head));
     if (resp.body.p) cn_buf_put(&out, resp.body.p, resp.body.len);
+    if (handled && resp.send_file[0]) {
+        /* a file (a drive's recording, the vehicle report): whole, or the part asked for */
+        long size = cn_file_size(resp.send_file);
+        long from = resp.file_length ? resp.file_offset : 0;
+        long want = resp.file_length < 0 ? 0 : resp.file_length ? resp.file_length : size;
+        if (size < 0) size = 0;
+        if (from > size) from = size;
+        if (want > size - from) want = size - from;
+        FILE *f = want > 0 ? fopen(resp.send_file, "rb") : NULL;
+        char *buf = f ? malloc((size_t)want + 2 * CN_REDACT_MARGIN) : NULL, *at = buf;
+        size_t got = 0;
+        if (buf && resp.redact_vin) at = cn_file_window(f, from, (size_t)want, buf, &got, h->engine->vin);
+        else if (buf && fseek(f, from, SEEK_SET) == 0) got = fread(buf, 1, (size_t)want, f);
+        if (f) fclose(f);
+        if (buf) cn_buf_put(&out, at, got);
+        free(buf);
+    }
     size_t len = out.len;
     char *text = cn_buf_take(&out);
     cn_buf_free(&resp.body);

@@ -370,7 +370,7 @@ struct CanarySettingsView: View {
                 } header: {
                     Text("CANary's code")
                 } footer: {
-                    Text("It's on the web under Admin › CANary once CANary has checked in, and Glovebox fills it in here by itself. Otherwise join the Wi-Fi network called \(wifiName) (password canary-setup); the code is on CANary's page under Device › Phone app.")
+                    Text("It's on the web under Admin › CANary once CANary has checked in, and Glovebox fills it in here by itself. Otherwise join the Wi-Fi network called \(wifiName) (password canary-setup); the code is on CANary's page under Settings › Phone app.")
                 }
             }
             if serverLoaded, let server, !server.enabled, fix != .enabling {
@@ -568,7 +568,7 @@ struct CanarySetupView: View {
                 switch link.state {
                 case let .refused(reason, _):
                     Text(reason + ".").foregroundStyle(GB.orangeText)
-                    Text("CANary wants its 6-digit pairing code. If it has checked in with Glovebox before, the code is on the web under Admin › CANary. Or join the Wi-Fi network called \(wifiName) on this phone (password canary-setup); CANary's page opens and the code is under Device › Phone app. Or, if no phone has ever been paired with it: switch the car off and on again and tap Try again within 15 minutes. CANary 0.4 and later need no code then.")
+                    Text("CANary wants its 6-digit pairing code. If it has checked in with Glovebox before, the code is on the web under Admin › CANary. Or join the Wi-Fi network called \(wifiName) on this phone (password canary-setup); CANary's page opens and the code is under Settings › Phone app. Or, if no phone has ever been paired with it: switch the car off and on again and tap Try again within 15 minutes. CANary 0.4 and later need no code then.")
                         .font(.gbFootnote).foregroundStyle(GB.text2)
                     TextField("Pairing code", text: $code).keyboardType(.numberPad)
                     Button("Pair") { link.retry(code: code) }.disabled(code.count != 6 || !code.allSatisfy(\.isNumber))

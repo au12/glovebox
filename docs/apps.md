@@ -71,7 +71,7 @@ CANary** sets it up in four steps, in the car with the ignition on, and mostly b
 2. **Connect.** No code for the first phone on CANary 0.4 and later (within 15 minutes of CANary
    starting, while no phone is paired). Otherwise the code comes from Glovebox (CANary sends it with
    every check-in; Glovebox gives it to people who can edit that car, and shows it under Admin >
-   CANary), or from CANary's **Device > Phone app** page.
+   CANary), or from CANary's **Settings > Phone app** page.
 3. **The car.** Picked by itself when Glovebox already knows CANary's VIN (from an earlier check-in,
    or a VIN in the car's plate or an extra field), or when there is only one car; otherwise chosen
    from a list. If CANary turns out to be in a different car than this phone's, the app asks which.
