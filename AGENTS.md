@@ -48,6 +48,8 @@ CI runs only for releases: no workflow runs on pull requests or ordinary pushes,
 
 ## Dev
 
+Work as au12. Before the first commit in a clone: `git config user.name au12` and `git config user.email 32972229+au12@users.noreply.github.com`. Pushes, comments, and opening or closing pull requests go out under the session's GitHub login, which is au12 (check with `gh api user --jq .login`). Replies to contributors are written as the maintainer. The GitHub release itself is made by CI, so it shows github-actions as its author.
+
 Before every push:
 
 ```

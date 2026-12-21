@@ -22,8 +22,11 @@
   <Screenshot>https://raw.githubusercontent.com/au12/glovebox/main/docs/screenshots/mobile-overview-dark.png</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/au12/glovebox/main/docs/screenshots/mobile-note-light.png</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/au12/glovebox/main/docs/screenshots/report-summary.png</Screenshot>
-  <Date>2026-12-20</Date>
+  <Date>2026-12-21</Date>
   <Changes>
+### 0.9.0 (2026-12-21)
+- Service goals: group reminders into one repeating job (oil change and its filters, a state inspection and its points); lines due with it show in its row and its notification, and Log it ticks them off. Starters for oil, brakes, inspection and the big interval. Thanks @dambry (#14)
+- Description fields suggest what the car had done lately and a shared list of service types you can add to in Settings
 ### 0.8.1 (2026-12-20)
 - Phone apps show the odometer CANary records, so it's clear a car with CANary needs no OBD dongle
 - Android Drive tab works for a CANary car; plainer wording throughout both apps

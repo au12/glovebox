@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.9.0 — 2026-12-21
+
+Service goals and service types, from an idea by @dambry ([#14](https://github.com/au12/glovebox/pull/14)). Thank you!
+
+### Added
+- **Service goals.** Group reminders into one repeating job: the job (an oil change every 5,000 mi or 6 months) and its lines (oil filter, tire rotation, an engine air filter on its own 15,000 mi schedule). See [docs/goals.md](docs/goals.md).
+  - **Add a goal** on a vehicle's overview, from a starter (Oil change, Brake check, State inspection, Major service, in the car's miles, kilometres or hours), your own, or a repeating reminder you already have. Lines can be new or reminders the car already has. A new reminder's first due date counts from the last time the same job was logged on the car.
+  - **One row per job.** A line not due any sooner than its job shows inside the job's row on the overview, garage and report ("With it: Oil filter, Tire rotation"); a line due sooner keeps its own row, labelled with its job, so nothing that needs doing first is hidden. The Reminders tab still lists every reminder, marked.
+  - **Log it with a checklist.** The lines due with the job are ticked; ticked lines move on with it, unticked ones stay due, and the service record's notes say what was done and what wasn't. A **State inspection** goal notes points that failed, and they stay due until fixed.
+  - **One notification per job.** ntfy sends a job's lines with it ("With it: …") instead of one each; a muted job folds nothing.
+  - **Both phone apps** fold and tick the same lines, worked out on the phone for today, and log a goal offline (the record and the ticked lines wait in the outbox together). **Add a goal** and **Edit** open the web dialog inside the app.
+  - Goals live in `data/goals`, are part of the backup, and are ignored by LubeLogger: switching back keeps every reminder and record.
+- **Service types.** Description fields (service, repair, upgrade, reminder, plan, on the web and in both apps) suggest what was logged on the car lately, then a shared list of about 30 service names. **Settings > Records > Service types** adds your own; whoever added a name (or an admin) removes it, and admins can take built-in names off the list.
+- API: `/api/app/vehicles/{id}/goals` (list, make, change, delete, `starters`, `{goalId}/done`), `/api/app/catalog/services` and `/api/app/vehicles/{id}/suggestions`; the sync carries each reminder's goal, `serviceNames` and each car's `recentDescriptions`. See [docs/apps.md](docs/apps.md#service-goals-and-service-types).
+- `tools/goal-regression` holds the rules to account in every release build.
+
 ## v0.8.1 — 2026-12-20
 
 The phone apps make it obvious that CANary already records the odometer, and read more plainly throughout.
