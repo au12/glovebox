@@ -752,3 +752,387 @@ function gbLogOut() {
         }
     });
 }
+
+/* ==========================================================================
+   Service goals (0.9). One repeating job made of reminders; everything is
+   saved through /api/app/vehicles/{id}/goals, the same as the phone apps.
+   ========================================================================== */
+function gbApi(method, url, body) {
+    return $.ajax({
+        url: url,
+        method: method,
+        contentType: body === undefined ? undefined : 'application/json',
+        data: body === undefined ? undefined : JSON.stringify(body),
+        dataType: 'json'
+    });
+}
+function gbApiError(xhr, fallback) {
+    return (xhr && xhr.responseJSON && (xhr.responseJSON.error || xhr.responseJSON.message)) || fallback || 'Something went wrong.';
+}
+function gbGoalModal() {
+    var modal = $('#gbGoalModal');
+    if (modal.length == 0) {
+        $('body').append('<div class="modal fade" id="gbGoalModal" tabindex="-1" aria-modal="true" role="dialog"><div class="modal-dialog modal-dialog-scrollable modal-lg modal-fullscreen-sm-down"><div class="modal-content" id="gbGoalModalContent"></div></div></div>');
+        modal = $('#gbGoalModal');
+    }
+    return modal;
+}
+function gbOpenGoalEditor(vehicleId, goalId) {
+    var url = `/Vehicle/GetGoalEditor?vehicleId=${encodeURIComponent(vehicleId)}` + (goalId ? `&goalId=${encodeURIComponent(goalId)}` : '');
+    $.get(url, function (html) {
+        var modal = gbGoalModal();
+        $('#gbGoalModalContent').html(html);
+        bootstrap.Modal.getOrCreateInstance(modal[0]).show();
+    }).fail(function (xhr) { errorToast(gbApiError(xhr)); });
+}
+function gbAddGoal(vehicleId) { gbOpenGoalEditor(vehicleId, null); }
+function gbEditGoal(vehicleId, goalId) { gbOpenGoalEditor(vehicleId, goalId); }
+function gbGoalData() {
+    try { return JSON.parse($('#gbGoalEditor').attr('data-gb-goal-editor') || '{}'); } catch (e) { return {}; }
+}
+function gbGoalEveryText(every, data) {
+    if (!every) { return data.words.sameSchedule; }
+    var parts = [];
+    if (every.distance > 0) { parts.push(`${Number(every.distance).toLocaleString()} ${data.unit}`); }
+    if (every.months > 0) { parts.push(every.months == 1 ? data.words.month : `${every.months} ${data.words.months}`); }
+    return parts.length ? `${data.words.every} ${parts.join(` ${data.words.or} `)}` : data.words.sameSchedule;
+}
+function gbGoalNewLineRow(name, every, checked, removable) {
+    var data = gbGoalData();
+    var id = 'gbGoalNew' + Math.random().toString(36).slice(2, 9);
+    var row = $('<li class="gb-goal-line gb-goal-line--new"></li>').attr('data-new-name', name).attr('data-every', every ? JSON.stringify(every) : '');
+    row.append($('<input class="form-check-input" type="checkbox">').attr('id', id).prop('checked', checked));
+    var label = $('<label class="form-check-label"></label>').attr('for', id);
+    label.append($('<strong></strong>').text(name)).append($('<small></small>').text(gbGoalEveryText(every, data)));
+    row.append(label);
+    if (removable) {
+        row.append($('<button type="button" class="btn btn-link btn-sm gb-goal-line-remove"><i class="bi bi-x-lg"></i></button>')
+            .attr('aria-label', data.words.remove).attr('title', data.words.remove).on('click', function () { row.remove(); }));
+    }
+    return row;
+}
+function gbGoalPickStarter(button) {
+    var data = gbGoalData();
+    var key = $(button).attr('data-starter');
+    $('.gb-goal-starter').attr('aria-checked', 'false').removeClass('selected');
+    $(button).attr('aria-checked', 'true').addClass('selected');
+    $('#gbGoalForm').prop('hidden', false);
+    $('#gbGoalSave').prop('disabled', false);
+    $('#gbGoalError').prop('hidden', true);
+    var existing = key === 'existing';
+    $('.gb-goal-field[data-for="existing"]').prop('hidden', !existing);
+    $('.gb-goal-field[data-for="new"]').prop('hidden', existing);
+    $('#gbGoalLines').empty();
+    $('#gbGoalForm').attr('data-starter', existing ? '' : key).attr('data-mode', existing ? 'existing' : 'new');
+    var starter = (data.starters || []).find(s => s.key === key);
+    if (starter) {
+        $('#gbGoalName').val(starter.name);
+        $('#gbGoalDistance').val(starter.every.distance > 0 ? starter.every.distance : '');
+        $('#gbGoalMonths').val(starter.every.months > 0 ? starter.every.months : '');
+        $(`input[name="gbGoalKind"][value="${starter.kind}"]`).prop('checked', true);
+        starter.lines.forEach(l => $('#gbGoalLines').append(gbGoalNewLineRow(l.name, l.every, l.suggested, false)));
+        if (key === 'custom') {
+            $('#gbGoalName').val('').trigger('focus');
+        }
+    } else if (existing) {
+        $('input[name="gbGoalKind"][value="service"]').prop('checked', true);
+        $('#gbGoalParent').trigger('focus');
+    }
+    gbGoalSyncExisting();
+}
+//A reminder picked as the job itself can't also be one of its lines.
+function gbGoalSyncExisting() {
+    var parentId = $('#gbGoalForm').attr('data-mode') === 'existing' ? $('#gbGoalParent').val() : '';
+    $('.gb-goal-existing li[data-existing-id]').each(function () {
+        var isParent = $(this).attr('data-existing-id') === parentId;
+        $(this).prop('hidden', isParent);
+        if (isParent) { $(this).find('input').prop('checked', false); }
+    });
+}
+$(document).on('change', '#gbGoalParent', gbGoalSyncExisting);
+function gbGoalAddLine() {
+    var input = $('#gbGoalNewLine');
+    var name = (input.val() || '').trim();
+    if (!name) { return; }
+    var duplicate = $('#gbGoalLines li').toArray().some(li => ($(li).attr('data-new-name') || $(li).find('strong').text()).toLowerCase() === name.toLowerCase());
+    if (!duplicate) {
+        $('#gbGoalLines').append(gbGoalNewLineRow(name, null, true, true));
+    }
+    input.val('').trigger('focus');
+}
+function gbGoalShowError(message) {
+    $('#gbGoalError').text(message).prop('hidden', false);
+}
+function gbGoalSave() {
+    var data = gbGoalData();
+    var form = $('#gbGoalForm');
+    var kind = $('input[name="gbGoalKind"]:checked').val() || 'service';
+    var newLines = $('#gbGoalLines li.gb-goal-line--new').filter((i, li) => $(li).find('input').is(':checked')).toArray().map(li => {
+        var every = $(li).attr('data-every');
+        return every ? { name: $(li).attr('data-new-name'), every: JSON.parse(every) } : { name: $(li).attr('data-new-name') };
+    });
+    var attach = $('.gb-goal-existing li[data-existing-id]').filter((i, li) => !$(li).prop('hidden') && $(li).find('input').is(':checked')).toArray().map(li => Number($(li).attr('data-existing-id')));
+    var save = $('#gbGoalSave').prop('disabled', true);
+    var request;
+    if (!data.goalId) {
+        var body = { kind: kind, lines: newLines.concat(attach.map(id => ({ reminderId: id }))) };
+        if (form.attr('data-mode') === 'existing') {
+            var parentId = Number($('#gbGoalParent').val() || 0);
+            if (!parentId) { save.prop('disabled', false); gbGoalShowError(data.words.needParent); return; }
+            body.parentReminderId = parentId;
+        } else {
+            body.name = ($('#gbGoalName').val() || '').trim();
+            var distance = Number($('#gbGoalDistance').val() || 0), months = Number($('#gbGoalMonths').val() || 0);
+            if (!body.name) { save.prop('disabled', false); gbGoalShowError(data.words.needName); return; }
+            if (distance <= 0 && months <= 0) { save.prop('disabled', false); gbGoalShowError(data.words.needEvery); return; }
+            body.every = { distance: Math.max(0, Math.round(distance)), months: Math.max(0, Math.round(months)) };
+            if (form.attr('data-starter') && form.attr('data-starter') !== 'custom') { body.starter = form.attr('data-starter'); }
+        }
+        request = gbApi('POST', `/api/app/vehicles/${data.vehicleId}/goals`, body);
+    } else {
+        var keep = $('#gbGoalLines li[data-reminder-id]').filter((i, li) => $(li).find('input').is(':checked')).toArray().map(li => Number($(li).attr('data-reminder-id')));
+        request = gbApi('PUT', `/api/app/vehicles/${data.vehicleId}/goals/${encodeURIComponent(data.goalId)}`, { kind: kind, lines: keep.concat(attach), add: newLines });
+    }
+    request.done(function () {
+        bootstrap.Modal.getOrCreateInstance(gbGoalModal()[0]).hide();
+        successToast(data.goalId ? data.words.saved : data.words.created);
+        gbSuggestCache = {};
+        gbRefreshActiveTab();
+    }).fail(function (xhr) {
+        save.prop('disabled', false);
+        gbGoalShowError(gbApiError(xhr));
+    });
+}
+function gbGoalDelete(mode) {
+    var data = gbGoalData();
+    var go = function () {
+        gbApi('DELETE', `/api/app/vehicles/${data.vehicleId}/goals/${encodeURIComponent(data.goalId)}?reminders=${mode}`).done(function (answer) {
+            bootstrap.Modal.getOrCreateInstance(gbGoalModal()[0]).hide();
+            if (answer && answer.notDeleted && answer.notDeleted.length) {
+                errorToast(answer.notDeleted[0].error);
+            } else {
+                successToast(data.words.deleted);
+            }
+            gbRefreshActiveTab();
+        }).fail(function (xhr) { gbGoalShowError(gbApiError(xhr)); });
+    };
+    if (mode === 'delete' && !window.confirm(data.words.confirmDeleteAll)) {
+        return;
+    }
+    go();
+}
+
+/* ---------- logging a goal ---------- */
+//The checklist that rides along with "Log it": which lines were done. Ticked lines roll forward with the job
+//(upstream's own multi-reminder save), and the record's notes say what was done and what wasn't.
+function gbGoalChecklistNote(goal, doneIds) {
+    var done = goal.lines.filter(l => doneIds.indexOf(l.id) >= 0).map(l => l.name);
+    //only lines that were due with the job: one that isn't due for years wasn't skipped
+    var notDone = goal.lines.filter(l => l.dueWith && doneIds.indexOf(l.id) < 0).map(l => l.name);
+    var parts = [];
+    if (done.length) { parts.push(`${goal.labels.done}: ${done.join(', ')}`); }
+    if (notDone.length) { parts.push(`${goal.labels.notDone}: ${notDone.join(', ')}`); }
+    return parts.join('\n');
+}
+function gbGoalChecklist(goal, onChange) {
+    var box = $('<div class="gb-goal-checklist"></div>');
+    box.append($('<div class="gb-goal-checklist-head"></div>').append('<i class="bi bi-list-check"></i>').append($('<strong></strong>').text(goal.labels.title)));
+    var list = $('<ul></ul>');
+    goal.lines.forEach(function (line) {
+        var id = 'gbGoalDone' + line.id;
+        var item = $('<li></li>');
+        var input = $('<input class="form-check-input" type="checkbox">').attr('id', id).attr('data-line-id', line.id).prop('checked', !!line.dueWith);
+        var label = $('<label class="form-check-label"></label>').attr('for', id).append($('<span></span>').text(line.name));
+        label.append($('<small></small>').text(line.recurring ? line.due : goal.labels.notRepeating));
+        item.append(input).append(label);
+        list.append(item);
+    });
+    box.append(list).append($('<p class="gb-goal-checklist-hint"></p>').text(goal.labels.hint));
+    box.on('change', 'input', function () { onChange(gbGoalTicked(box)); });
+    return box;
+}
+function gbGoalTicked(box) {
+    return box.find('input:checked').toArray().map(x => Number($(x).attr('data-line-id')));
+}
+function gbLogGoal(button) {
+    var goal;
+    try { goal = JSON.parse($(button).attr('data-gb-goal')); } catch (e) { return; }
+    var canLog = $(button).attr('data-gb-can-log') === '1' && $('#servicerecord-tab').length > 0 && !$('#servicerecord-tab').hasClass('d-none');
+    gbCloseSheets();
+    if (!canLog) {
+        gbGoalMarkDone(goal);
+        return;
+    }
+    var lastNote = '';
+    var apply = function () {
+        $('#serviceRecordDescription').val(goal.name).trigger('change');
+        var sync = function (doneIds) {
+            var rolling = goal.lines.filter(l => l.recurring && doneIds.indexOf(l.id) >= 0).map(l => l.id);
+            recurringReminderRecordId = (goal.recurring ? [goal.parentId] : []).concat(rolling);
+            var notes = $('#serviceRecordNotes');
+            var note = gbGoalChecklistNote(goal, doneIds);
+            var current = notes.val() || '';
+            if (lastNote && current.indexOf(lastNote) >= 0) {
+                current = current.replace(lastNote, note);
+            } else if (note) {
+                current = current.trim() ? `${current.trim()}\n\n${note}` : note;
+            }
+            notes.val(current.replace(/\n{3,}/g, '\n\n').trim()).trigger('input');
+            lastNote = note;
+        };
+        if (goal.lines.length) {
+            var checklist = gbGoalChecklist(goal, sync);
+            $('.gb-goal-checklist, .gb-linked-reminder').remove();
+            $('#serviceRecordDescription').after(checklist);
+            sync(gbGoalTicked(checklist));
+        } else {
+            sync([]);
+            if ($('.gb-linked-reminder').length == 0) {
+                $('#serviceRecordDescription').after($('<div class="gb-callout mt-2 gb-linked-reminder"><i class="bi bi-arrow-repeat"></i><span></span></div>').find('span').text(goal.labels.hint).end());
+            }
+        }
+    };
+    var openWhenReady = function () { waitForElement('#serviceRecordDescription', apply, ''); };
+    $('#serviceRecordModalContent').html('');
+    if (gbCurrentTab() === 'servicerecord') {
+        showAddServiceRecordModal();
+        openWhenReady();
+        return;
+    }
+    setBrowserHistory('add', '1');
+    gbShowTab('servicerecord-tab');
+    openWhenReady();
+}
+//Without the Service records section there's nothing to log: the job and the ticked lines just roll forward.
+function gbGoalMarkDone(goal) {
+    var modal = gbGoalModal();
+    var content = $('#gbGoalModalContent').empty();
+    content.append($('<div class="modal-header"></div>').append($('<h5 class="modal-title"></h5>').text(goal.name)).append('<button type="button" class="btn-close" data-bs-dismiss="modal"></button>'));
+    var body = $('<div class="modal-body"></div>');
+    var checklist = goal.lines.length ? gbGoalChecklist(goal, function () { }) : null;
+    if (checklist) { body.append(checklist); }
+    content.append(body);
+    var footer = $('<div class="modal-footer"></div>');
+    footer.append($('<button type="button" class="btn btn-secondary" data-bs-dismiss="modal"></button>').text(goal.labels.cancel));
+    var confirmButton = $('<button type="button" class="btn btn-primary"></button>').text(goal.labels.confirm);
+    footer.append(confirmButton);
+    content.append(footer);
+    confirmButton.on('click', function () {
+        confirmButton.prop('disabled', true);
+        var ids = (goal.recurring ? [goal.parentId] : []).concat(checklist ? goal.lines.filter(l => l.recurring && gbGoalTicked(checklist).indexOf(l.id) >= 0).map(l => l.id) : []);
+        var next = function () {
+            if (!ids.length) {
+                bootstrap.Modal.getOrCreateInstance(modal[0]).hide();
+                successToast(goal.labels.moved);
+                gbRefreshActiveTab();
+                return;
+            }
+            $.post(`/Vehicle/PushbackRecurringReminderRecord?reminderRecordId=${ids.shift()}`, function (data) {
+                if (data && data.success === false) {
+                    confirmButton.prop('disabled', false);
+                    errorToast(data.message);
+                    return;
+                }
+                next();
+            }).fail(function (xhr) { confirmButton.prop('disabled', false); errorToast(gbApiError(xhr)); });
+        };
+        next();
+    });
+    bootstrap.Modal.getOrCreateInstance(modal[0]).show();
+}
+
+/* ---------- description suggestions ---------- */
+//Description fields suggest what was logged on this car lately, then the shared list of service names
+//(Settings > Records > Service types). A plain <datalist>: typing anything else still works.
+var gbSuggestCache = {};
+var gbSuggestFields = '#serviceRecordDescription, #collisionRecordDescription, #upgradeRecordDescription, #reminderDescription, #planRecordDescription, input[data-gb-suggest]';
+function gbSuggestions(vehicleId) {
+    var cached = gbSuggestCache[vehicleId];
+    if (cached && Date.now() - cached.at < 60000) {
+        return cached.promise;
+    }
+    var promise = gbApi('GET', `/api/app/vehicles/${vehicleId}/suggestions`).then(x => x.names || [], () => []);
+    gbSuggestCache[vehicleId] = { at: Date.now(), promise: promise };
+    return promise;
+}
+function gbAttachSuggestions(scope) {
+    if (typeof GetVehicleId !== 'function') { return; }
+    var vehicleId = GetVehicleId().vehicleId;
+    var fields = $(scope).find(gbSuggestFields);
+    if (!vehicleId || fields.length == 0) { return; }
+    gbSuggestions(vehicleId).then(function (names) {
+        var listId = `gbSuggest${vehicleId}`;
+        var list = $('#' + listId);
+        if (list.length == 0) {
+            list = $('<datalist></datalist>').attr('id', listId).appendTo('body');
+        }
+        list.empty();
+        names.forEach(n => list.append($('<option></option>').attr('value', n)));
+        fields.attr('list', listId);
+    });
+}
+$(document).on('shown.bs.modal', '.modal', function () {
+    gbAttachSuggestions(this);
+});
+//A record just saved may have a new description to suggest next time.
+$(document).ajaxSuccess(function (event, xhr, settings) {
+    if (settings && settings.type === 'POST' && /\/Vehicle\/Save\w+RecordToVehicleId/.test(settings.url || '')) {
+        gbSuggestCache = {};
+    }
+});
+
+/* ---------- Settings > Records > Service types ---------- */
+function gbCatalogLoad() {
+    var box = $('#gbCatalog');
+    if (box.length == 0) { return; }
+    gbApi('GET', '/api/app/catalog/services').done(gbCatalogRender).fail(function (xhr) { box.find('.gb-catalog-list').text(gbApiError(xhr)); });
+}
+function gbCatalogRender(answer) {
+    var box = $('#gbCatalog');
+    var words = JSON.parse(box.attr('data-words') || '{}');
+    var list = box.find('.gb-catalog-list').empty();
+    var hidden = box.find('.gb-catalog-hidden').empty();
+    (answer.items || []).forEach(function (item) {
+        var chip = $('<span class="gb-catalog-chip"></span>').toggleClass('custom', !item.builtIn);
+        chip.append($('<span></span>').text(item.name));
+        if (item.hidden) {
+            chip.append($('<button type="button" class="btn btn-link btn-sm"></button>').text(words.restore).on('click', () => gbCatalogAdd(item.key)));
+            hidden.append(chip);
+            return;
+        }
+        if (item.canRemove) {
+            chip.append($('<button type="button" class="btn btn-link btn-sm gb-catalog-remove"><i class="bi bi-x-lg"></i></button>')
+                .attr('aria-label', `${words.remove} ${item.name}`).attr('title', words.remove).on('click', () => gbCatalogRemove(item.key)));
+        }
+        list.append(chip);
+    });
+    box.find('.gb-catalog-hidden-wrap').prop('hidden', hidden.children().length == 0);
+}
+function gbCatalogAdd(name) {
+    var input = $('#gbCatalogNew');
+    name = (name || input.val() || '').trim();
+    if (!name) { return; }
+    gbApi('POST', '/api/app/catalog/services', { name: name }).done(function (answer) {
+        input.val('');
+        gbSuggestCache = {};
+        gbCatalogRender(answer);
+        gbShowSaved();
+    }).fail(function (xhr) { errorToast(gbApiError(xhr)); });
+}
+function gbCatalogRemove(key) {
+    gbApi('DELETE', `/api/app/catalog/services?name=${encodeURIComponent(key)}`).done(function (answer) {
+        gbSuggestCache = {};
+        gbCatalogRender(answer);
+        gbShowSaved();
+    }).fail(function (xhr) { errorToast(gbApiError(xhr)); });
+}
+
+/* ?goal=new or ?goal=<id> on a vehicle page opens the goal dialog (the phone apps link here to set goals up). */
+$(function () {
+    var goal = new URLSearchParams(window.location.search).get('goal');
+    if (!goal || typeof GetVehicleId !== 'function' || !GetVehicleId().vehicleId) { return; }
+    var vehicleId = GetVehicleId().vehicleId;
+    if (/^[a-z0-9]{1,40}$/i.test(goal)) {
+        gbOpenGoalEditor(vehicleId, goal === 'new' ? null : goal);
+    }
+});

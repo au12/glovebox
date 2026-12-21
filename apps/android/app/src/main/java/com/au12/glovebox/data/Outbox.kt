@@ -20,10 +20,10 @@ class Outbox private constructor(context: Context) {
 
     /**
      * [body] is the record as /api/app takes it. [reminderId] is a repeating reminder to move on once the
-     * record is stored ("Log it").
+     * record is stored ("Log it"); [alsoDone] are more of them: a service goal's lines that were done with it (0.9).
      */
     data class Item(val id: Long, val kind: String, val vehicleId: Int, val body: JSONObject, val error: String?,
-                    val attachments: List<Attachment> = emptyList(), val reminderId: Int = 0) {
+                    val attachments: List<Attachment> = emptyList(), val reminderId: Int = 0, val alsoDone: List<Int> = emptyList()) {
         val summary: String get() = when (kind) {
             "fuel" -> "Fuel at ${body.optLong("odometer")}"
             "odometer" -> "Odometer ${body.optLong("odometer")}"
@@ -52,9 +52,9 @@ class Outbox private constructor(context: Context) {
         return File(filesDir, System.currentTimeMillis().toString() + "-" + DocumentNames.cacheName("/x/$name"))
     }
 
-    fun add(kind: String, vehicleId: Int, body: JSONObject, attachments: List<Attachment> = emptyList(), reminderId: Int = 0) {
+    fun add(kind: String, vehicleId: Int, body: JSONObject, attachments: List<Attachment> = emptyList(), reminderId: Int = 0, alsoDone: List<Int> = emptyList()) {
         val last = _items.value.maxOfOrNull { it.id } ?: 0L
-        save(_items.value + Item(maxOf(System.currentTimeMillis(), last + 1), kind, vehicleId, body, null, attachments, reminderId))
+        save(_items.value + Item(maxOf(System.currentTimeMillis(), last + 1), kind, vehicleId, body, null, attachments, reminderId, alsoDone))
     }
 
     fun discard(id: Long) {
@@ -100,13 +100,15 @@ class Outbox private constructor(context: Context) {
             return item.copy(body = body, attachments = emptyList())
         }
 
-        /** Stores the record, then moves its reminder on. */
+        /** Stores the record, then moves its reminder (and a goal's lines done with it) on. */
         fun record(client: GloveboxClient, item: Item) {
             client.addRecord(item.vehicleId, item.kind, item.body)
-            if (item.reminderId > 0) {
+            val date = item.body.str("date").takeIf { it.isNotBlank() }
+            val odometer = item.body.optLong("odometer").takeIf { it > 0 }
+            (listOf(item.reminderId) + item.alsoDone).filter { it > 0 }.distinct().forEach { reminderId ->
                 // The record is in; a reminder that was deleted or changed meanwhile is no reason to keep it waiting.
                 try {
-                    client.reminderDone(item.vehicleId, item.reminderId, item.body.str("date").takeIf { it.isNotBlank() }, item.body.optLong("odometer").takeIf { it > 0 })
+                    client.reminderDone(item.vehicleId, reminderId, date, odometer)
                 } catch (e: GloveboxClient.HttpError) {
                     if (e.code !in 400..499 || e.code == 401 || e.code == 403) EventLog.log("Reminder not moved on: ${e.message}")
                 }
@@ -122,7 +124,7 @@ class Outbox private constructor(context: Context) {
                 val files = JSONArray()
                 item.attachments.forEach { files.put(JSONObject().put("name", it.name).put("path", it.path)) }
                 a.put(JSONObject().put("v", 2).put("id", item.id).put("kind", item.kind).put("vehicleId", item.vehicleId).put("body", item.body)
-                    .put("error", item.error ?: "").put("attachments", files).put("reminderId", item.reminderId))
+                    .put("error", item.error ?: "").put("attachments", files).put("reminderId", item.reminderId).put("alsoDone", JSONArray(item.alsoDone)))
             }
             return a.toString()
         }
@@ -135,7 +137,8 @@ class Outbox private constructor(context: Context) {
                 if (kind.isBlank() || vehicleId <= 0) return@mapNotNull null
                 val body = if (o.int("v") >= 2) o.obj("body") else upgrade(kind, o.obj("fields"))
                 Item(o.optLong("id"), kind, vehicleId, body, o.str("error").ifBlank { null },
-                    o.objects("attachments").map { Attachment(it.str("name"), it.str("path")) }.filter { it.path.isNotBlank() }, o.int("reminderId"))
+                    o.objects("attachments").map { Attachment(it.str("name"), it.str("path")) }.filter { it.path.isNotBlank() }, o.int("reminderId"),
+                    o.optJSONArray("alsoDone")?.let { a -> (0 until a.length()).map { a.optInt(it) }.filter { it > 0 } } ?: emptyList())
             }.distinctBy { it.id }
         }
 

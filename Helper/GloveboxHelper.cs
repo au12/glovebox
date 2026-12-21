@@ -10,7 +10,12 @@ namespace CarCareTracker.Helper
     {
         (int Mileage, DateTime? Date) GetLatestOdometer(VehicleRecords records);
         double GetAverageDailyDistance(VehicleRecords records);
-        List<DueItem> GetDueItems(List<ReminderRecord> reminders, int currentMileage, double averageDailyDistance, NtfyConfig notificationDefaults, DateTime now);
+        /// <summary>
+        /// What's due, soonest first. With <paramref name="nestGoals"/> (the default), a service goal's lines
+        /// that aren't due any sooner than its main reminder are moved inside that reminder's row
+        /// (<see cref="DueItem.GoalItems"/>); without it every reminder keeps its own row, still marked with its goal.
+        /// </summary>
+        List<DueItem> GetDueItems(List<ReminderRecord> reminders, int currentMileage, double averageDailyDistance, NtfyConfig notificationDefaults, DateTime now, bool nestGoals = true);
         List<HistoryItem> GetRecentHistory(VehicleRecords records, int take);
         string GetDistanceUnit(Vehicle vehicle, UserConfig userConfig);
         (int Distance, int Days) GetEffectiveHeadsUp(ReminderRecord reminder, NtfyConfig notificationDefaults);
@@ -19,10 +24,12 @@ namespace CarCareTracker.Helper
     public class GloveboxHelper : IGloveboxHelper
     {
         private readonly IReminderHelper _reminderHelper;
+        private readonly CarCareTracker.Logic.GoalStore _goals;
         private const double DaysPerMonth = 30.4375;
-        public GloveboxHelper(IReminderHelper reminderHelper)
+        public GloveboxHelper(IReminderHelper reminderHelper, CarCareTracker.Logic.GoalStore goals)
         {
             _reminderHelper = reminderHelper;
+            _goals = goals;
         }
         private static IEnumerable<(DateTime Date, int Mileage)> GetMileagePoints(VehicleRecords records)
         {
@@ -117,7 +124,7 @@ namespace CarCareTracker.Helper
             }
             return false;
         }
-        public List<DueItem> GetDueItems(List<ReminderRecord> reminders, int currentMileage, double averageDailyDistance, NtfyConfig notificationDefaults, DateTime now)
+        public List<DueItem> GetDueItems(List<ReminderRecord> reminders, int currentMileage, double averageDailyDistance, NtfyConfig notificationDefaults, DateTime now, bool nestGoals = true)
         {
             var viewModels = _reminderHelper.GetReminderRecordViewModels(reminders, currentMileage, now);
             var results = new List<DueItem>();
@@ -204,7 +211,10 @@ namespace CarCareTracker.Helper
                 item.SortKey = urgencyRank * 1_000_000d + (item.EstimatedDays ?? 99_999);
                 results.Add(item);
             }
-            return results.OrderBy(x => x.SortKey).ThenBy(x => x.Description).ToList();
+            var sorted = results.OrderBy(x => x.SortKey).ThenBy(x => x.Description).ToList();
+            //Glovebox: service goals (data/goals). One vehicle's reminders at a time, as every caller passes.
+            var vehicleId = reminders.Count > 0 ? reminders[0].VehicleId : 0;
+            return CarCareTracker.Logic.GoalNesting.Apply(sorted, _goals.Get(vehicleId), nestGoals);
         }
         public List<HistoryItem> GetRecentHistory(VehicleRecords records, int take)
         {

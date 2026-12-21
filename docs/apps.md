@@ -262,3 +262,29 @@ From 0.6 the apps add records through these routes. Before that they used `/api/
 on a server whose language writes decimals with a comma (German, French and many others) a cost of
 41.07 typed in the app was stored as 4107. The apps still fall back to the old routes on a server
 older than 0.6.
+
+## Service goals and service types
+
+From 0.9 (what they are: [goals.md](goals.md)). Same rules as above: typed, `{ok, error}`, a goal only
+through its own car.
+
+| Route | What it does |
+| --- | --- |
+| `GET /api/app/vehicles/{id}/goals/starters` | The built-in starters (`oil`, `brakes`, `inspection`, `major`, `custom`) with their schedules in the car's unit (`unit`: `mi`, `km` or `h`), names in your language and suggested lines. |
+| `GET /api/app/vehicles/{id}/goals` | The car's goals. Each: `id`, `kind` (`service` or `inspection`), `starter`, `name` (the job's reminder), `parentReminderId`, `every` (`{"distance", "months"}`), `due` (status, dates, `sortKey`), `broken` (its job's reminder was deleted) and `lines`, each with `reminderId`, `name`, `every`, `due`, `dueWithParent` (ticked when the job is logged) and `nested` (shown inside the job's row). |
+| `GET /api/app/vehicles/{id}/goals/{goalId}` | One goal. |
+| `POST /api/app/vehicles/{id}/goals` | Makes a goal. `{"starter": "oil"}` alone takes the starter's name, schedule and suggested lines. Or `{"name", "every": {"distance": 5000, "months": 6}, "kind", "lines": [...]}`, or `{"parentReminderId": 12, "lines": [...]}` to start from a repeating reminder you already have. A line is `{"reminderId": 7}` (an existing reminder) or `{"name": "Oil filter", "every": {...}}` (`every` left out: the job's schedule). Optional `"firstDue": {"date", "odometer"}` for a new job. 201 with the goal; 409 when a reminder is already in a goal. |
+| `PUT /api/app/vehicles/{id}/goals/{goalId}` | `{"kind", "lines": [reminder ids], "add": [new lines]}`, each optional. `lines` is the full list of existing reminders that stay; one left out stays as an ordinary reminder. |
+| `DELETE /api/app/vehicles/{id}/goals/{goalId}?reminders=keep` | Deletes the goal and keeps its reminders. `reminders=delete` deletes them too and needs the Delete permission (403 for a phone's token). |
+| `POST /api/app/vehicles/{id}/goals/{goalId}/done` | Logs the job: one service record named after the goal, through the same path as `POST /records/service`, with which lines were done in its notes; then the job and the lines done move on, counted from the record's date and odometer. `{"lines": [ids done]}` (left out: the lines due with the job), plus any service field (`date`, `odometer`, `cost`, `notes`, `tags`, `files`, `extraFields`; default today, the car's latest odometer and 0). Answers 201 with `record`, `moved`, `notMoved` and the goal. |
+| `GET /api/app/catalog/services` | The shared list of service names: `items` with `name` (to show), `key` (to remove it by), `builtIn`, `hidden` (admins see built-ins taken off the list) and `canRemove`; `canManageBuiltIns`. |
+| `POST /api/app/catalog/services` | `{"name"}` adds a name (needs Edit; 409 if it's there). An admin sending a hidden built-in's name brings it back. |
+| `DELETE /api/app/catalog/services?name=` | Removes a name you added (an admin: anyone's), or takes a built-in off the list (admins). |
+| `GET /api/app/vehicles/{id}/suggestions` | What the car's description fields suggest: `recent` (what was logged on it lately) and `names` (those, then the list, without repeats). |
+
+The sync carries them for offline use: each item in a car's `due` has `goalId`, `goalKind` and, for a
+line, `goalParentId` (every reminder keeps its own row there; the apps fold lines into their job, the
+same rules as the web: `Due.kt`, `Due.swift`, `Logic/Goals/GoalNesting.cs`). Each car has
+`recentDescriptions`, and the reply has `serviceNames`. Reminders under `/records/reminder` carry
+`goalId` and `goalParentId` too. The apps log a goal by adding the service record and moving the job and
+the ticked lines on with `/reminders/{id}/done`, so it also works from the outbox.

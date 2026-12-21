@@ -63,7 +63,7 @@ namespace CarCareTracker.Controllers
             var records = _vehicleLogic.GetVehicleRecords(vehicleId);
             var latestOdometer = _gloveboxHelper.GetLatestOdometer(records);
             var reminders = _reminderRecordDataAccess.GetReminderRecordsByVehicleId(vehicleId);
-            var dueItems = _gloveboxHelper.GetDueItems(reminders, latestOdometer.Mileage, _gloveboxHelper.GetAverageDailyDistance(records), userConfig.Ntfy, DateTime.Now);
+            var dueItems = _gloveboxHelper.GetDueItems(reminders, latestOdometer.Mileage, _gloveboxHelper.GetAverageDailyDistance(records), userConfig.Ntfy, DateTime.Now, nestGoals: false);
             var order = dueItems.Select(x => x.Id).ToList();
             result = result.OrderBy(x => order.IndexOf(x.Id)).ToList();
             ViewData["DueItems"] = dueItems.ToDictionary(x => x.Id);

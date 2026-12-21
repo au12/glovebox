@@ -28,8 +28,16 @@ struct EditRecordView: View {
     @State private var importing = false
     @State private var camera = false
     @State private var done: String?
+    /// The goal lines ticked as done with the job being logged (0.9).
+    @State private var ticked: Set<Int> = []
 
     private var editing: Bool { id > 0 }
+
+    /// Logging a service goal's job (0.9): its lines, ticked when they're due with it, move on with it.
+    private var job: GDue? {
+        guard !editing, reminderId > 0, let v = model.garage.vehicle(vehicleId) else { return nil }
+        return v.today().rows.first { $0.id == reminderId && $0.isGoalParent }
+    }
 
     var body: some View {
         NavigationStack {
@@ -78,6 +86,7 @@ struct EditRecordView: View {
             values = Self.defaults(kind, v)
             for (key, val) in prefill where key != "tags" { values[key] = val }
             tags = prefill["tags"] ?? ""
+            if let job { ticked = Set(job.goalLines.filter(\.dueWith).map(\.due.id)) }
         }
     }
 
@@ -89,7 +98,9 @@ struct EditRecordView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if let problem { Notice(text: problem, symbol: "exclamationmark.circle", tone: .overdue) }
-                if reminderId > 0 {
+                if let job, !job.goalLines.isEmpty {
+                    goalChecklist(job, v)
+                } else if reminderId > 0 {
                     Notice(text: "Saving this also moves the reminder on to its next due date.", symbol: "arrow.triangle.2.circlepath", tone: .info)
                 }
                 ForEach(fields, id: \.name) { f in field(f, k, v, fuel) }
@@ -150,11 +161,73 @@ struct EditRecordView: View {
             default:
                 if f.name == "notes" || f.name == "noteText" {
                     labeled(title, error: err) { MarkdownEditor(text: text) }
+                } else if f.name == "description" && !editing && Self.suggesting.contains(kind) {
+                    labeled(title, error: err) {
+                        TextField("", text: text, axis: .vertical).lineLimit(1...4).textFieldStyle(GBField())
+                        suggestionRow(v, text)
+                    }
                 } else {
                     labeled(title, error: err) { TextField("", text: text, axis: .vertical).lineLimit(1...4).textFieldStyle(GBField()) }
                 }
             }
         }
+    }
+
+    /// The kinds whose description is the name of a job: the fields that suggest names.
+    static let suggesting: Set<String> = ["service", "repair", "upgrade", "reminder", "plan"]
+
+    /// What this car had done lately, then the shared list of service names (0.9). Free text still works.
+    @ViewBuilder private func suggestionRow(_ v: GVehicle, _ text: Binding<String>) -> some View {
+        let hints: [String] = Goals.suggestions(recent: v.recentDescriptions, catalog: model.garage.serviceNames, typed: text.wrappedValue)
+        if !hints.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(hints, id: \.self) { h in
+                        Button { text.wrappedValue = h } label: {
+                            Text(h).font(.gbSub).lineLimit(1).padding(.horizontal, 11).padding(.vertical, 6)
+                                .background(GB.sunken, in: Capsule()).overlay(Capsule().stroke(GB.line, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain).foregroundStyle(GB.text)
+                    }
+                }
+            }
+        }
+    }
+
+    /// The lines of a service goal being logged: ticked ones move on with the job, and the record's notes say
+    /// which were done and which weren't. The web's checklist (glovebox.js) and the Android app's, the same words.
+    private func goalChecklist(_ job: GDue, _ v: GVehicle) -> some View {
+        let inspection: Bool = job.goalKind == "inspection"
+        return VStack(alignment: .leading, spacing: 6) {
+            Label(inspection ? "Inspection points" : "Done with it", systemImage: "checklist").font(.barlow(15, .semibold)).foregroundStyle(GB.text)
+            ForEach(job.goalLines, id: \.due.id) { line in goalLineRow(line, v) }
+            Text(inspection ? "Tick the points that passed. A point left unticked is noted as failed and stays due until it's fixed."
+                            : "Ticked lines move on to their next interval with the job. Lines left unticked stay due.")
+                .font(.gbFootnote).foregroundStyle(GB.text2)
+        }
+        .padding(14)
+        .card(radius: 12)
+    }
+
+    private func goalLineRow(_ line: GoalLine, _ v: GVehicle) -> some View {
+        let on: Bool = ticked.contains(line.due.id)
+        let when: String = line.due.recurring ? Due.short(line.due, unit: v.unit) : "doesn't repeat"
+        return Button {
+            if on { ticked.remove(line.due.id) } else { ticked.insert(line.due.id) }
+        } label: {
+            HStack(alignment: .center, spacing: 10) {
+                Image(systemName: on ? "checkmark.square.fill" : "square").font(.system(size: 22)).foregroundStyle(on ? GB.ink : GB.text3)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(line.due.description).font(.gbBody).foregroundStyle(GB.text)
+                    Text(when).font(.gbFootnote).monospacedDigit().foregroundStyle(GB.text3)
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     private func labeled<C: View>(_ title: String, hint: String? = nil, error: String? = nil, @ViewBuilder _ content: () -> C) -> some View {
@@ -304,6 +377,15 @@ struct EditRecordView: View {
         problem = nil
         defer { busy = false }
         var record = body(k, v)
+        var alsoDone: [Int] = []
+        if let job, !job.goalLines.isEmpty {
+            alsoDone = job.goalLines.filter { ticked.contains($0.due.id) && $0.due.recurring }.map(\.due.id)
+            if k.field("notes")?.readOnly == false {
+                let note = Goals.note(kind: job.goalKind, done: job.goalLines.filter { ticked.contains($0.due.id) }.map(\.due.description),
+                                      notDone: job.goalLines.filter { $0.dueWith && !ticked.contains($0.due.id) }.map(\.due.description))
+                record["notes"] = Goals.withNote(GarageParser.str(record["notes"]), note)
+            }
+        }
         do {
             let message: String
             if editing {
@@ -317,7 +399,7 @@ struct EditRecordView: View {
                 model.changed()
                 message = "Saved"
             } else {
-                message = try await model.add(kind, vehicleId: vehicleId, body: record, attachments: picked, reminderId: reminderId)
+                message = try await model.add(kind, vehicleId: vehicleId, body: record, attachments: picked, reminderId: reminderId, alsoDone: alsoDone)
                 picked = []
             }
             UINotificationFeedbackGenerator().notificationOccurred(.success)

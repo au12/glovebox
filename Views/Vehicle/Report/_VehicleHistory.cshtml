@@ -153,6 +153,14 @@
                         <div class="gbr-due-main">
                             <div class="gbr-due-name">@item.Description</div>
                             <div class="gbr-sub">@(item.IsRecurring ? T("Recurring reminder") : T("One-time reminder"))</div>
+                            @if (item.GoalItems.Count > 0)
+                            {
+                                <div class="gbr-sub">@T("With it"): @string.Join(", ", item.GoalItems.Select(x => x.Description))</div>
+                            }
+                            else if (item.IsGoalLine)
+                            {
+                                <div class="gbr-sub">@T("Part of") @item.GoalName</div>
+                            }
                         </div>
                         <div class="gbr-due-side">
                             <div class="gbr-due-when">@GloveboxFormat.DueHeadline(item, unit)</div>

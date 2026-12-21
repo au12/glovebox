@@ -35,12 +35,17 @@ namespace CarCareTracker.Helper
         private readonly ILogger<IFileHelper> _logger;
         private ILiteDBHelper _liteDB;
         private readonly CarCareTracker.Canary.CanaryStore _canaryStore;
-        public FileHelper(IWebHostEnvironment webEnv, ILogger<IFileHelper> logger, ILiteDBHelper liteDB, CarCareTracker.Canary.CanaryStore canaryStore)
+        private readonly CarCareTracker.Logic.GoalStore _goalStore;
+        private readonly CarCareTracker.Logic.IServiceCatalog _serviceCatalog;
+        public FileHelper(IWebHostEnvironment webEnv, ILogger<IFileHelper> logger, ILiteDBHelper liteDB, CarCareTracker.Canary.CanaryStore canaryStore,
+            CarCareTracker.Logic.GoalStore goalStore, CarCareTracker.Logic.IServiceCatalog serviceCatalog)
         {
             _webEnv = webEnv;
             _logger = logger;
             _liteDB = liteDB;
             _canaryStore = canaryStore;
+            _goalStore = goalStore;
+            _serviceCatalog = serviceCatalog;
         }
         public List<string> GetLanguages()
         {
@@ -284,6 +289,33 @@ namespace CarCareTracker.Helper
                     //what was read before the restore no longer matches the files
                     _canaryStore.Reload();
                 }
+                //Glovebox: service goals (data/goals) name reminders by id, so they belong to the database they were
+                //made with. A backup that brings its database brings its goals too; goals already here are kept
+                //aside (data/goals.before-restore-…) rather than left pointing at someone else's reminders.
+                var goalsBackup = Path.Combine(tempPath, "goals");
+                var goalsHere = Path.Combine(_webEnv.ContentRootPath, "data", "goals");
+                bool restoringDatabase = File.Exists(dataPath);
+                if ((restoringDatabase || clearExisting) && Directory.Exists(goalsHere) && Directory.EnumerateFileSystemEntries(goalsHere).Any())
+                {
+                    Directory.Move(goalsHere, $"{goalsHere}.before-restore-{DateTime.Now:yyyyMMdd-HHmmss}");
+                }
+                if (Directory.Exists(goalsBackup))
+                {
+                    CopyFolder(goalsBackup, goalsHere, true);
+                }
+                _goalStore.Forget();
+                //Glovebox: the household's own service names (data/catalog), when the backup has them
+                var catalogBackup = Path.Combine(tempPath, "catalog");
+                if (Directory.Exists(catalogBackup))
+                {
+                    var catalogHere = Path.Combine(_webEnv.ContentRootPath, "data", "catalog");
+                    if (clearExisting && Directory.Exists(catalogHere))
+                    {
+                        Directory.Delete(catalogHere, true);
+                    }
+                    CopyFolder(catalogBackup, catalogHere, true);
+                    _serviceCatalog.Reload();
+                }
                 if (File.Exists(dataPath))
                 {
                     //Relinquish current DB file lock
@@ -477,6 +509,15 @@ namespace CarCareTracker.Helper
             if (Directory.Exists(canaryPath))
             {
                 CopyFolder(canaryPath, Path.Combine(tempPath, "canary"), false);
+            }
+            //Glovebox: service goals (data/goals) and the household's own service names (data/catalog)
+            foreach (var folder in new[] { "goals", "catalog" })
+            {
+                var path = Path.Combine(_webEnv.ContentRootPath, "data", folder);
+                if (Directory.Exists(path))
+                {
+                    CopyFolder(path, Path.Combine(tempPath, folder), false);
+                }
             }
             var destFilePath = $"{tempPath}.zip";
             ZipFile.CreateFromDirectory(tempPath, destFilePath);

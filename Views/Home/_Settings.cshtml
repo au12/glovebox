@@ -410,6 +410,24 @@
                         <div class="gb-row-control form-switch"><input class="form-check-input" onchange="updateSettings()" type="checkbox" role="switch" id="enableCsvImports" checked="@cfg.EnableCsvImports"></div>
                     </div>
                 </div>
+                @* Glovebox 0.9: the shared list of service names that description fields suggest *@
+                <header class="gb-subhead">
+                    <h3 id="gbCatalogTitle">@translator.Translate(userLanguage, "Service types")</h3>
+                    <p>@translator.Translate(userLanguage, "Description fields suggest these, after what was logged on the car lately. Shared with everyone on this server. Typing anything else always works.")</p>
+                </header>
+                <div class="gb-group gb-catalog" id="gbCatalog" aria-labelledby="gbCatalogTitle"
+                     data-words='@System.Text.Json.JsonSerializer.Serialize(new { remove = translator.Translate(userLanguage, "Remove"), restore = translator.Translate(userLanguage, "Bring back") })'>
+                    <div class="gb-catalog-add">
+                        <input type="text" class="form-control" id="gbCatalogNew" maxlength="80" autocomplete="off" placeholder="@translator.Translate(userLanguage, "Add a service type, like Valve adjustment")" aria-label="@translator.Translate(userLanguage, "New service type")" onkeydown="if(event.key==='Enter'){event.preventDefault();gbCatalogAdd();}" />
+                        <button type="button" class="btn btn-secondary" onclick="gbCatalogAdd()"><i class="bi bi-plus-lg"></i>@translator.Translate(userLanguage, "Add")</button>
+                    </div>
+                    <div class="gb-catalog-list" aria-live="polite"></div>
+                    <div class="gb-catalog-hidden-wrap" hidden>
+                        <small>@translator.Translate(userLanguage, "Taken off the list (admins can bring them back):")</small>
+                        <div class="gb-catalog-hidden"></div>
+                    </div>
+                </div>
+                <script>gbCatalogLoad();</script>
             </section>
 
             <!-- Automation -->

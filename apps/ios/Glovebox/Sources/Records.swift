@@ -300,6 +300,8 @@ struct OutboxItem: Identifiable {
     var attachments: [Attachment] = []
     /// A repeating reminder to move on once the record is stored ("Log it").
     var reminderId = 0
+    /// More of them: a service goal's lines that were done with it (0.9).
+    var alsoDone: [Int] = []
 
     var summary: String {
         let more = attachments.isEmpty ? "" : " (\(attachments.count) \(attachments.count == 1 ? "file" : "files"))"
@@ -316,7 +318,7 @@ struct OutboxItem: Identifiable {
         // JSONSerialization stops the app outright on anything that isn't JSON (a NaN, say), so each item is checked first.
         let list: [[String: Any]] = items.filter { JSONSerialization.isValidJSONObject($0.body) }.map { i in
             ["v": 2, "id": i.id, "kind": i.kind, "vehicleId": i.vehicleId, "body": i.body, "error": i.error ?? "",
-             "attachments": i.attachments.map { ["name": $0.name, "path": $0.path] }, "reminderId": i.reminderId]
+             "attachments": i.attachments.map { ["name": $0.name, "path": $0.path] }, "reminderId": i.reminderId, "alsoDone": i.alsoDone]
         }
         guard JSONSerialization.isValidJSONObject(list) else { return Data("[]".utf8) }
         return (try? JSONSerialization.data(withJSONObject: list)) ?? Data("[]".utf8)
@@ -340,7 +342,9 @@ struct OutboxItem: Identifiable {
             }
             let err = GarageParser.str(o["error"])
             let atts = GarageParser.list(o["attachments"]).map { Attachment(name: GarageParser.str($0["name"]), path: GarageParser.str($0["path"])) }.filter { !$0.path.isEmpty }
-            return OutboxItem(id: id, kind: kind, vehicleId: vehicleId, body: body, error: err.isEmpty ? nil : err, attachments: atts, reminderId: GarageParser.int(o["reminderId"]))
+            let alsoDone = ((o["alsoDone"] as? [Any]) ?? []).map { GarageParser.int($0) }.filter { $0 > 0 }
+            return OutboxItem(id: id, kind: kind, vehicleId: vehicleId, body: body, error: err.isEmpty ? nil : err, attachments: atts,
+                              reminderId: GarageParser.int(o["reminderId"]), alsoDone: alsoDone)
         }.filter { seen.insert($0.id).inserted }
     }
 

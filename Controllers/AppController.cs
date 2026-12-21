@@ -350,7 +350,10 @@ namespace CarCareTracker.Controllers
                 var latest = _glovebox.GetLatestOdometer(records);
                 int odometer = latest.Mileage;
                 double daily = _glovebox.GetAverageDailyDistance(records);
-                var due = _glovebox.GetDueItems(_reminders.GetReminderRecordsByVehicleId(v.Id), odometer, daily, userConfig.Ntfy, now)
+                // Every reminder keeps its own row here: the apps nest a goal's lines themselves (Due.nest), counted for
+                // today, so the list stays right offline and older apps still see every reminder.
+                var reminderList = _reminders.GetReminderRecordsByVehicleId(v.Id);
+                var due = _glovebox.GetDueItems(reminderList, odometer, daily, userConfig.Ntfy, now, nestGoals: false)
                     .Select(x => new
                     {
                         id = x.Id,
@@ -372,7 +375,11 @@ namespace CarCareTracker.Controllers
                         recurring = x.IsRecurring,
                         muted = x.MuteNotifications,
                         notes = x.Notes,
-                        tags = x.Tags
+                        tags = x.Tags,
+                        /* service goals (0.9): the goal's id on its main reminder and on each line; a line also names its main reminder */
+                        goalId = x.GoalId,
+                        goalKind = x.GoalId == null ? null : x.GoalKind,
+                        goalParentId = x.GoalId == null || x.GoalParentId == 0 ? (int?)null : x.GoalParentId
                     }).ToList();
                 var allNotes = _notes.GetNotesByVehicleId(v.Id);
                 var notes = allNotes.OrderByDescending(x => x.Pinned).ThenBy(x => x.Description)
@@ -478,6 +485,8 @@ namespace CarCareTracker.Controllers
                     notes,
                     documents = documents.OrderByDescending(x => x.Date).Select(x => x.Item).ToList(),
                     history,
+                    /* what this car's description fields suggest first: what was logged on it lately (0.9) */
+                    recentDescriptions = ServiceSuggestions.Recent(records, reminderList),
                     counts = new Dictionary<string, int>
                     {
                         ["service"] = records.ServiceRecords.Count, ["repair"] = records.CollisionRecords.Count, ["upgrade"] = records.UpgradeRecords.Count,
@@ -511,7 +520,11 @@ namespace CarCareTracker.Controllers
                 sections = Sections.Where(x => userConfig.VisibleTabs.Contains(x.Section)).Select(x => x.Kind).ToList(),
                 hideCosts
             };
-            var body = new { server = ServerInfo(), account, vehicles = garage };
+            // The shared list of service names (Settings > Records > Service types), as this person reads them (0.9).
+            var translator = HttpContext.RequestServices.GetRequiredService<ITranslationHelper>();
+            var serviceNames = HttpContext.RequestServices.GetRequiredService<IServiceCatalog>().List()
+                .Select(x => x.BuiltIn ? translator.Translate(userConfig.UserLanguage, x.Name) : x.Name).ToList();
+            var body = new { server = ServerInfo(), account, vehicles = garage, serviceNames };
             var json = JsonSerializer.Serialize(body);
             string hash = StaticHelper.GetHash(json)[..16];
             if (version == hash)

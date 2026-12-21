@@ -15,6 +15,8 @@ struct GarageData {
     var currency = ""
     var account = GAccount()
     var vehicles: [GVehicle] = []
+    /// The shared list of service names description fields suggest (Settings > Records > Service types; 0.9).
+    var serviceNames: [String] = []
 
     func vehicle(_ id: Int) -> GVehicle? { vehicles.first { $0.id == id } }
 
@@ -23,7 +25,7 @@ struct GarageData {
 
     /// Every car's pressing items in one list, soonest first: the garage's "Needs attention".
     func attention(limit: Int = 6) -> [(vehicle: GVehicle, due: GDue)] {
-        let all = vehicles.flatMap { v in v.due.filter { $0.status != .ok }.map { (vehicle: v, due: $0) } }
+        let all = vehicles.flatMap { v in v.rows.filter { $0.status != .ok }.map { (vehicle: v, due: $0) } }
         return Array(all.sorted { a, b in a.due.sortKey != b.due.sortKey ? a.due.sortKey < b.due.sortKey : a.due.description < b.due.description }.prefix(limit))
     }
 
@@ -102,11 +104,32 @@ struct GDue: Identifiable, Equatable {
     var recurring = false
     var muted = false
     var tags: [String] = []
+    /// The service goal this reminder belongs to (0.9), as its job (no goalParentId) or one of its lines.
+    var goalId: String? = nil
+    /// "service" or "inspection".
+    var goalKind = ""
+    /// For a line: the job's reminder id.
+    var goalParentId: Int? = nil
+    /// For a line shown on its own row: the job's name.
+    var goalName = ""
+    /// For a job, after Goals.nest: every line, with whether it is due with the job and folded into its row.
+    var goalLines: [GoalLine] = []
 
+    var isGoalParent: Bool { goalId != nil && goalParentId == nil }
+    var isGoalLine: Bool { goalId != nil && goalParentId != nil }
+    /// The lines folded into this job's row.
+    var nestedLines: [GDue] { goalLines.filter(\.nested).map(\.due) }
     var hasDate: Bool { dueDate != nil }
     var hasOdometer: Bool { dueOdometer != nil }
     /// Lower is sooner: the same order as the web garage.
     var sortKey: Double { Double(status.rawValue) * 1_000_000 + Double(estimatedDays ?? 99_999) }
+}
+
+/// One line of a service goal, as its job's row and checklist show it.
+struct GoalLine: Equatable {
+    var due: GDue
+    var dueWith: Bool
+    var nested: Bool
 }
 
 struct GFile: Identifiable, Hashable {
@@ -201,6 +224,11 @@ struct GVehicle: Identifiable {
     var history: [GHistory] = []
     var counts: [String: Int] = [:]
     var stats = GStats()
+    /// What was logged on this car lately, most recent first: what its description fields suggest first (0.9).
+    var recentDescriptions: [String] = []
+
+    /// What's due as the web overview lists it: a service goal's lines folded into their job's row (Goals.nest).
+    var rows: [GDue] { Goals.nest(due) }
 
     var name: String {
         let parts = [year > 0 ? String(year) : "", make, model].filter { !$0.isEmpty }
@@ -240,7 +268,8 @@ enum GarageParser {
         var seen = Set<Int>()
         return GarageData(version: str(root["version"]), canaryOnServer: bool(server["canary"]), serverAuth: bool(server["auth"]), serverVersion: str(server["glovebox"]),
                           locale: str(server["locale"]), currency: str(server["currency"]), account: account,
-                          vehicles: list(root["vehicles"]).map(vehicle).filter { seen.insert($0.id).inserted })
+                          vehicles: list(root["vehicles"]).map(vehicle).filter { seen.insert($0.id).inserted },
+                          serviceNames: names(root["serviceNames"]))
     }
 
     private static func vehicle(_ o: [String: Any]) -> GVehicle {
@@ -292,7 +321,15 @@ enum GarageParser {
             counts: counts,
             stats: GStats(fuelEconomy: str(stats["fuelEconomy"]), fuelEconomyUnit: str(stats["fuelEconomyUnit"]),
                           lastFuelDate: str(stats["lastFuelDate"]).isEmpty ? nil : str(stats["lastFuelDate"]), openPlans: int(stats["openPlans"]),
-                          costThisYear: dbl(stats["costThisYear"]), costTotal: dbl(stats["costTotal"]), costPerDistance: dbl(stats["costPerDistance"])))
+                          costThisYear: dbl(stats["costThisYear"]), costTotal: dbl(stats["costTotal"]), costPerDistance: dbl(stats["costPerDistance"])),
+            recentDescriptions: names(o["recentDescriptions"]))
+    }
+
+    /// A list of names, trimmed, each once whatever its letters' case, none empty or overlong.
+    static func names(_ a: Any?) -> [String] {
+        var seen = Set<String>()
+        return strings(a).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && $0.count <= 120 && seen.insert($0.lowercased()).inserted }
     }
 
     static func due(_ d: [String: Any]) -> GDue {
@@ -304,7 +341,9 @@ enum GarageParser {
                     status: DueStatus.parse(str(d["status"])) ?? .of(urgency), estimatedDays: intOrNil(d["estimatedDays"]),
                     progress: dbl(d["progress"]).map { min(max($0, 0), 1) }, headsUpMark: dbl(d["headsUpMark"]).map { min(max($0, 0), 1) },
                     headsUpDistance: max(0, int(d["headsUpDistance"])), headsUpDays: max(0, int(d["headsUpDays"])),
-                    recurring: bool(d["recurring"]) || bool(d["isRecurring"]), muted: bool(d["muted"]), tags: strings(d["tags"]))
+                    recurring: bool(d["recurring"]) || bool(d["isRecurring"]), muted: bool(d["muted"]), tags: strings(d["tags"]),
+                    goalId: str(d["goalId"]).isEmpty ? nil : str(d["goalId"]), goalKind: str(d["goalKind"]),
+                    goalParentId: intOrNil(d["goalParentId"]).flatMap { $0 > 0 ? $0 : nil })
     }
 
     /// Stored files and web links; anything else (another site's path, a script) is left out.

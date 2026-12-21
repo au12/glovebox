@@ -110,6 +110,9 @@ builder.Services.AddSingleton<IConfigHelper, ConfigHelper>();
 builder.Services.AddSingleton<ITranslationHelper, TranslationHelper>();
 builder.Services.AddSingleton<IMailHelper, MailHelper>();
 builder.Services.AddSingleton<IGloveboxHelper, GloveboxHelper>();
+//Glovebox: service goals (which reminders make one job; data/goals) and the shared list of service names (data/catalog)
+builder.Services.AddSingleton(sp => new GoalStore(Path.Combine(builder.Environment.ContentRootPath, "data", "goals"), sp.GetRequiredService<ILogger<GoalStore>>()));
+builder.Services.AddSingleton<IServiceCatalog>(sp => new ServiceCatalog(Path.Combine(builder.Environment.ContentRootPath, "data", "catalog"), sp.GetRequiredService<ILogger<ServiceCatalog>>()));
 
 //configure logic
 builder.Services.AddSingleton<ILoginLogic, LoginLogic>();

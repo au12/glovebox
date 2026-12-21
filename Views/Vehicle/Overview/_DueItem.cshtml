@@ -10,11 +10,39 @@
     var statusClass = GloveboxFormat.StatusClass(Model);
     var gaugeClass = statusClass == "info" ? "ok" : statusClass;
     var descriptionJs = System.Text.Json.JsonSerializer.Serialize(Model.Description);
+    string T(string text) => translator.Translate(userLanguage, text);
+    //Glovebox: a service goal's job carries its lines, for the "log it" checklist (glovebox.js gbLogGoal)
+    var isInspection = Model.GoalKind == ServiceGoalKinds.Inspection;
+    var goalJson = Model.IsGoalParent ? System.Text.Json.JsonSerializer.Serialize(new
+    {
+        goalId = Model.GoalId,
+        vehicleId = Model.VehicleId,
+        parentId = Model.Id,
+        name = Model.Description,
+        kind = Model.GoalKind,
+        recurring = Model.IsRecurring,
+        lines = Model.GoalLines.Select(l => new { id = l.Id, name = l.Description, dueWith = l.DueWithParent, recurring = l.IsRecurring, due = GloveboxFormat.DueShort(l, unit) }),
+        labels = new
+        {
+            title = T(isInspection ? "Inspection points" : "Done with it"),
+            hint = T(isInspection ? "Tick the points that passed. A point left unticked is noted as failed and stays due until it's fixed." : "Ticked lines move on to their next interval with the job. Lines left unticked stay due."),
+            done = T(isInspection ? "Passed" : "Done"),
+            notDone = T(isInspection ? "Failed (still due)" : "Not done (still due)"),
+            notRepeating = T("doesn't repeat"),
+            moved = T("Done. The goal moved on to its next interval."),
+            confirm = T("Mark done"),
+            cancel = T("Cancel")
+        }
+    }) : null;
 }
 <div class="gb-due-item" onclick="showEditReminderRecordModal(@Model.Id)" role="button" tabindex="0" onkeydown="if(event.key==='Enter'){showEditReminderRecordModal(@Model.Id)}">
     <div class="gb-due-item-title">
         <span class="gb-pill gb-pill--@statusClass">@translator.Translate(userLanguage, GloveboxFormat.StatusLabel(Model))</span>
         <strong>@Model.Description</strong>
+        @if (Model.IsGoalLine)
+        {
+            <span class="gb-goal-tag gb-goal-tag--line" title="@T("Part of a service goal, and due before the rest of it")"><i class="bi bi-diagram-2"></i>@Model.GoalName</span>
+        }
         @if (Model.IsRecurring)
         {
             <i class="bi bi-arrow-repeat text-body-secondary" title="@translator.Translate(userLanguage, "Recurring")"></i>
@@ -32,7 +60,11 @@
                 <small>@($"about {GloveboxFormat.InDays(Model.EstimatedDays.Value).Replace("in ", "")} at your pace")</small>
             }
         </div>
-        @if (canLog)
+        @if (Model.IsGoalParent)
+        {
+            <button type="button" class="btn btn-secondary btn-sm" data-gb-goal="@goalJson" data-gb-can-log="@(canLog ? "1" : "0")" onclick="event.stopPropagation(); gbLogGoal(this)" title="@T(canLog ? "Log this job and tick off its lines" : "Mark done and roll forward")"><i class="bi bi-check2"></i><span class="gb-hide-sm">@T(canLog ? "Log it" : "Done")</span></button>
+        }
+        else if (canLog)
         {
             <button type="button" class="btn btn-secondary btn-sm" onclick='event.stopPropagation(); gbLogReminder(@Model.Id, @Html.Raw(descriptionJs), @Model.IsRecurring.ToString().ToLower())' title="@translator.Translate(userLanguage, "Log the service for this reminder")"><i class="bi bi-check2"></i><span class="gb-hide-sm">@translator.Translate(userLanguage, "Log it")</span></button>
         }
@@ -61,6 +93,24 @@
             }
         }
     </div>
+    @if (Model.IsGoalParent)
+    {
+        <div class="gb-due-goal">
+            <i class="bi bi-list-check" aria-hidden="true"></i>
+            <span class="gb-due-goal-label">@T(Model.GoalItems.Count == 0 ? "Goal" : isInspection ? "Points" : "With it")</span>
+            <span class="gb-due-goal-lines">
+                @foreach (var line in Model.GoalItems)
+                {
+                    <span class="gb-due-goal-line @(line.DueWithParent ? "" : "later")" title="@GloveboxFormat.DueHeadline(line, unit)">@line.Description@if (!line.DueWithParent) {<small>@GloveboxFormat.DueShort(line, unit)</small>}</span>
+                }
+                @if (Model.GoalItems.Count == 0)
+                {
+                    <span class="gb-due-goal-none">@T(Model.GoalLines.Count == 0 ? "No lines yet" : "Its lines are due sooner and shown on their own")</span>
+                }
+                <button type="button" class="btn btn-link btn-sm gb-goal-edit" onclick="event.stopPropagation(); gbEditGoal(@Model.VehicleId, '@Model.GoalId')" aria-label="@T("Edit this goal's lines")">@T("Edit")</button>
+            </span>
+        </div>
+    }
     @if (Model.Progress.HasValue)
     {
         var width = Math.Round(Model.Progress.Value * 100, 1);

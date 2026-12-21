@@ -78,6 +78,10 @@ jobs:
       # time zone changes, and be stored exactly the way upstream LubeLogger stores it (#11).
       - name: Calendar date regression checks
         run: dotnet run --project tools/calendar-date-regression/CalendarDateRegression.csproj -c Release
+      # Service goals (0.9): which lines fold into their job, what's ticked when it's logged, goal files
+      # that never lose anything, and the shared list of service names. Mirrored in the phone apps.
+      - name: Goal regression checks
+        run: dotnet run --project tools/goal-regression/GoalRegression.csproj -c Release
       - name: Build
         run: dotnet publish -c Release -o out
       # Starts the built app on an empty data folder and checks what a release must never break.

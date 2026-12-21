@@ -149,3 +149,70 @@ fun GVehicle.today(day: LocalDate = LocalDate.now()): GVehicle =
     copy(due = due.map { Due.live(it, odometer, day) }.sortedWith(compareBy({ it.sortKey }, { it.description })))
 
 fun GarageData.today(day: LocalDate = LocalDate.now()): GarageData = copy(vehicles = vehicles.map { it.today(day) })
+
+/**
+ * Service goals (0.9): a port of the server's Logic/Goals/GoalNesting.cs, so the phone folds and ticks the same
+ * lines as the web page, counted for today even offline. Change it, Due.swift and GoalNesting.cs together.
+ *
+ * - A line folds into its job's row when it isn't due any sooner than the job; one that comes up sooner keeps
+ *   its own row, so nothing that needs doing first is hidden.
+ * - A line is due with the job (ticked when the job is logged) when it is already due, or comes up within
+ *   [TOGETHER_DAYS] days (or [TOGETHER_DISTANCE] of the car's unit) of it.
+ */
+object Goals {
+    const val TOGETHER_DAYS = 30
+    const val TOGETHER_DISTANCE = 1000
+
+    fun together(job: GDue, line: GDue): Boolean = when {
+        line.urgency != Urgency.NotUrgent -> true
+        job.estimatedDays != null && line.estimatedDays != null -> line.estimatedDays - job.estimatedDays <= TOGETHER_DAYS
+        job.hasOdometer && line.hasOdometer -> line.dueDistance - job.dueDistance <= TOGETHER_DISTANCE
+        job.hasDate && line.hasDate -> line.dueDays - job.dueDays <= TOGETHER_DAYS
+        else -> false
+    }
+
+    /** [items] soonest first, as the sync sends them (every reminder on its own row). Returns the rows to show. */
+    fun nest(items: List<GDue>): List<GDue> {
+        if (items.none { it.isGoalParent }) return items
+        val jobs = items.filter { it.isGoalParent }.associateBy { it.id }
+        val linesOf = items.filter { it.isGoalLine && it.goalParentId in jobs && it.goalId == jobs[it.goalParentId]?.goalId }.groupBy { it.goalParentId!! }
+        val folded = HashSet<Int>()
+        val jobRows = HashMap<Int, GDue>()
+        for ((id, job) in jobs) {
+            val lines = (linesOf[id] ?: emptyList())
+                .sortedWith(compareBy({ it.sortKey }, { it.description }))
+                .map { GoalLine(it, together(job, it), it.sortKey >= job.sortKey) }
+            lines.filter { it.nested }.forEach { folded += it.due.id }
+            jobRows[id] = job.copy(goalLines = lines)
+        }
+        return items.filter { it.id !in folded }.map { d ->
+            jobRows[d.id] ?: if (d.isGoalLine) d.copy(goalName = jobs[d.goalParentId]?.description.orEmpty()) else d
+        }
+    }
+
+    /** What a logged job's notes say about its lines. [notDone] holds only lines that were due with the job. */
+    fun note(kind: String, done: List<String>, notDone: List<String>): String {
+        val inspection = kind == "inspection"
+        return listOfNotNull(
+            done.takeIf { it.isNotEmpty() }?.let { (if (inspection) "Passed: " else "Done: ") + it.joinToString(", ") },
+            notDone.takeIf { it.isNotEmpty() }?.let { (if (inspection) "Failed (still due): " else "Not done (still due): ") + it.joinToString(", ") },
+        ).joinToString("\n")
+    }
+
+    /** Notes the person wrote, then the checklist, a blank line apart. */
+    fun withNote(notes: String, checklist: String): String = listOf(notes.trim(), checklist).filter { it.isNotEmpty() }.joinToString("\n\n")
+
+    /**
+     * What a description field suggests for [typed]: names that contain it (those that start with it first), from
+     * what the car had done lately and then the shared list, without repeats or the name already typed.
+     */
+    fun suggestions(recent: List<String>, catalog: List<String>, typed: String, limit: Int = 6): List<String> {
+        val seen = HashSet<String>()
+        val all = (recent + catalog).filter { it.isNotBlank() && seen.add(it.lowercase()) }
+        val t = typed.trim().lowercase()
+        if (t.isEmpty()) return all.take(limit)
+        return all.filter { it.lowercase().contains(t) && it.lowercase() != t }
+            .sortedBy { if (it.lowercase().startsWith(t)) 0 else 1 }
+            .take(limit)
+    }
+}

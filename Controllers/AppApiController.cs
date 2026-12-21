@@ -27,7 +27,7 @@ namespace CarCareTracker.Controllers
     /// </summary>
     [Authorize]
     [AppApiAnswers]
-    public class AppApiController : Controller
+    public partial class AppApiController : Controller
     {
         private const string IsoDate = "yyyy-MM-dd";
         private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
@@ -278,6 +278,8 @@ namespace CarCareTracker.Controllers
                     new Field("progress", "number", _ => null),
                     new Field("headsUpMark", "number", _ => null),
                     new Field("muted", "boolean", r => ((ReminderRecord)r).MuteNotifications),
+                    new Field("goalId", "text", _ => null),
+                    new Field("goalParentId", "integer", _ => null),
                 },
                 List = v => _reminders.GetReminderRecordsByVehicleId(v),
                 Find = id => _reminders.GetReminderRecordById(id),
@@ -404,9 +406,12 @@ namespace CarCareTracker.Controllers
             // The same figures, by the same code, as the web pages and /api/app/sync.
             var records = _vehicleLogic.GetVehicleRecords(vehicleId);
             var rows = _glovebox.GetDueItems(_reminders.GetReminderRecordsByVehicleId(vehicleId), _glovebox.GetLatestOdometer(records).Mileage,
-                _glovebox.GetAverageDailyDistance(records), _config.GetUserConfig(User).Ntfy, DateTime.Now);
+                _glovebox.GetAverageDailyDistance(records), _config.GetUserConfig(User).Ntfy, DateTime.Now, nestGoals: false);
             return rows.ToDictionary(x => x.Id, x => new Dictionary<string, object?>
             {
+                /* the service goal this reminder belongs to (0.9): null, or its id with the main reminder's id (0 for the main reminder itself) */
+                ["goalId"] = x.GoalId,
+                ["goalParentId"] = x.GoalId == null ? null : x.GoalParentId,
                 ["urgency"] = x.Urgency.ToString(),
                 ["status"] = GloveboxFormat.StatusClass(x),
                 ["dueDays"] = x.HasDate ? x.DueDays : null,

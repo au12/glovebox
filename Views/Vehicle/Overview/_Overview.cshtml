@@ -89,10 +89,16 @@
             <section aria-labelledby="gbComingUp">
                 <div class="gb-block-head">
                     <h2 id="gbComingUp">@translator.Translate(userLanguage, "Coming up")</h2>
-                    @if (Visible(ImportMode.ReminderRecord) && Model.DueItems.Any())
-                    {
-                        <button type="button" class="btn btn-link" data-gb-tab="reminder-tab">@translator.Translate(userLanguage, Model.DueItems.Count > dueItems.Count ? $"All {Model.DueItems.Count} reminders" : "All reminders")</button>
-                    }
+                    <div class="gb-block-actions">
+                        @if (!isSold)
+                        {
+                            <button type="button" class="btn btn-link" onclick="gbAddGoal(@vehicle.Id)" title="@translator.Translate(userLanguage, "Group reminders into one repeating job, like an oil change with its filters")"><i class="bi bi-list-check"></i>@translator.Translate(userLanguage, "Add a goal")</button>
+                        }
+                        @if (Visible(ImportMode.ReminderRecord) && Model.DueItems.Any())
+                        {
+                            <button type="button" class="btn btn-link" data-gb-tab="reminder-tab">@translator.Translate(userLanguage, Model.DueItems.Count > dueItems.Count ? $"All {Model.DueItems.Count} reminders" : "All reminders")</button>
+                        }
+                    </div>
                 </div>
                 <div class="gb-due-list">
                     @if (dueItems.Any())
@@ -110,7 +116,10 @@
                                 <strong class="d-block">@translator.Translate(userLanguage, "No reminders yet")</strong>
                                 <span>@translator.Translate(userLanguage, "Track oil changes, inspections and renewals so nothing sneaks up on you.")</span>
                             </div>
-                            <button type="button" class="btn btn-secondary" onclick="showAddReminderModal()"><i class="bi bi-plus-lg"></i>@translator.Translate(userLanguage, "Add reminder")</button>
+                            <div class="gb-due-empty-actions">
+                                <button type="button" class="btn btn-secondary" onclick="gbAddGoal(@vehicle.Id)"><i class="bi bi-list-check"></i>@translator.Translate(userLanguage, "Start from a goal")</button>
+                                <button type="button" class="btn btn-secondary" onclick="showAddReminderModal()"><i class="bi bi-plus-lg"></i>@translator.Translate(userLanguage, "Add reminder")</button>
+                            </div>
                         </div>
                     }
                 </div>

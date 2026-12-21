@@ -14,10 +14,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudOff
@@ -71,7 +73,7 @@ fun GarageScreen(nav: Navigator) {
     val day = remember(now) { LocalDate.now() }
     val data = remember(raw, day) { raw.today(day) }
     val attention = remember(data) { data.attention() }
-    val all = remember(data) { data.vehicles.flatMap { it.due } }
+    val all = remember(data) { data.vehicles.flatMap { it.rows } }
 
     PullToRefreshBox(isRefreshing = syncing, onRefresh = { SyncWorker.now(ctx) }, modifier = Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 12.dp, 16.dp, 28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -183,9 +185,10 @@ private fun VehicleCard(v: GVehicle, onClick: () -> Unit) {
                 Spacer(Modifier.height(11.dp))
                 RowLine()
                 Spacer(Modifier.height(10.dp))
-                if (v.due.isEmpty()) Text("No reminders yet", style = MaterialTheme.typography.bodyMedium, color = gb.text3)
-                v.due.take(2).forEach { DueLine(it, v) }
-                if (v.due.size > 2) Text("and ${v.due.size - 2} more", style = MaterialTheme.typography.bodySmall, color = gb.text3, modifier = Modifier.padding(top = 3.dp))
+                val rows = v.rows
+                if (rows.isEmpty()) Text("No reminders yet", style = MaterialTheme.typography.bodyMedium, color = gb.text3)
+                rows.take(2).forEach { DueLine(it, v) }
+                if (rows.size > 2) Text("and ${rows.size - 2} more", style = MaterialTheme.typography.bodySmall, color = gb.text3, modifier = Modifier.padding(top = 3.dp))
             }
         }
     }
@@ -193,13 +196,14 @@ private fun VehicleCard(v: GVehicle, onClick: () -> Unit) {
 
 /** What the card's corner says, as on the web: the worst thing first. */
 private fun flag(v: GVehicle): Pair<DueStatus, String>? {
-    val overdue = v.due.count { it.status == DueStatus.OVERDUE }
+    val rows = v.rows
+    val overdue = rows.count { it.status == DueStatus.OVERDUE }
     return when {
         overdue > 0 -> DueStatus.OVERDUE to "$overdue overdue"
-        v.due.any { it.status == DueStatus.URGENT } -> DueStatus.URGENT to "Urgent"
-        v.due.any { it.status == DueStatus.SOON } -> DueStatus.SOON to "Due soon"
-        v.due.any { it.status == DueStatus.INFO } -> DueStatus.INFO to "Coming up"
-        v.due.isNotEmpty() -> DueStatus.OK to "All good"
+        rows.any { it.status == DueStatus.URGENT } -> DueStatus.URGENT to "Urgent"
+        rows.any { it.status == DueStatus.SOON } -> DueStatus.SOON to "Due soon"
+        rows.any { it.status == DueStatus.INFO } -> DueStatus.INFO to "Coming up"
+        rows.isNotEmpty() -> DueStatus.OK to "All good"
         else -> null
     }
 }
@@ -210,8 +214,14 @@ fun DueLine(d: GDue, v: GVehicle) {
     Row(Modifier.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
         Dot(d.status)
         Spacer(Modifier.width(7.dp))
-        Text(d.description, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Spacer(Modifier.width(8.dp))
+        Text(d.description, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // a service goal's job: how many lines ride along (0.9)
+        if (d.nestedLines.isNotEmpty()) {
+            Spacer(Modifier.width(5.dp))
+            Text("+${d.nestedLines.size}", style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"), color = gb.text2,
+                modifier = Modifier.clip(RoundedCornerShape(50)).background(gb.sunken).padding(horizontal = 6.dp, vertical = 1.dp))
+        }
+        Spacer(Modifier.weight(1f).widthIn(min = 8.dp))
         Text(Due.short(d, v.unit), style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"), color = gb.text2, maxLines = 1)
     }
 }

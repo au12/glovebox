@@ -20,6 +20,8 @@ data class GarageData(
     val currency: String = "",
     val account: GAccount = GAccount(),
     val vehicles: List<GVehicle> = emptyList(),
+    /** The shared list of service names description fields suggest (Settings > Records > Service types; 0.9). */
+    val serviceNames: List<String> = emptyList(),
 ) {
     fun vehicle(id: Int): GVehicle? = vehicles.firstOrNull { it.id == id }
 
@@ -28,7 +30,7 @@ data class GarageData(
 
     /** Every car's pressing items in one list, soonest first: the garage's "Needs attention". */
     fun attention(limit: Int = 6): List<Pair<GVehicle, GDue>> =
-        vehicles.flatMap { v -> v.due.filter { it.status != DueStatus.OK }.map { v to it } }
+        vehicles.flatMap { v -> v.rows.filter { it.status != DueStatus.OK }.map { v to it } }
             .sortedWith(compareBy({ it.second.sortKey }, { it.second.description }))
             .take(limit)
 }
@@ -83,7 +85,11 @@ data class GVehicle(
     val history: List<GHistory> = emptyList(),
     val counts: Map<String, Int> = emptyMap(),
     val stats: GStats = GStats(),
+    /** What was logged on this car lately, most recent first: what its description fields suggest first (0.9). */
+    val recentDescriptions: List<String> = emptyList(),
 ) {
+    /** What's due as the web overview lists it: a service goal's lines folded into their job's row (Goals.nest). */
+    val rows: List<GDue> get() = Goals.nest(due)
     val name: String get() = listOf(if (year > 0) year.toString() else "", make, model).filter { it.isNotBlank() }.joinToString(" ").ifBlank { "Vehicle $id" }
     val title: String get() = listOf(make, model).filter { it.isNotBlank() }.joinToString(" ").ifBlank { "Vehicle $id" }
     val unit: String get() = if (usesHours) "h" else odometerUnit.ifBlank { "mi" }
@@ -119,12 +125,29 @@ data class GDue(
     val recurring: Boolean = false,
     val muted: Boolean = false,
     val tags: List<String> = emptyList(),
+    /** The service goal this reminder belongs to (0.9), as its job (no [goalParentId]) or one of its lines. */
+    val goalId: String? = null,
+    /** "service" or "inspection". */
+    val goalKind: String = "",
+    /** For a line: the job's reminder id. */
+    val goalParentId: Int? = null,
+    /** For a line shown on its own row: the job's name. */
+    val goalName: String = "",
+    /** For a job, after [Goals.nest]: every line, with whether it is due with the job and folded into its row. */
+    val goalLines: List<GoalLine> = emptyList(),
 ) {
+    val isGoalParent: Boolean get() = goalId != null && goalParentId == null
+    val isGoalLine: Boolean get() = goalId != null && goalParentId != null
+    /** The lines folded into this job's row. */
+    val nestedLines: List<GDue> get() = goalLines.filter { it.nested }.map { it.due }
     val hasDate: Boolean get() = dueDate != null
     val hasOdometer: Boolean get() = dueOdometer != null
     /** Lower is sooner: the same order as the web garage. */
     val sortKey: Double get() = status.rank * 1_000_000.0 + (estimatedDays ?: 99_999)
 }
+
+/** One line of a service goal, as its job's row and checklist show it. */
+data class GoalLine(val due: GDue, val dueWith: Boolean, val nested: Boolean)
 
 data class GFile(val name: String, val url: String, val kind: String = "") {
     /** A web link rather than a file kept on the Glovebox server. */
@@ -189,6 +212,7 @@ object GarageParser {
                 admin = account.bool("admin"),
             ),
             vehicles = (0 until vehicles.length()).mapNotNull { vehicles.optJSONObject(it) }.map(::vehicle).distinctBy { it.id },
+            serviceNames = root.strings("serviceNames").map { it.trim() }.filter { it.isNotEmpty() && it.length <= 120 }.distinctBy { it.lowercase() },
         )
     }
 
@@ -235,6 +259,7 @@ object GarageParser {
                 GHistory(h.str("kind"), h.int("id"), h.str("date"), h.int("odometer"), h.str("description"), h.dblOrNull("cost"), h.int("files"))
             },
             counts = counts.keys().asSequence().associateWith { counts.int(it).coerceAtLeast(0) },
+            recentDescriptions = o.strings("recentDescriptions").map { it.trim() }.filter { it.isNotEmpty() && it.length <= 120 }.distinctBy { it.lowercase() },
             stats = GStats(
                 fuelEconomy = stats.str("fuelEconomy"),
                 fuelEconomyUnit = stats.str("fuelEconomyUnit"),
@@ -267,6 +292,9 @@ object GarageParser {
             recurring = d.bool("recurring") || d.bool("isRecurring"),
             muted = d.bool("muted"),
             tags = d.strings("tags"),
+            goalId = d.str("goalId").takeIf { it.isNotBlank() },
+            goalKind = d.str("goalKind"),
+            goalParentId = d.intOrNull("goalParentId")?.takeIf { it > 0 },
         )
     }
 

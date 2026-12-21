@@ -78,7 +78,7 @@
                         <span class="gb-photo-empty gb-photo-empty--thumb" aria-hidden="true"><i class="bi bi-car-front"></i></span>
                     }
                     <span class="gb-att-main">
-                        <strong>@entry.Item.Description</strong>
+                        <strong>@entry.Item.Description@if (entry.Item.GoalItems.Count > 0) {<small class="gb-goal-count" title="@string.Join(", ", entry.Item.GoalItems.Select(x => x.Description))">+@entry.Item.GoalItems.Count</small>}</strong>
                         <small>@($"{entry.Vehicle.Year} {entry.Vehicle.Make} {entry.Vehicle.Model}")</small>
                     </span>
                     <span class="gb-att-due text-@(statusClass == "overdue" ? "danger" : statusClass == "ok" ? "success" : statusClass == "info" ? "info" : "warning")">@GloveboxFormat.DueHeadline(entry.Item, entry.Vehicle.DistanceUnit)</span>
@@ -164,7 +164,7 @@
                                     {
                                         <div class="gb-vcard-next-row">
                                             <span class="gb-dot gb-dot--@GloveboxFormat.StatusClass(item)" title="@GloveboxFormat.StatusLabel(item)"></span>
-                                            <span class="gb-next-desc">@item.Description</span>
+                                            <span class="gb-next-desc">@item.Description@if (item.GoalItems.Count > 0) {<small class="gb-goal-count">+@item.GoalItems.Count</small>}</span>
                                             <span class="gb-next-due">@GloveboxFormat.DueShort(item, vehicle.DistanceUnit)</span>
                                         </div>
                                     }

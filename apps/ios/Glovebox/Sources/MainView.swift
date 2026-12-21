@@ -241,9 +241,10 @@ struct VehicleCard: View {
                 if v.year > 0 { Text(String(v.year)).font(.barlow(13, .semibold)).foregroundStyle(GB.text3) }
                 Text(v.title).font(.display(23)).foregroundStyle(GB.text).lineLimit(1)
                 Divider().overlay(GB.line).padding(.vertical, 9)
-                if v.due.isEmpty { Text("No reminders yet").font(.gbCallout).foregroundStyle(GB.text3) }
-                ForEach(v.due.prefix(2)) { d in DueLine(due: d, unit: v.unit) }
-                if v.due.count > 2 { Text("and \(v.due.count - 2) more").font(.gbFootnote).foregroundStyle(GB.text3).padding(.top, 3) }
+                let rows: [GDue] = v.rows
+                if rows.isEmpty { Text("No reminders yet").font(.gbCallout).foregroundStyle(GB.text3) }
+                ForEach(rows.prefix(2)) { d in DueLine(due: d, unit: v.unit) }
+                if rows.count > 2 { Text("and \(rows.count - 2) more").font(.gbFootnote).foregroundStyle(GB.text3).padding(.top, 3) }
             }
             .padding(.horizontal, 16).padding(.top, 13).padding(.bottom, 15)
         }
@@ -252,7 +253,7 @@ struct VehicleCard: View {
 
     /// What the card's corner says, as on the web: the worst thing first.
     private var flag: (DueStatus, String)? {
-        let due = vehicle.due
+        let due = vehicle.rows
         let overdue = due.filter { $0.status == .overdue }.count
         if overdue > 0 { return (.overdue, "\(overdue) overdue") }
         if due.contains(where: { $0.status == .urgent }) { return (.urgent, "Urgent") }
@@ -270,6 +271,11 @@ struct DueLine: View {
         HStack(spacing: 7) {
             Dot(status: due.status)
             Text(due.description).font(.gbSub).foregroundStyle(GB.text).lineLimit(1)
+            // a service goal's job: how many lines ride along (0.9)
+            if !due.nestedLines.isEmpty {
+                Text("+\(due.nestedLines.count)").font(.barlow(12, .bold)).monospacedDigit().foregroundStyle(GB.text2)
+                    .padding(.horizontal, 6).padding(.vertical, 1).background(GB.sunken, in: Capsule())
+            }
             Spacer(minLength: 8)
             Text(Due.short(due, unit: unit)).font(.gbCallout).monospacedDigit().foregroundStyle(GB.text2).lineLimit(1)
         }

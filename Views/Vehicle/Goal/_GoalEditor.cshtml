@@ -1,0 +1,187 @@
+@using CarCareTracker.Helper
+@using CarCareTracker.Logic
+@using System.Globalization
+@inject IConfigHelper config
+@inject ITranslationHelper translator
+@model GoalEditorViewModel
+@{
+    var userLanguage = config.GetUserConfig(User).UserLanguage;
+    string T(string text) => translator.Translate(userLanguage, text);
+    var isNew = Model.Goal == null;
+    var unit = Model.Unit;
+    var unitWord = unit == "h" ? T("hours") : unit == "km" ? T("km") : T("miles");
+    string Every(GoalInterval? every)
+    {
+        if (every == null || !every.IsValid)
+        {
+            return T("doesn't repeat");
+        }
+        var parts = new List<string>();
+        if (every.HasDistance) { parts.Add($"{every.Distance.ToString("N0", CultureInfo.CurrentCulture)} {unit}"); }
+        if (every.HasMonths) { parts.Add(every.Months == 1 ? T("1 month") : $"{every.Months} {T("months")}"); }
+        return T("every") + " " + string.Join(" " + T("or") + " ", parts);
+    }
+    var goal = Model.Goal;
+    Model.Reminders.TryGetValue(goal?.ParentReminderId ?? 0, out var parent);
+    var available = Model.Available;
+    // The dialog's data for glovebox.js (gbGoalEditor*): starters as this person reads them, and the words it shows.
+    var data = System.Text.Json.JsonSerializer.Serialize(new
+    {
+        vehicleId = Model.VehicleId,
+        goalId = goal?.Id,
+        unit,
+        starters = Model.Starters.Select(s => new
+        {
+            key = s.Key,
+            name = string.IsNullOrEmpty(s.Name) ? "" : T(s.Name),
+            kind = s.Kind,
+            every = new { distance = s.Every.Distance, months = s.Every.Months },
+            lines = s.Lines.Select(l => new { name = T(l.Name), every = l.Every == null ? null : new { distance = l.Every.Distance, months = l.Every.Months }, suggested = l.Suggested })
+        }),
+        words = new
+        {
+            sameSchedule = T("same schedule as the job"),
+            every = T("every"),
+            or = T("or"),
+            month = T("1 month"),
+            months = T("months"),
+            remove = T("Remove"),
+            needName = T("Give the goal a name."),
+            needEvery = T("Say how often it repeats: a distance, a number of months, or both."),
+            needParent = T("Pick the reminder to start from."),
+            created = T("Goal added"),
+            saved = T("Goal saved"),
+            deleted = T("Goal deleted"),
+            confirmDeleteAll = T("Delete this goal and all of its reminders? Records you've already logged stay."),
+            lineEvery = T("Its own schedule"),
+            distance = unitWord
+        }
+    });
+}
+<div class="modal-header">
+    <h5 class="modal-title">@(isNew ? T("Add a service goal") : $"{T("Goal")}: {parent?.Description}")</h5>
+    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="@T("Close")"></button>
+</div>
+<div class="modal-body gb-goal-editor" id="gbGoalEditor" data-gb-goal-editor="@data">
+    @if (isNew)
+    {
+        <p class="gb-goal-intro">@T("A goal is one repeating job made of reminders: the job's own schedule, plus lines that are done with it (filters, plugs, inspection points). Lines with their own schedule show up inside the job when they're due together, and on their own when they come up first.")</p>
+        <div class="gb-goal-starters" role="radiogroup" aria-label="@T("Start from")">
+            @foreach (var starter in Model.Starters)
+            {
+                var isCustom = starter.Key == GoalStarters.Custom;
+                <button type="button" class="gb-goal-starter" data-starter="@starter.Key" role="radio" aria-checked="false" onclick="gbGoalPickStarter(this)">
+                    <i class="bi @(starter.Key switch { "oil" => "bi-droplet", "brakes" => "bi-disc", "inspection" => "bi-clipboard-check", "major" => "bi-gear-wide-connected", _ => "bi-pencil" })" aria-hidden="true"></i>
+                    <span>
+                        <strong>@(isCustom ? T("Your own") : T(starter.Name))</strong>
+                        <small>@T(starter.Help)@(isCustom ? "" : " · " + Every(starter.Every))</small>
+                    </span>
+                </button>
+            }
+            @if (available.Any(x => x.IsRecurring))
+            {
+                <button type="button" class="gb-goal-starter" data-starter="existing" role="radio" aria-checked="false" onclick="gbGoalPickStarter(this)">
+                    <i class="bi bi-bell" aria-hidden="true"></i>
+                    <span>
+                        <strong>@T("A reminder you already have")</strong>
+                        <small>@T("Keep its schedule and add lines to it.")</small>
+                    </span>
+                </button>
+            }
+        </div>
+    }
+    <form class="gb-goal-form" id="gbGoalForm" hidden="@isNew" onsubmit="return false;" novalidate>
+        @if (isNew)
+        {
+            <div class="gb-goal-field" data-for="existing" hidden>
+                <label class="form-label" for="gbGoalParent">@T("Start from this reminder")</label>
+                <select class="form-select" id="gbGoalParent">
+                    <option value="">@T("Choose a reminder")</option>
+                    @foreach (var reminder in available.Where(x => x.IsRecurring))
+                    {
+                        <option value="@reminder.Id">@reminder.Description · @Every(GoalStarters.IntervalOf(reminder))</option>
+                    }
+                </select>
+            </div>
+            <div class="gb-goal-field" data-for="new">
+                <label class="form-label" for="gbGoalName">@T("Name")</label>
+                <input type="text" class="form-control" id="gbGoalName" maxlength="120" autocomplete="off" placeholder="@T("Oil change")" data-gb-suggest="1" />
+            </div>
+            <div class="gb-goal-field" data-for="new">
+                <span class="form-label d-block">@T("Repeats every")</span>
+                <div class="gb-goal-every">
+                    <div class="input-group">
+                        <input type="number" class="form-control" id="gbGoalDistance" min="0" step="1" inputmode="numeric" aria-label="@unitWord" />
+                        <span class="input-group-text">@unit</span>
+                    </div>
+                    <span class="gb-goal-or">@T("or")</span>
+                    <div class="input-group">
+                        <input type="number" class="form-control" id="gbGoalMonths" min="0" max="600" step="1" inputmode="numeric" aria-label="@T("months")" />
+                        <span class="input-group-text">@T("months")</span>
+                    </div>
+                </div>
+                <small class="form-text">@T("Whichever comes first. Leave one empty to go by the other alone. The first due date counts from the last time this job was logged on this car, or from today.")</small>
+            </div>
+        }
+        <div class="gb-goal-field">
+            <span class="form-label d-block">@T("Kind")</span>
+            <div class="gb-segmented" role="radiogroup" aria-label="@T("Kind")">
+                <input type="radio" name="gbGoalKind" id="gbGoalKindService" value="service" @(goal == null || goal.Kind == ServiceGoalKinds.Service ? "checked" : "")><label for="gbGoalKindService"><i class="bi bi-wrench-adjustable"></i>@T("Service")</label>
+                <input type="radio" name="gbGoalKind" id="gbGoalKindInspection" value="inspection" @(goal?.Kind == ServiceGoalKinds.Inspection ? "checked" : "")><label for="gbGoalKindInspection"><i class="bi bi-clipboard-check"></i>@T("Inspection")</label>
+            </div>
+            <small class="form-text d-block">@T("An inspection's lines are its points: one left unticked is noted as failed and stays due.")</small>
+        </div>
+
+        <div class="gb-goal-field">
+            <span class="form-label d-block">@T("Lines")</span>
+            <ul class="gb-goal-lines" id="gbGoalLines">
+                @if (goal != null)
+                {
+                    foreach (var id in goal.Items)
+                    {
+                        if (!Model.Reminders.TryGetValue(id, out var line)) { continue; }
+                        <li class="gb-goal-line" data-reminder-id="@line.Id">
+                            <input class="form-check-input" type="checkbox" checked id="gbGoalKeep@(line.Id)" />
+                            <label class="form-check-label" for="gbGoalKeep@(line.Id)"><strong>@line.Description</strong><small>@Every(GoalStarters.IntervalOf(line))</small></label>
+                        </li>
+                    }
+                }
+            </ul>
+            <div class="gb-goal-add">
+                <input type="text" class="form-control" id="gbGoalNewLine" maxlength="120" autocomplete="off" placeholder="@T("Add a line, like Oil filter")" data-gb-suggest="1" onkeydown="if(event.key==='Enter'){event.preventDefault();gbGoalAddLine();}" />
+                <button type="button" class="btn btn-secondary" onclick="gbGoalAddLine()"><i class="bi bi-plus-lg"></i>@T("Add")</button>
+            </div>
+            @if (available.Any())
+            {
+                <details class="gb-goal-existing">
+                    <summary>@T("Add reminders you already have")</summary>
+                    <ul class="gb-goal-lines">
+                        @foreach (var reminder in available)
+                        {
+                            <li class="gb-goal-line" data-existing-id="@reminder.Id">
+                                <input class="form-check-input" type="checkbox" id="gbGoalAttach@(reminder.Id)" />
+                                <label class="form-check-label" for="gbGoalAttach@(reminder.Id)"><strong>@reminder.Description</strong><small>@Every(GoalStarters.IntervalOf(reminder))</small></label>
+                            </li>
+                        }
+                    </ul>
+                </details>
+            }
+            <small class="form-text d-block">@(isNew ? T("Unticked lines aren't added. New lines are new reminders; you can change their schedules later on the Reminders tab.") : T("Untick a line to take it out of the goal. It stays as an ordinary reminder."))</small>
+        </div>
+        <div class="gb-goal-error text-danger" id="gbGoalError" role="alert" hidden></div>
+    </form>
+</div>
+<div class="modal-footer gb-goal-footer">
+    @if (!isNew)
+    {
+        <div class="dropdown me-auto">
+            <button class="btn btn-link text-danger dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false"><i class="bi bi-trash"></i>@T("Delete goal")</button>
+            <ul class="dropdown-menu">
+                <li><button class="dropdown-item" type="button" onclick="gbGoalDelete('keep')">@T("Delete the goal, keep its reminders")</button></li>
+                <li><button class="dropdown-item text-danger" type="button" onclick="gbGoalDelete('delete')">@T("Delete the goal and its reminders")</button></li>
+            </ul>
+        </div>
+    }
+    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">@T("Cancel")</button>
+    <button type="button" class="btn btn-primary" id="gbGoalSave" onclick="gbGoalSave()" disabled="@isNew">@(isNew ? T("Add goal") : T("Save"))</button>
+</div>

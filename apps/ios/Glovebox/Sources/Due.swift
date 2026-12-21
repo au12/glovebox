@@ -153,3 +153,78 @@ enum Due {
         return Calendar.current.date(from: comps)
     }
 }
+
+/// Service goals (0.9): a port of the server's Logic/Goals/GoalNesting.cs, so the phone folds and ticks the same
+/// lines as the web page, counted for today even offline. Change it, Due.kt (Goals) and GoalNesting.cs together.
+///
+/// - A line folds into its job's row when it isn't due any sooner than the job; one that comes up sooner keeps
+///   its own row, so nothing that needs doing first is hidden.
+/// - A line is due with the job (ticked when the job is logged) when it is already due, or comes up within
+///   `togetherDays` days (or `togetherDistance` of the car's unit) of it.
+enum Goals {
+    static let togetherDays = 30
+    static let togetherDistance = 1000
+
+    static func together(_ job: GDue, _ line: GDue) -> Bool {
+        if line.urgency != .notUrgent { return true }
+        if let j = job.estimatedDays, let l = line.estimatedDays { return l - j <= togetherDays }
+        if job.hasOdometer && line.hasOdometer { return line.dueDistance - job.dueDistance <= togetherDistance }
+        if job.hasDate && line.hasDate { return line.dueDays - job.dueDays <= togetherDays }
+        return false
+    }
+
+    /// `items` soonest first, as the sync sends them (every reminder on its own row). Returns the rows to show.
+    static func nest(_ items: [GDue]) -> [GDue] {
+        guard items.contains(where: \.isGoalParent) else { return items }
+        var jobs: [Int: GDue] = [:]
+        for d in items where d.isGoalParent { jobs[d.id] = d }
+        var folded = Set<Int>()
+        var jobRows: [Int: GDue] = [:]
+        for (id, job) in jobs {
+            let lines = items
+                .filter { $0.isGoalLine && $0.goalParentId == id && $0.goalId == job.goalId }
+                .sorted { a, b in a.sortKey != b.sortKey ? a.sortKey < b.sortKey : a.description < b.description }
+                .map { GoalLine(due: $0, dueWith: together(job, $0), nested: $0.sortKey >= job.sortKey) }
+            for line in lines where line.nested { folded.insert(line.due.id) }
+            var row = job
+            row.goalLines = lines
+            jobRows[id] = row
+        }
+        return items.filter { !folded.contains($0.id) }.map { d in
+            if let row = jobRows[d.id] { return row }
+            if d.isGoalLine, let parent = d.goalParentId, let job = jobs[parent] {
+                var line = d
+                line.goalName = job.description
+                return line
+            }
+            return d
+        }
+    }
+
+    /// What a logged job's notes say about its lines. `notDone` holds only lines that were due with the job.
+    static func note(kind: String, done: [String], notDone: [String]) -> String {
+        let inspection = kind == "inspection"
+        var parts: [String] = []
+        if !done.isEmpty { parts.append((inspection ? "Passed: " : "Done: ") + done.joined(separator: ", ")) }
+        if !notDone.isEmpty { parts.append((inspection ? "Failed (still due): " : "Not done (still due): ") + notDone.joined(separator: ", ")) }
+        return parts.joined(separator: "\n")
+    }
+
+    /// Notes the person wrote, then the checklist, a blank line apart.
+    static func withNote(_ notes: String, _ checklist: String) -> String {
+        [notes.trimmingCharacters(in: .whitespacesAndNewlines), checklist].filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
+
+    /// What a description field suggests for `typed`: names that contain it (those that start with it first), from
+    /// what the car had done lately and then the shared list, without repeats or the name already typed.
+    static func suggestions(recent: [String], catalog: [String], typed: String, limit: Int = 6) -> [String] {
+        var seen = Set<String>()
+        let all = (recent + catalog).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty && seen.insert($0.lowercased()).inserted }
+        let t = typed.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if t.isEmpty { return Array(all.prefix(limit)) }
+        let matches = all.filter { $0.lowercased().contains(t) && $0.lowercased() != t }
+        let starts = matches.filter { $0.lowercased().hasPrefix(t) }
+        let rest = matches.filter { !$0.lowercased().hasPrefix(t) }
+        return Array((starts + rest).prefix(limit))
+    }
+}

@@ -152,18 +152,24 @@ struct VehicleView: View {
                 }
                 .padding(16).frame(maxWidth: .infinity, alignment: .leading).card()
             } else {
+                let rows: [GDue] = v.rows
                 VStack(spacing: 0) {
-                    ForEach(Array(v.due.prefix(5).enumerated()), id: \.element.id) { i, d in
+                    ForEach(Array(rows.prefix(5).enumerated()), id: \.element.id) { i, d in
                         if i > 0 { Divider().overlay(GB.line) }
                         DueItemRow(due: d, vehicle: v, canLog: canLog)
                     }
                 }
                 .card()
-                if v.due.count > 5 {
+                if rows.count > 5 {
                     NavigationLink(value: Route.records(v.id, "reminder")) {
-                        Text("\(v.due.count - 5) more").font(.gbSub).foregroundStyle(GB.text2)
+                        Text("\(rows.count - 5) more").font(.gbSub).foregroundStyle(GB.text2)
                     }
                 }
+            }
+            // Service goals (0.9) are set up on the web page, opened here; logging one is native (EditRecordView's checklist).
+            if canLog && shown("reminder") {
+                Button { presenter.open(.web("/Vehicle/Index?vehicleId=\(v.id)&goal=new")) } label: { Label("Add a goal", systemImage: "checklist") }
+                    .buttonStyle(QuietButtonStyle()).frame(maxWidth: 220)
             }
         }
     }
@@ -288,6 +294,11 @@ struct DueItemRow: View {
                 Pill(text: d.status.label, status: d.status)
                 if d.recurring { Image(systemName: "arrow.triangle.2.circlepath").font(.footnote).foregroundStyle(GB.text3).accessibilityLabel("Repeats") }
                 if d.muted { Image(systemName: "bell.slash").font(.footnote).foregroundStyle(GB.text3).accessibilityLabel("Notifications muted") }
+                if d.isGoalLine && !d.goalName.isEmpty {
+                    Text(d.goalName).font(.barlow(12, .semibold)).foregroundStyle(GB.text2).lineLimit(1)
+                        .padding(.horizontal, 8).padding(.vertical, 2).background(GB.sunken, in: Capsule())
+                        .accessibilityLabel("Part of \(d.goalName)")
+                }
                 Spacer()
                 if canLog {
                     Button {
@@ -302,6 +313,7 @@ struct DueItemRow: View {
                 let target = Due.target(d, unit: v.unit)
                 if !target.isEmpty { Text("· \(target)").font(.gbFootnote).monospacedDigit().foregroundStyle(GB.text3) }
             }
+            if d.isGoalParent { GoalLinesView(job: d, unit: v.unit, canEdit: canLog) { presenter.open(.web("/Vehicle/Index?vehicleId=\(v.id)&goal=\(d.goalId ?? "new")")) } }
             if let p = d.progress { Gauge(progress: p, status: d.status, mark: d.headsUpMark).padding(.top, 2) }
             if let pace = Due.pace(d) { Text(pace.prefix(1).uppercased() + pace.dropFirst()).font(.gbFootnote).foregroundStyle(GB.text3) }
             else if let h = Due.headsUp(d, unit: v.unit) { Text(h).font(.gbFootnote).foregroundStyle(GB.text3) }
@@ -309,6 +321,32 @@ struct DueItemRow: View {
         .padding(.horizontal, 16).padding(.vertical, 14)
         .contentShape(Rectangle())
         .onTapGesture { presenter.push(.record(v.id, "reminder", d.id)) }
+    }
+}
+
+/// A service goal's lines inside its job's row (0.9): those due with it plainly, later ones with when.
+struct GoalLinesView: View {
+    let job: GDue
+    let unit: String
+    let canEdit: Bool
+    let onEdit: () -> Void
+
+    var body: some View {
+        let nested: [GoalLine] = job.goalLines.filter(\.nested)
+        let label: String = nested.isEmpty ? "Goal" : (job.goalKind == "inspection" ? "Points" : "With it")
+        let summary: String = nested.isEmpty
+            ? (job.goalLines.isEmpty ? "No lines yet" : "Its lines are due sooner and shown on their own")
+            : nested.map { $0.dueWith ? $0.due.description : "\($0.due.description) (\(Due.short($0.due, unit: unit)))" }.joined(separator: " · ")
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: "checklist").font(.footnote).foregroundStyle(GB.text3)
+            (Text(label + "  ").font(.barlow(14, .semibold)).foregroundStyle(GB.text2)
+                + Text(summary).font(.gbFootnote).foregroundStyle(nested.isEmpty ? GB.text3 : GB.text))
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            if canEdit {
+                Button("Edit", action: onEdit).font(.barlow(14, .semibold)).foregroundStyle(GB.text2).buttonStyle(.plain)
+            }
+        }
     }
 }
 

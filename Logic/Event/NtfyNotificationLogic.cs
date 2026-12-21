@@ -45,6 +45,7 @@ namespace CarCareTracker.Logic
         private readonly IUserLogic _userLogic;
         private readonly IVehicleLogic _vehicleLogic;
         private readonly IGloveboxHelper _gloveboxHelper;
+        private readonly GoalStore _goals;
         private readonly IReminderHelper _reminderHelper;
         private readonly IHttpClientFactory _httpClientFactory;
         private readonly ILogger<NtfyNotificationLogic> _logger;
@@ -64,6 +65,7 @@ namespace CarCareTracker.Logic
             IUserLogic userLogic,
             IVehicleLogic vehicleLogic,
             IGloveboxHelper gloveboxHelper,
+            GoalStore goals,
             IReminderHelper reminderHelper,
             IHttpClientFactory httpClientFactory,
             ILogger<NtfyNotificationLogic> logger)
@@ -76,6 +78,7 @@ namespace CarCareTracker.Logic
             _userLogic = userLogic;
             _vehicleLogic = vehicleLogic;
             _gloveboxHelper = gloveboxHelper;
+            _goals = goals;
             _reminderHelper = reminderHelper;
             _httpClientFactory = httpClientFactory;
             _logger = logger;
@@ -252,6 +255,7 @@ namespace CarCareTracker.Logic
                 var allVehicles = _vehicleDataAccess.GetVehicles().Where(x => string.IsNullOrWhiteSpace(x.SoldDate)).ToList();
                 var mileageCache = new Dictionary<int, int>();
                 var reminderCache = new Dictionary<int, List<ReminderRecord>>();
+                var paceCache = new Dictionary<int, double>();
                 var liveKeys = new HashSet<string>();
                 foreach (var recipient in recipients)
                 {
@@ -274,12 +278,34 @@ namespace CarCareTracker.Logic
                             mileageCache[vehicle.Id] = currentMileage;
                         }
                         var viewModels = _reminderHelper.GetReminderRecordViewModels(reminders, currentMileage, now);
+                        //Glovebox: a service goal's lines that aren't due any sooner than the job ride along in the job's
+                        //notification instead of sending their own (one alert for a major service, not one per spark plug).
+                        //The same rows as the garage shows, so nothing that comes up sooner is ever folded away; a muted
+                        //job folds nothing, so its lines still alert on their own.
+                        var goalLines = new Dictionary<int, List<string>>();
+                        var foldedIds = new HashSet<int>();
+                        if (_goals.Get(vehicle.Id).Count > 0)
+                        {
+                            if (!paceCache.TryGetValue(vehicle.Id, out var pace))
+                            {
+                                pace = _gloveboxHelper.GetAverageDailyDistance(_vehicleLogic.GetVehicleRecords(vehicle.Id));
+                                paceCache[vehicle.Id] = pace;
+                            }
+                            foreach (var row in _gloveboxHelper.GetDueItems(reminders, currentMileage, pace, recipient.Config, now))
+                            {
+                                if (row.IsGoalParent && row.GoalItems.Count > 0 && !row.MuteNotifications)
+                                {
+                                    goalLines[row.Id] = row.GoalItems.Select(x => x.Description).ToList();
+                                    foldedIds.UnionWith(row.GoalItems.Select(x => x.Id));
+                                }
+                            }
+                        }
                         var pending = new List<(ReminderRecord Reminder, ReminderRecordViewModel ViewModel, NotificationStage Stage)>();
                         foreach (var reminder in reminders)
                         {
                             var key = $"{recipient.Key}|{reminder.Id}";
                             liveKeys.Add(key);
-                            if (reminder.MuteNotifications)
+                            if (reminder.MuteNotifications || foldedIds.Contains(reminder.Id))
                             {
                                 continue;
                             }
@@ -313,7 +339,7 @@ namespace CarCareTracker.Logic
                             continue;
                         }
                         var unit = vehicle.UseHours ? "h" : (recipient.UseMPG ? "mi" : "km");
-                        var result = await SendForVehicleAsync(recipient.Config, vehicle, pending, currentMileage, unit, now);
+                        var result = await SendForVehicleAsync(recipient.Config, vehicle, pending, currentMileage, unit, now, goalLines);
                         if (result)
                         {
                             sent++;
@@ -396,8 +422,10 @@ namespace CarCareTracker.Logic
             }
             return $"{baseUrl.TrimEnd('/')}/Vehicle/Index?vehicleId={vehicleId}&tab=reminder";
         }
-        private async Task<bool> SendForVehicleAsync(NtfyConfig config, Vehicle vehicle, List<(ReminderRecord Reminder, ReminderRecordViewModel ViewModel, NotificationStage Stage)> pending, int currentMileage, string unit, DateTime now)
+        private async Task<bool> SendForVehicleAsync(NtfyConfig config, Vehicle vehicle, List<(ReminderRecord Reminder, ReminderRecordViewModel ViewModel, NotificationStage Stage)> pending, int currentMileage, string unit, DateTime now, IReadOnlyDictionary<int, List<string>>? goalLines = null)
         {
+            goalLines ??= new Dictionary<int, List<string>>();
+            string With(int reminderId) => goalLines.TryGetValue(reminderId, out var lines) && lines.Count > 0 ? string.Join(", ", lines) : string.Empty;
             var vehicleName = GloveboxFormat.VehicleName(vehicle);
             var identifier = StaticHelper.GetVehicleIdentifier(vehicle);
             var vehicleLabel = string.IsNullOrWhiteSpace(identifier) ? vehicleName : $"{vehicleName} ({identifier})";
@@ -423,6 +451,11 @@ namespace CarCareTracker.Logic
                     body.Append($". Odometer is at {GloveboxFormat.Distance(currentMileage, unit)}");
                 }
                 body.Append('.');
+                var with = With(item.Reminder.Id);
+                if (with.Length > 0)
+                {
+                    body.Append($"\nWith it: {with}.");
+                }
             }
             else
             {
@@ -431,7 +464,8 @@ namespace CarCareTracker.Logic
                 foreach (var item in pending.OrderByDescending(x => x.Stage))
                 {
                     var due = ToDueItem(item.Reminder, item.ViewModel, currentMileage, now);
-                    body.AppendLine($"• {item.Reminder.Description}: {LowerFirst(GloveboxFormat.DueHeadline(due, unit))}");
+                    var with = With(item.Reminder.Id);
+                    body.AppendLine($"• {item.Reminder.Description}{(with.Length > 0 ? $" (with {with})" : string.Empty)}: {LowerFirst(GloveboxFormat.DueHeadline(due, unit))}");
                 }
             }
             return await PublishAsync(config, title, body.ToString().Trim(), StagePriority(topStage), new List<string> { StageTag(topStage) }, GetClickUrl(config, vehicle.Id));

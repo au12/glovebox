@@ -32,7 +32,10 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.au12.glovebox.api.GloveboxClient
 import com.au12.glovebox.data.Due
+import com.au12.glovebox.data.GDue
 import com.au12.glovebox.data.GFile
+import com.au12.glovebox.data.Goals
+import com.au12.glovebox.data.today
 import com.au12.glovebox.data.GVehicle
 import com.au12.glovebox.data.Garage
 import com.au12.glovebox.data.MetaField
@@ -163,6 +166,9 @@ fun EditScreen(screen: Screen.Edit, nav: Navigator) {
     val existing = remember(screen) { if (editing) store.cached(screen.vehicleId, screen.kind)?.firstOrNull { it.id == screen.id } else null }
     if (editing && existing == null) { EmptyState("This record isn't on the phone", "Open it from its list first."); return }
     val fuel = fuelUnit(v, meta)
+    // Logging a service goal's job (0.9): its lines, ticked when they're due with it, move on with it.
+    val job: GDue? = remember(data, screen) { if (!editing && screen.reminderId > 0) v.today().rows.firstOrNull { it.id == screen.reminderId && it.isGoalParent } else null }
+    var ticked by rememberSaveable(screen) { mutableStateOf(job?.goalLines?.filter { it.dueWith }?.map { it.due.id } ?: emptyList()) }
 
     // ---- the form's state, kept across rotation
     val values = rememberSaveable(screen, saver = mapSaver()) {
@@ -252,6 +258,12 @@ fun EditScreen(screen: Screen.Edit, nav: Navigator) {
         problem = null
         val record = body()
         val attachments = picked.map { Outbox.Attachment(it.name, it.path) }
+        val alsoDone = job?.goalLines?.filter { it.due.id in ticked && it.due.recurring }?.map { it.due.id } ?: emptyList()
+        if (job != null && job.goalLines.isNotEmpty() && kind.field("notes")?.readOnly == false) {
+            val note = Goals.note(job.goalKind, job.goalLines.filter { it.due.id in ticked }.map { it.due.description },
+                job.goalLines.filter { it.dueWith && it.due.id !in ticked }.map { it.due.description })
+            record.put("notes", Goals.withNote(record.optString("notes"), note))
+        }
         scope.launch {
             val client = GloveboxClient(Settings.get(ctx).current)
             val outcome = withContext(Dispatchers.IO) {
@@ -267,17 +279,17 @@ fun EditScreen(screen: Screen.Edit, nav: Navigator) {
                         attachments.forEach { File(it.path).delete() }
                         "Saved"
                     } else {
-                        val item = Outbox.Item(0, screen.kind, screen.vehicleId, record, null, attachments, screen.reminderId)
+                        val item = Outbox.Item(0, screen.kind, screen.vehicleId, record, null, attachments, screen.reminderId, alsoDone)
                         try {
                             Outbox.send(client, item)
                             "Saved"
                         } catch (e: GloveboxClient.HttpError) {
                             // the server said no: the person can fix it here, so nothing is queued
                             if (e.code in 400..499 && e.code != 408 && e.code != 429) throw e
-                            Outbox.get(ctx).add(screen.kind, screen.vehicleId, record, attachments, screen.reminderId)
+                            Outbox.get(ctx).add(screen.kind, screen.vehicleId, record, attachments, screen.reminderId, alsoDone)
                             "Saved on the phone. It goes to the server when it can be reached."
                         } catch (e: IOException) {
-                            Outbox.get(ctx).add(screen.kind, screen.vehicleId, record, attachments, screen.reminderId)
+                            Outbox.get(ctx).add(screen.kind, screen.vehicleId, record, attachments, screen.reminderId, alsoDone)
                             "Saved on the phone. It goes to the server when it can be reached."
                         }
                     }
@@ -306,7 +318,11 @@ fun EditScreen(screen: Screen.Edit, nav: Navigator) {
         }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding().padding(16.dp, 4.dp, 16.dp, 40.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             if (problem != null) Notice(problem!!, icon = Icons.Outlined.ErrorOutline, tone = com.au12.glovebox.data.DueStatus.OVERDUE)
-            if (screen.reminderId > 0 && !editing) Notice("Saving this also moves the reminder on to its next interval.", icon = Icons.Outlined.Autorenew, tone = com.au12.glovebox.data.DueStatus.INFO)
+            if (job != null && job.goalLines.isNotEmpty()) {
+                GoalChecklist(job, v, ticked) { id, on -> ticked = if (on) (ticked + id).distinct() else ticked - id }
+            } else if (screen.reminderId > 0 && !editing) {
+                Notice("Saving this also moves the reminder on to its next interval.", icon = Icons.Outlined.Autorenew, tone = com.au12.glovebox.data.DueStatus.INFO)
+            }
             for (f in fields) {
                 val error = if (tried) bad(f) else null
                 val name = label(screen.kind, f.name, v, fuel) + if (f.required && f.type != "boolean") "" else if (f.type == "boolean") "" else " (optional)"
@@ -348,6 +364,15 @@ fun EditScreen(screen: Screen.Edit, nav: Navigator) {
                             ),
                             modifier = Modifier.fillMaxWidth(),
                         )
+                        if (f.name == "description" && !editing && screen.kind in SUGGESTING) {
+                            // What this car had done lately, then the shared list of service names (0.9). Free text still works.
+                            val hints = remember(values[f.name], data, v) { Goals.suggestions(v.recentDescriptions, data.serviceNames, values[f.name].orEmpty()) }
+                            if (hints.isNotEmpty()) {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    hints.forEach { h -> SuggestionChip(onClick = { values[f.name] = h }, label = { Text(h, maxLines = 1, overflow = TextOverflow.Ellipsis) }) }
+                                }
+                            }
+                        }
                         if (f.name == "cost" && screen.kind == "fuel") {
                             val total = Numbers.parse(values["cost"].orEmpty())
                             val amount = Numbers.parse(values["fuelConsumed"].orEmpty())
@@ -507,4 +532,39 @@ fun MarkdownEditor(text: String, onChange: (String) -> Unit, label: String, erro
 @Composable
 private fun ToolButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
     IconButton(onClick = onClick, modifier = Modifier.size(40.dp)) { Icon(icon, label, tint = gb.text2, modifier = Modifier.size(20.dp)) }
+}
+
+
+/** The kinds whose description is the name of a job: the fields that suggest names. */
+private val SUGGESTING = setOf("service", "repair", "upgrade", "reminder", "plan")
+
+/**
+ * The lines of a service goal being logged: ticked ones move on with the job; the record's notes say which were
+ * done and which weren't. The web's checklist (glovebox.js gbGoalChecklist), the same words.
+ */
+@Composable
+private fun GoalChecklist(job: GDue, v: GVehicle, ticked: List<Int>, onTick: (Int, Boolean) -> Unit) {
+    val inspection = job.goalKind == "inspection"
+    GbCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp, 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.AutoMirrored.Outlined.FormatListBulleted, null, tint = gb.text2, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(if (inspection) "Inspection points" else "Done with it", style = MaterialTheme.typography.titleSmall)
+            }
+            job.goalLines.forEach { line ->
+                val on = line.due.id in ticked
+                Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(on, { onTick(line.due.id, it) })
+                    Column(Modifier.weight(1f)) {
+                        Text(line.due.description, style = MaterialTheme.typography.bodyLarge)
+                        Text(if (line.due.recurring) Due.short(line.due, v.unit) else "doesn't repeat", style = MaterialTheme.typography.bodySmall, color = gb.text3)
+                    }
+                }
+            }
+            Text(if (inspection) "Tick the points that passed. A point left unticked is noted as failed and stays due until it's fixed."
+                 else "Ticked lines move on to their next interval with the job. Lines left unticked stay due.",
+                style = MaterialTheme.typography.bodySmall, color = gb.text2)
+        }
+    }
 }

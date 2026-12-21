@@ -31,9 +31,9 @@ final class AppModel: ObservableObject {
 
     // MARK: outbox
 
-    func queue(_ kind: String, vehicleId: Int, body: [String: Any], attachments: [OutboxItem.Attachment] = [], reminderId: Int = 0) {
+    func queue(_ kind: String, vehicleId: Int, body: [String: Any], attachments: [OutboxItem.Attachment] = [], reminderId: Int = 0, alsoDone: [Int] = []) {
         let id = max(Date().timeIntervalSince1970, (outbox.map(\.id).max() ?? 0) + 0.001)
-        outbox.append(OutboxItem(id: id, kind: kind, vehicleId: vehicleId, body: body, attachments: attachments, reminderId: reminderId))
+        outbox.append(OutboxItem(id: id, kind: kind, vehicleId: vehicleId, body: body, attachments: attachments, reminderId: reminderId, alsoDone: alsoDone))
         saveOutbox()
     }
 
@@ -45,7 +45,7 @@ final class AppModel: ObservableObject {
 
     private func saveOutbox() { try? OutboxItem.write(outbox).write(to: Files.outbox, options: .atomic) }
 
-    /// Uploads the item's files, then stores the record, then moves its reminder on.
+    /// Uploads the item's files, then stores the record, then moves its reminder (and a goal's lines done with it) on.
     func send(_ item: OutboxItem, _ c: GloveboxClient) async throws {
         var ready = item
         let present = item.attachments.filter { FileManager.default.fileExists(atPath: $0.path) }
@@ -62,17 +62,18 @@ final class AppModel: ObservableObject {
             ready.attachments = []
         }
         try await c.addRecord(vehicleId: ready.vehicleId, kind: ready.kind, body: ready.body)
-        if ready.reminderId > 0 {
+        var moved = Set<Int>()
+        for reminderId in [ready.reminderId] + ready.alsoDone where reminderId > 0 && moved.insert(reminderId).inserted {
             // the record is in; a reminder deleted or changed meanwhile is no reason to keep it waiting
-            try? await c.reminderDone(vehicleId: ready.vehicleId, id: ready.reminderId, date: GarageParser.str(ready.body["date"]),
+            try? await c.reminderDone(vehicleId: ready.vehicleId, id: reminderId, date: GarageParser.str(ready.body["date"]),
                                       odometer: GarageParser.intOrNil(ready.body["odometer"]))
         }
     }
 
     /// Saves a new record: straight to the server when it can be reached, into the outbox when it can't.
     /// Answers what happened, for the person to read; throws when the server refused it (so they can fix it).
-    func add(_ kind: String, vehicleId: Int, body: [String: Any], attachments: [OutboxItem.Attachment], reminderId: Int) async throws -> String {
-        let item = OutboxItem(id: Date().timeIntervalSince1970, kind: kind, vehicleId: vehicleId, body: body, attachments: attachments, reminderId: reminderId)
+    func add(_ kind: String, vehicleId: Int, body: [String: Any], attachments: [OutboxItem.Attachment], reminderId: Int, alsoDone: [Int] = []) async throws -> String {
+        let item = OutboxItem(id: Date().timeIntervalSince1970, kind: kind, vehicleId: vehicleId, body: body, attachments: attachments, reminderId: reminderId, alsoDone: alsoDone)
         do {
             try await send(item, GloveboxClient())
             recordsChanged += 1
@@ -81,7 +82,7 @@ final class AppModel: ObservableObject {
         } catch let e as GloveboxClient.HttpError where (400..<500).contains(e.code) && e.code != 408 && e.code != 429 {
             throw e
         } catch {
-            queue(kind, vehicleId: vehicleId, body: body, attachments: attachments, reminderId: reminderId)
+            queue(kind, vehicleId: vehicleId, body: body, attachments: attachments, reminderId: reminderId, alsoDone: alsoDone)
             return "Saved on the phone. It goes to the server when it can be reached."
         }
     }

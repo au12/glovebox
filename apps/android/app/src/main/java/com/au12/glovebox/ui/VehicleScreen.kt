@@ -3,6 +3,7 @@ package com.au12.glovebox.ui
 import com.au12.glovebox.data.money
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -157,6 +158,7 @@ fun VehicleScreen(vehicleId: Int, nav: Navigator) {
         // ------------------------------------------------------------ coming up
         item(key = "due") {
             Column(Modifier.padding(16.dp, 14.dp, 16.dp, 0.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val rows = v.rows
                 BlockHead("Coming up", if (v.due.isEmpty()) null else if (v.due.size > 6) "All ${v.due.size} reminders" else "All reminders") { nav.push(Screen.Records(v.id, "reminder")) }
                 if (v.due.isEmpty()) {
                     GbCard(Modifier.fillMaxWidth()) {
@@ -174,9 +176,14 @@ fun VehicleScreen(vehicleId: Int, nav: Navigator) {
                         }
                     }
                 } else {
-                    CardList(v.due.take(6)) { d ->
-                        DueItemRow(d, v, canLog = canAdd, onOpen = { nav.push(Screen.Record(v.id, "reminder", d.id)) }, onLog = { log(d) })
+                    CardList(rows.take(6)) { d ->
+                        DueItemRow(d, v, canLog = canAdd, onOpen = { nav.push(Screen.Record(v.id, "reminder", d.id)) }, onLog = { log(d) },
+                            onEditGoal = if (canAdd) ({ nav.push(Screen.Web("/Vehicle/Index?vehicleId=${v.id}&goal=${d.goalId}")) }) else null)
                     }
+                }
+                // Service goals (0.9) are set up on the web page, opened here; logging one is native (EditScreen's checklist).
+                if (canAdd && writable("reminder")) {
+                    QuietButton("Add a goal", icon = Icons.Outlined.Checklist) { nav.push(Screen.Web("/Vehicle/Index?vehicleId=${v.id}&goal=new")) }
                 }
             }
         }
@@ -322,12 +329,17 @@ private fun SectionTile(tile: Tile, modifier: Modifier = Modifier) {
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun DueItemRow(d: GDue, v: GVehicle, canLog: Boolean, onOpen: () -> Unit, onLog: () -> Unit) {
+fun DueItemRow(d: GDue, v: GVehicle, canLog: Boolean, onOpen: () -> Unit, onLog: () -> Unit, onEditGoal: (() -> Unit)? = null) {
     Column(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(16.dp, 14.dp, 16.dp, 14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Pill(d.status.label, d.status)
             if (d.recurring) { Spacer(Modifier.width(8.dp)); Icon(Icons.Outlined.Autorenew, "Repeats", tint = gb.text3, modifier = Modifier.size(17.dp)) }
             if (d.muted) { Spacer(Modifier.width(6.dp)); Icon(Icons.Outlined.NotificationsOff, "Notifications muted", tint = gb.text3, modifier = Modifier.size(17.dp)) }
+            if (d.isGoalLine && d.goalName.isNotBlank()) {
+                Spacer(Modifier.width(8.dp))
+                Text(d.goalName, style = MaterialTheme.typography.labelSmall, color = gb.text2, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false).clip(RoundedCornerShape(50)).background(gb.sunken).padding(horizontal = 8.dp, vertical = 2.dp))
+            }
             Spacer(Modifier.weight(1f))
             if (canLog) {
                 Row(Modifier.clip(RoundedCornerShape(9.dp)).background(gb.sunken).clickable(onClick = onLog).padding(horizontal = 10.dp, vertical = 6.dp),
@@ -351,7 +363,28 @@ fun DueItemRow(d: GDue, v: GVehicle, canLog: Boolean, onOpen: () -> Unit, onLog:
             Due.parseDate(d.dueDate)?.let { MetaBit(Icons.Outlined.Event, Due.shortDate(it)) }
             Due.headsUp(d, v.unit)?.let { MetaBit(Icons.Outlined.NotificationsNone, it, blue = true) }
         }
+        if (d.isGoalParent) GoalLines(d, v, onEditGoal)
         d.progress?.let { Gauge(it.toFloat(), d.status, d.headsUpMark?.toFloat()) }
+    }
+}
+
+/** A service goal's lines inside its job's row (0.9): those due with it plainly, later ones with when. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun GoalLines(d: GDue, v: GVehicle, onEdit: (() -> Unit)?) {
+    val nested = d.goalLines.filter { it.nested }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Icon(Icons.Outlined.Checklist, null, tint = gb.text3, modifier = Modifier.size(16.dp))
+        Text(if (nested.isEmpty()) "Goal" else if (d.goalKind == "inspection") "Points" else "With it", style = MaterialTheme.typography.labelMedium, color = gb.text2)
+        nested.forEach { line ->
+            val text = if (line.dueWith) line.due.description else "${line.due.description} · ${Due.short(line.due, v.unit)}"
+            Text(text, style = MaterialTheme.typography.bodySmall, color = if (line.dueWith) gb.text else gb.text2, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.clip(RoundedCornerShape(7.dp)).background(if (line.dueWith) gb.sunken else androidx.compose.ui.graphics.Color.Transparent)
+                    .then(if (line.dueWith) Modifier else Modifier.border(1.dp, gb.line, RoundedCornerShape(7.dp))).padding(horizontal = 7.dp, vertical = 2.dp))
+        }
+        if (nested.isEmpty()) Text(if (d.goalLines.isEmpty()) "No lines yet" else "Its lines are due sooner and shown on their own", style = MaterialTheme.typography.bodySmall, color = gb.text3)
+        if (onEdit != null) Text("Edit", style = MaterialTheme.typography.labelMedium, color = gb.text2,
+            modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClick = onEdit).padding(horizontal = 4.dp, vertical = 2.dp))
     }
 }
 

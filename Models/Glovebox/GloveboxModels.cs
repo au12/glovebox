@@ -35,6 +35,24 @@ namespace CarCareTracker.Models
         public bool HasOdometer => UserMetric == ReminderMetric.Odometer || UserMetric == ReminderMetric.Both;
         /// <summary>Sort key: lower is sooner.</summary>
         public double SortKey { get; set; }
+
+        // Service goals (Logic/Goals/GoalNesting.cs). All empty for a reminder that isn't part of one.
+        /// <summary>The goal this reminder belongs to, as its main reminder or as one of its lines.</summary>
+        public string? GoalId { get; set; }
+        /// <summary>"service" or "inspection" when part of a goal.</summary>
+        public string GoalKind { get; set; } = string.Empty;
+        /// <summary>For a line: the goal's main reminder. 0 for the main reminder itself.</summary>
+        public int GoalParentId { get; set; }
+        /// <summary>For a line: the main reminder's description, so a line shown on its own can say what it belongs to.</summary>
+        public string GoalName { get; set; } = string.Empty;
+        /// <summary>For a line: due close enough to the main reminder to be done with it (ticked when the job is logged).</summary>
+        public bool DueWithParent { get; set; }
+        /// <summary>For the main reminder: its lines that aren't due any sooner than it, shown inside its row instead of their own.</summary>
+        public List<DueItem> GoalItems { get; set; } = new List<DueItem>();
+        /// <summary>For the main reminder: every line of the goal (nested or not), for the "log it" checklist.</summary>
+        public List<DueItem> GoalLines { get; set; } = new List<DueItem>();
+        public bool IsGoalParent => GoalId != null && GoalParentId == 0;
+        public bool IsGoalLine => GoalId != null && GoalParentId != 0;
     }
 
     public class HistoryItem

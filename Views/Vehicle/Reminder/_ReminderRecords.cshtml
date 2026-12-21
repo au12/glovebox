@@ -156,6 +156,14 @@
                             {
                                 <i class="bi bi-arrow-repeat ms-1 text-body-secondary" title="@translator.Translate(userLanguage, "Recurring")"></i>
                             }
+                            @if (due?.IsGoalParent == true)
+                            {
+                                <span class="gb-goal-tag" title="@translator.Translate(userLanguage, "A service goal: logging it can move its lines on too")"><i class="bi bi-list-check"></i>@translator.Translate(userLanguage, "Goal")</span>
+                            }
+                            else if (due?.IsGoalLine == true)
+                            {
+                                <span class="gb-goal-tag gb-goal-tag--line" title="@translator.Translate(userLanguage, "Part of a service goal")"><i class="bi bi-diagram-2"></i>@due.GoalName</span>
+                            }
                         </td>
                         <td data-label="@translator.Translate(userLanguage, "Due")" class="col-3 flex-grow-1 flex-shrink-1" data-column="metric" data-record-type="cost">
                             @if (due != null)

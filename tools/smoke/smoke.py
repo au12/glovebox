@@ -16,6 +16,8 @@ What it checks:
   - a server that already holds CANary data starts with the switch on (the upgrade path)
   - the phone apps' API: sign-in, sync, and /api/app's typed records, vehicles, summary and uploads,
     for every record kind, including on a server whose language writes decimals with a comma
+  - service goals: starters, nesting, logging a goal, inspections, changing and deleting goals, the
+    service type list and suggestions, and both in the backup
   - the Unraid template's two copies are identical
 
 Needs Python 3.9+ and nothing else. Exit code 0 means every check passed.
@@ -450,6 +452,76 @@ def main():
         check("a reminder that doesn't repeat says so", status == 409 and "repeat" in (reply or {}).get("error", ""), f"{status} {reply}")
         check("a reminder is only reached through its own car", api("POST", f"/api/app/vehicles/{vehicle}/reminders/{fluid.get('id', 0)}/done")[0] == 404)
 
+        print("Service goals and service types (0.9)")
+        goals = f"/api/app/vehicles/{car2}/goals"
+        status, starters = api("GET", f"{goals}/starters")
+        check("the goal starters come in the car's unit", status == 200 and starters.get("unit") == "mi"
+              and [x["key"] for x in starters.get("starters", [])] == ["oil", "brakes", "inspection", "major", "custom"], f"{status} {starters}")
+        api("POST", f"{r2}/service", {"date": day(-150), "odometer": 49000, "description": "Oil change", "cost": 80})
+        status, made_goal = api("POST", goals, {"starter": "oil"})
+        oil = (made_goal or {}).get("goal") or {}
+        oil_lines = {l["name"]: l for l in oil.get("lines", [])}
+        check("a goal made from a starter makes its reminders, first due from the last time the job was logged",
+              status == 201 and oil.get("name") == "Oil change" and oil.get("due", {}).get("dueOdometer") == 54000
+              and set(oil_lines) == {"Oil filter", "Tire rotation", "Engine air filter"}, f"{status} {made_goal}")
+        check("a line on the job's schedule is due with it; one on its own schedule isn't",
+              oil_lines.get("Oil filter", {}).get("dueWithParent") is True and oil_lines.get("Oil filter", {}).get("nested") is True
+              and oil_lines.get("Engine air filter", {}).get("dueWithParent") is False, str(oil_lines)[:400])
+        status, sync = srv.json("GET", "/api/app/sync", headers=app)
+        v2 = next((v for v in (sync or {}).get("vehicles", []) if v["id"] == car2), {})
+        rows = {d["description"]: d for d in v2.get("due", [])}
+        check("the sync keeps every reminder on its own row, marked with its goal (the apps nest them)",
+              rows.get("Oil change", {}).get("goalId") == oil.get("id") and rows.get("Oil change", {}).get("goalParentId") is None
+              and rows.get("Oil filter", {}).get("goalParentId") == oil.get("parentReminderId") and rows.get("Oil filter", {}).get("goalKind") == "service", str(rows)[:400])
+        check("the sync carries the service names and what this car had done lately",
+              "Spark plugs" in (sync or {}).get("serviceNames", []) and "Oil change" in v2.get("recentDescriptions", []), str(v2.get("recentDescriptions")))
+        overview = srv.get(f"/Vehicle/GetVehicleOverview?vehicleId={car2}")[1].decode("utf-8", "replace")
+        check("the overview folds the lines into the job's row", overview.count('class="gb-due-goal"') == 1 and "data-gb-goal=" in overview
+              and overview.count(">Oil filter<") == 1 and "Engine air filter" in overview, str(overview.count("gb-due-goal")))
+        tab = srv.get(f"/Vehicle/GetReminderRecordsByVehicleId?vehicleId={car2}")[1].decode("utf-8", "replace")
+        check("the reminders tab still lists every reminder, marked", tab.count('class="gb-goal-tag') == 4, str(tab.count('class="gb-goal-tag')))
+        status, done = api("POST", f"{goals}/{oil.get('id')}/done", {"cost": 95.5, "notes": "Synthetic", "odometer": 51500, "date": day(0)})
+        record = (done or {}).get("record") or {}
+        check("logging a goal stores one service record that says what was done",
+              status == 201 and record.get("description") == "Oil change" and record.get("cost") == 95.5
+              and record.get("notes") == "Synthetic\n\nDone: Oil filter, Tire rotation", f"{status} {done}")
+        after = {l["name"]: l for l in (done or {}).get("goal", {}).get("lines", [])}
+        check("the job and the lines done with it move on; a line not due stays put",
+              (done or {}).get("goal", {}).get("due", {}).get("dueOdometer") == 56500 and after.get("Oil filter", {}).get("due", {}).get("dueOdometer") == 56500
+              and after.get("Engine air filter", {}).get("due", {}).get("dueOdometer") == oil_lines.get("Engine air filter", {}).get("due", {}).get("dueOdometer")
+              and len((done or {}).get("moved", [])) == 3, str(done)[:500])
+        status, insp = api("POST", goals, {"starter": "inspection"})
+        points = {l["name"]: l["reminderId"] for l in ((insp or {}).get("goal") or {}).get("lines", [])}
+        status, done = api("POST", f"{goals}/{insp['goal']['id']}/done", {"lines": [rid for name, rid in points.items() if name != "Horn"]})
+        check("an inspection notes the point that failed, and that point stays due",
+              status == 201 and "Failed (still due): Horn" in ((done or {}).get("record") or {}).get("notes", "") and points.get("Horn") not in (done or {}).get("moved", []), str(done)[:300])
+        status, reply = api("POST", goals, {"parentReminderId": oil.get("parentReminderId")})
+        check("a reminder can't be in two goals", status == 409, f"{status} {reply}")
+        status, reply = api("POST", goals, {"parentReminderId": figures.get("Wipers", {}).get("id", 0)})
+        check("a reminder that doesn't repeat can't be a goal's job", status == 400 and "repeat" in (reply or {}).get("error", ""), f"{status} {reply}")
+        status, from_existing = api("POST", goals, {"parentReminderId": fluid.get("id", 0), "lines": [{"name": "Brake pads"}]})
+        check("a goal can start from a repeating reminder you already have", status == 201 and from_existing["goal"]["name"] == "Brake fluid"
+              and [l["name"] for l in from_existing["goal"]["lines"]] == ["Brake pads"], f"{status} {from_existing}")
+        keep_id = from_existing["goal"]["lines"][0]["reminderId"]
+        status, changed = api("PUT", f"{goals}/{from_existing['goal']['id']}", {"lines": [], "add": [{"name": "Rotors", "every": {"months": 24}}], "kind": "inspection"})
+        check("a goal's lines can be changed; a line taken out stays a reminder", status == 200 and [l["name"] for l in changed["goal"]["lines"]] == ["Rotors"]
+              and changed["goal"]["kind"] == "inspection" and api("GET", f"{r2}/reminder/{keep_id}")[0] == 200, f"{status} {changed}")
+        status, reply = api("DELETE", f"{goals}/{from_existing['goal']['id']}")
+        check("deleting a goal keeps its reminders", status == 200 and api("GET", f"{r2}/reminder/{fluid.get('id', 0)}")[0] == 200
+              and api("GET", f"{goals}/{from_existing['goal']['id']}")[0] == 404, f"{status} {reply}")
+        check("goals are only reached through their own car", api("GET", f"/api/app/vehicles/{vehicle}/goals/{oil.get('id')}")[0] == 404)
+        check("goals are files under data/goals, not in the database", (data / "goals" / f"vehicle-{car2}.json").exists())
+        status, catalog = api("GET", "/api/app/catalog/services")
+        check("the service type list starts with the built-in names", status == 200 and catalog["items"][0]["name"] == "Oil change" and catalog.get("canManageBuiltIns") is True, f"{status}")
+        status, reply = api("POST", "/api/app/catalog/services", {"name": "  Valve   adjustment "})
+        status2, _ = api("POST", "/api/app/catalog/services", {"name": "valve adjustment"})
+        check("anyone who can edit adds a service type; the same name twice is refused", status == 201 and status2 == 409
+              and any(x["name"] == "Valve adjustment" and x["canRemove"] for x in reply.get("items", [])), f"{status} {status2}")
+        status, hints = api("GET", f"/api/app/vehicles/{car2}/suggestions")
+        check("a car's description fields suggest what it had done, then the list", status == 200 and hints["names"][0] == "Oil change"
+              and "Valve adjustment" in hints["names"] and len(hints["names"]) == len({n.lower() for n in hints["names"]}), str(hints)[:300])
+        check("the list is a file under data/catalog", (data / "catalog" / "services.json").exists())
+
         gone = [kind for kind, rid in made.items() if api("DELETE", f"{records}/{kind}/{rid}")[0] != 200 or api("GET", f"{records}/{kind}/{rid}")[0] != 404]
         check("every kind can be deleted", not gone, str(gone))
 
@@ -463,10 +535,13 @@ def main():
         backup = data / str(name).lstrip("/") if name else None
         inside = zipfile.ZipFile(backup).namelist() if backup and backup.exists() else []
         check("a backup includes CANary's files", f"canary/v{vehicle}/trips/{trip}.cnl.gz" in inside and "canary/server.json" in inside, f"{name}: {len(inside)} entries")
+        check("a backup includes service goals and the service type list", f"goals/vehicle-{car2}.json" in inside and "catalog/services.json" in inside)
         shutil.rmtree(data / "canary")
         srv.request("POST", "/Canary/SetEnabled", form={"enabled": "false"})
         status, ok = srv.json("POST", "/Files/RestoreBackup", form={"fileName": name})
         check("a restore brings them back, switch included", ok is True and (trips / f"{trip}.json").exists() and srv.get("/api/canary/hello")[0] == 200, f"{status} {ok}")
+        check("a restore brings the goals back with their database", (data / "goals" / f"vehicle-{car2}.json").exists()
+              and srv.json("GET", f"/api/app/vehicles/{car2}/goals")[1].get("goals", [{}])[0].get("name") == "Oil change")
 
         print("Switched off again")
         srv.request("POST", "/Canary/SetEnabled", form={"enabled": "false"})
