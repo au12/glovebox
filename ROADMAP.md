@@ -2,12 +2,9 @@
 
 Where Glovebox is headed. Nothing here has a date. The device side has its own roadmap in the [CANary repository](https://github.com/au12/CANary/blob/main/ROADMAP.md).
 
-## Built, not released yet
-
-- With CANary from its first real drives (a 2018 Tiguan): checks don't judge a reading that never changes ("Not judged" names it); filler codes (U3FFF) and impossible start dates (2110) from older firmware are ignored, the start sent with the upload used instead; self-test limits judged by the result's scaling, worded "at most" / "at least" / "no limit set"; fill-ups offered with the amount the engine counted since the fill-up before; the pre-ignition check's guide; the Android app's engine brought up to date.
-
 ## Shipped
 
+- **0.9.1** With CANary 0.5.0, from its first real drives (a 2018 Tiguan): checks don't judge a reading that never changes ("Not judged" names it); filler codes (U3FFF) and impossible start dates (2110) from older firmware are ignored, the start sent with the upload used instead; self-test limits judged by the result's scaling, worded "at most" / "at least" / "no limit set"; fill-ups offered with the amount the engine counted since the fill-up before; the pre-ignition check's guide; the Android app's engine brought up to date.
 - **0.9.0** Service goals: reminders grouped into one repeating job with starters (oil change, brake check, state inspection, major service), lines folded into their job's row and its ntfy notification, a checklist when it's logged, failed inspection points left due, the same on both phones and offline. Service types: description fields that suggest what the car had done lately and a shared list of names, managed in Settings. From @dambry's pull request #14.
 - **0.8.1** The apps show the odometer CANary writes to the car, and say a car with CANary needs no OBD dongle; the Android Drive tab works for a CANary car; plainer wording throughout both apps.
 - **0.8.0** An admin page that does it all: people added with a password and their cars, or invited by link; phones linked with a QR code, for yourself or someone else; every phone, CANary device and key with when it was last used; CANary devices with when they last checked in; sign-in, who can join, and the server address phones use; a list of anything that needs doing. CANary setup on the phone that switches CANary on for the owner, picks the car by VIN, and only finishes once Glovebox has heard from the device; CANary keys that replace themselves cleanly. The owner account can set CANary up from the phone (0.7.1 refused it).

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.9.1 — 2026-12-21
 
 What a real car's first thirteen drives (a 2018 Tiguan on CANary 0.3 and 0.4) showed, fixed on the
 server and in the apps. Pairs with CANary 0.5.0, which fixes the device side.
