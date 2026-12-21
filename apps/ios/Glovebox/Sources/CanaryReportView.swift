@@ -37,6 +37,7 @@ struct CanaryReportView: View {
         let codes = GarageParser.list(r["codes"])
         let device = r["device"] as? [String: Any]
         let tests = GarageParser.list(r["selfTests"])
+        let watched = GarageParser.list(r["watched"])
         VStack(alignment: .leading, spacing: 2) {
             Text("Week of \(GarageParser.str(r["week"]))").font(.headline)
             Text("\(GarageParser.int(stats["drives"])) drives · \(GarageParser.str(stats["distance"])) · \(GarageParser.str(stats["duration"]))")
@@ -83,6 +84,16 @@ struct CanaryReportView: View {
             let failed = tests.filter { !GarageParser.bool($0["passed"]) }.count
             Text(failed == 0 ? "The car's own tests: all \(tests.count) passed" : "The car's own tests: \(failed) of \(tests.count) failed")
                 .font(.subheadline).foregroundStyle(failed == 0 ? Color.secondary : Color.red)
+        }
+        if !watched.isEmpty {
+            Text("Watched").font(.headline).padding(.top, 6)
+            Text("Followed week by week, without a verdict").font(.footnote).foregroundStyle(.secondary)
+            ForEach(Array(watched.enumerated()), id: \.offset) { _, w in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(GarageParser.str(w["title"])).font(.body.weight(.medium))
+                    Text(GarageParser.str(w["sentence"])).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
         }
         if let device {
             Text("\(GarageParser.str(device["name"])) · firmware \(GarageParser.str(device["firmware"])) · last seen \(GarageParser.str(device["seen"]).replacingOccurrences(of: "T", with: " "))")

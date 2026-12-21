@@ -39,7 +39,7 @@ void cn_json_findings(cn_engine *e, cn_jw *w)
     cn_jw_arr(w);
     for (int i = 0; p && i < p->nmonitors; i++) {
         cn_monitor *m = &p->monitors[i];
-        if (!m->enabled || m->status == CN_SEV_NODATA) continue;
+        if (!m->enabled || m->status == CN_SEV_NODATA || m->watch) continue;
         char text[200];
         cn_monitor_text(m, text, sizeof(text));
         cn_jw_obj(w);
@@ -66,11 +66,11 @@ void cn_json_service(cn_engine *e, cn_jw *w)
     for (int i = 0; p && i < p->nsignals; i++) {
         const cn_signal *s = &p->signals[i];
         /* the last value read stands after the drive ends; the counters change slowly */
-        if (!s->service[0] || (!s->valid && !s->n) || isnan(s->value)) continue;
+        if (!s->service[0] || s->service_measures == 3 || (!s->valid && !s->n) || isnan(s->value)) continue;
         bool first = true;
         for (int j = 0; j < i; j++) {
             const cn_signal *t = &p->signals[j];
-            if ((t->valid || t->n) && !isnan(t->value) && !strcmp(t->service, s->service)) first = false;
+            if ((t->valid || t->n) && !isnan(t->value) && t->service_measures != 3 && !strcmp(t->service, s->service)) first = false;
         }
         if (!first) continue;
         cn_jw_obj(w);
@@ -78,7 +78,7 @@ void cn_json_service(cn_engine *e, cn_jw *w)
         cn_jw_kstr(w, "name", s->service_name);
         for (int j = i; j < p->nsignals; j++) {
             const cn_signal *t = &p->signals[j];
-            if ((!t->valid && !t->n) || isnan(t->value) || strcmp(t->service, s->service) != 0) continue;
+            if ((!t->valid && !t->n) || isnan(t->value) || t->service_measures == 3 || strcmp(t->service, s->service) != 0) continue;
             cn_jw_knum(w, t->service_measures == 2 ? "days" : "km", t->value, 0);
         }
         cn_jw_end_obj(w);
@@ -168,13 +168,24 @@ static char *summary_json(cn_engine *e, const cn_trip_info *ti, const char *reas
  * uploaded, never cleaned up), so it is removed from the card instead of filling it slowly. */
 static void forget_trip(cn_engine *e, const cn_trip_info *ti)
 {
-    static const char *const exts[] = {"cnl", "json"};
-    for (int k = 0; k < 2; k++) {
+    static const char *const exts[] = {"cnl", "json", "cnz", "cns"};
+    for (int k = 0; k < 4; k++) {
         char *path = cn_trip_path(e, ti->id, exts[k]);
         if (path) remove(path);
         free(path);
     }
     if (!ti->uploaded_at && !ti->raw_deleted) cn_log(e, 'w', "Too many trips on the card: removed %s before it was uploaded", ti->id);
+}
+
+/* A drive's recording, and its packed copy for upload if there is one. */
+static void remove_raw(cn_engine *e, const char *id)
+{
+    static const char *const exts[] = {"cnl", "cnz", "cns"};
+    for (int k = 0; k < 3; k++) {
+        char *path = cn_trip_path(e, id, exts[k]);
+        if (path) remove(path);
+        free(path);
+    }
 }
 
 static void cache_insert(cn_engine *e, const cn_trip_info *ti)
@@ -345,6 +356,7 @@ static void trip_end_locked(cn_engine *e, const char *reason)
     int64_t now = e->pf.mono_ms(e->pf.ctx);
     double dur = (now - t->start_mono) / 1000.0;
     if (p) cn_monitors_evaluate(p, dur);
+    cn_frozen_note(e); /* a reading that never moved, drive after drive, is not a sensor this car has */
 
     cn_trip_info ti;
     memset(&ti, 0, sizeof(ti));
@@ -640,11 +652,7 @@ void cn_trips_retention(cn_engine *e)
         cn_trip_info *ti = &e->trips[i];
         if (ti->raw_deleted || ti->uploaded_at <= 1) continue;
         if (wall - ti->uploaded_at < keep_s) continue;
-        char *path = cn_trip_path(e, ti->id, "cnl");
-        if (path) {
-            remove(path);
-            free(path);
-        }
+        remove_raw(e, ti->id);
         ti->raw_deleted = true;
         patch_sidecar(e, ti);
         removed++;
@@ -658,11 +666,7 @@ void cn_trips_retention(cn_engine *e)
                 if (ti->raw_deleted || (pass == 0 && !ti->uploaded_at)) continue;
                 if (e->trip.active && !strcmp(ti->id, e->trip.id)) continue;
                 if (!strcmp(ti->id, e->sync.uploading)) continue; /* being sent right now */
-                char *path = cn_trip_path(e, ti->id, "cnl");
-                if (path) {
-                    remove(path);
-                    free(path);
-                }
+                remove_raw(e, ti->id);
                 ti->raw_deleted = true;
                 patch_sidecar(e, ti);
                 freeb += ti->bytes;

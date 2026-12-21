@@ -325,6 +325,13 @@ namespace CarCareTracker.Canary
                     N = acc.N
                 };
             }
+            foreach (var def in profile?.Signals.Where(s => s.ServiceSince != null) ?? Enumerable.Empty<CanarySignalDef>())
+            {
+                if (trip.Signals.TryGetValue(def.Id, out var count))
+                {
+                    trip.ServiceCounts.Add(new CanaryServiceCount { Item = def.ServiceSince!, Name = def.ServiceName ?? def.ServiceSince!, First = count.First, Min = count.Min, Last = count.Last });
+                }
+            }
             if (odoIndex >= 0 && stats[odoIndex] is { N: > 0 } odo)
             {
                 trip.OdoStartKm = odo.First;

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Collections.Concurrent;
 using System.IO.Compression;
 using System.Text;
@@ -122,6 +123,8 @@ namespace CarCareTracker.Canary
         private string VehicleDir(int vehicleId) => Path.Combine(_root, $"v{vehicleId}");
         private string TripsDir(int vehicleId) => Path.Combine(VehicleDir(vehicleId), "trips");
         private string PartPath(int vehicleId, string tripId) => Path.Combine(TripsDir(vehicleId), tripId + ".cnl.part");
+        /// <summary>A packed upload in progress (CANary 0.6): kept apart from an unpacked one of the same drive.</summary>
+        private string PackedPartPath(int vehicleId, string tripId) => Path.Combine(TripsDir(vehicleId), tripId + ".cnz.part");
         private string RawPath(int vehicleId, string tripId) => Path.Combine(TripsDir(vehicleId), tripId + ".cnl.gz");
         private string SummaryPath(int vehicleId, string tripId) => Path.Combine(TripsDir(vehicleId), tripId + ".json");
         private string ProfilePath(string hash) => Path.Combine(_root, "profiles", hash + ".json");
@@ -253,7 +256,7 @@ namespace CarCareTracker.Canary
         /* ───── uploads ───── */
 
         /// <summary>Bytes of a trip's raw log the server already holds, and whether that is all of it.</summary>
-        public (long Received, bool Complete) UploadStatus(int vehicleId, string tripId)
+        public (long Received, bool Complete) UploadStatus(int vehicleId, string tripId, bool packed = false)
         {
             lock (LockFor(vehicleId))
             {
@@ -262,7 +265,7 @@ namespace CarCareTracker.Canary
                 {
                     return (done.RawSize, true);
                 }
-                var part = new FileInfo(PartPath(vehicleId, tripId));
+                var part = new FileInfo(packed ? PackedPartPath(vehicleId, tripId) : PartPath(vehicleId, tripId));
                 return (part.Exists ? part.Length : 0, false);
             }
         }
@@ -272,6 +275,8 @@ namespace CarCareTracker.Canary
             public long Received;
             public bool Complete;
             public string? Error;
+            /// <summary>A packed drive that did not unpack to the recording the device described (answered 422).</summary>
+            public bool Unpacked422;
             /// <summary>Set when this chunk finished a trip.</summary>
             public CanaryTrip? Trip;
         }
@@ -280,7 +285,8 @@ namespace CarCareTracker.Canary
         /// Appends one chunk of a raw log. Uploads resume: a chunk is only accepted at the offset the
         /// server has reached, and its checksum must match. The last chunk triggers the analysis.
         /// </summary>
-        public ChunkResult AppendChunk(int vehicleId, string tripId, long offset, long total, uint crc, byte[] body, long startIfUnknown)
+        public ChunkResult AppendChunk(int vehicleId, string tripId, long offset, long total, uint crc, byte[] body, long startIfUnknown,
+            bool packed = false, long rawSize = 0, uint rawCrc = 0)
         {
             lock (LockFor(vehicleId))
             {
@@ -293,12 +299,12 @@ namespace CarCareTracker.Canary
                 {
                     return new ChunkResult { Error = "bad chunk" };
                 }
-                if (total > MaxTripBytes)
+                if (total > MaxTripBytes || (packed && (rawSize <= 0 || rawSize > MaxTripBytes)))
                 {
                     return new ChunkResult { Error = "drive too large" };
                 }
                 Directory.CreateDirectory(TripsDir(vehicleId));
-                string part = PartPath(vehicleId, tripId);
+                string part = packed ? PackedPartPath(vehicleId, tripId) : PartPath(vehicleId, tripId);
                 long have = File.Exists(part) ? new FileInfo(part).Length : 0;
                 if (offset != have || offset + body.Length > total)
                 {
@@ -318,6 +324,16 @@ namespace CarCareTracker.Canary
                 if (have < total)
                 {
                     return new ChunkResult { Received = have };
+                }
+                if (packed && !Unpack(part, PartPath(vehicleId, tripId), rawSize, rawCrc))
+                {
+                    File.Delete(part);
+                    File.Delete(PartPath(vehicleId, tripId));
+                    return new ChunkResult { Received = 0, Error = "the packed drive did not unpack to the recording", Unpacked422 = true };
+                }
+                if (packed)
+                {
+                    File.Delete(part);
                 }
                 var trip = Complete(vehicleId, tripId, startIfUnknown);
                 return new ChunkResult { Received = have, Complete = true, Trip = trip };
@@ -627,14 +643,93 @@ namespace CarCareTracker.Canary
         }
 
         /// <summary>CRC-32 as in zip and gzip: what the device sends with every chunk.</summary>
-        public static uint Crc32(ReadOnlySpan<byte> data)
+        public static uint Crc32(ReadOnlySpan<byte> data) => Crc32Update(0xFFFFFFFFu, data) ^ 0xFFFFFFFFu;
+
+        private static uint Crc32Update(uint c, ReadOnlySpan<byte> data)
         {
-            uint c = 0xFFFFFFFFu;
             foreach (byte b in data)
             {
                 c = CrcTable[(c ^ b) & 0xFF] ^ (c >> 8);
             }
-            return c ^ 0xFFFFFFFFu;
+            return c;
+        }
+
+        /// <summary>
+        /// A packed drive (CANary 0.6, "enc=cnz"): gzip members, one after another, of the recording with each
+        /// data line's time written as the step from the data line before. Adds the steps back up and writes the
+        /// recording to <paramref name="rawPath"/>; true only when it has the size and CRC-32 the device sent.
+        /// </summary>
+        public static bool Unpack(string packedPath, string rawPath, long rawSize, uint rawCrc)
+        {
+            try
+            {
+                using var input = new GZipStream(File.OpenRead(packedPath), CompressionMode.Decompress);
+                using var output = new FileStream(rawPath, FileMode.Create, FileAccess.Write, FileShare.None);
+                var line = new MemoryStream();
+                long prev = 0, size = 0;
+                uint crc = 0xFFFFFFFFu;
+                var buffer = new byte[64 * 1024];
+                void Put(ReadOnlySpan<byte> bytes)
+                {
+                    size += bytes.Length;
+                    if (size > rawSize)
+                    {
+                        throw new InvalidDataException("longer than the recording");
+                    }
+                    crc = Crc32Update(crc, bytes);
+                    output.Write(bytes);
+                }
+                void EndLine(bool newline)
+                {
+                    var b = line.GetBuffer().AsSpan(0, (int)line.Length);
+                    int sp1 = b.IndexOf((byte)' '), sp2 = sp1 < 0 ? -1 : b[(sp1 + 1)..].IndexOf((byte)' ');
+                    bool data = b.Length > 0 && (b[0] == (byte)'-' || (b[0] >= (byte)'0' && b[0] <= (byte)'9')) && sp1 > 0 && sp2 >= 0
+                        && b[(sp1 + 2 + sp2)..].IndexOf((byte)' ') < 0;
+                    if (data && long.TryParse(System.Text.Encoding.ASCII.GetString(b[..sp1]), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long step))
+                    {
+                        prev += step;
+                        Put(System.Text.Encoding.ASCII.GetBytes(prev.ToString(CultureInfo.InvariantCulture)));
+                        Put(b[sp1..]);
+                    }
+                    else
+                    {
+                        Put(b);
+                    }
+                    if (newline)
+                    {
+                        Put("\n"u8);
+                    }
+                    line.SetLength(0);
+                }
+                int n;
+                while ((n = input.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    int start = 0;
+                    for (int i = 0; i < n; i++)
+                    {
+                        if (buffer[i] == (byte)'\n')
+                        {
+                            line.Write(buffer, start, i - start);
+                            EndLine(true);
+                            start = i + 1;
+                        }
+                    }
+                    line.Write(buffer, start, n - start);
+                    if (line.Length > 1024 * 1024)
+                    {
+                        return false; /* no line of a recording is anywhere near this long */
+                    }
+                }
+                if (line.Length > 0)
+                {
+                    EndLine(false); /* a last line cut short keeps its missing newline */
+                }
+                return size == rawSize && (crc ^ 0xFFFFFFFFu) == rawCrc;
+            }
+            catch (Exception ex) when (ex is InvalidDataException or IOException)
+            {
+                return false;
+            }
         }
     }
 }

@@ -284,6 +284,7 @@ typedef struct {
     uint16_t code; /* PID, DID or CN_DEV_* */
     uint16_t bit;
     bool sign, lsb;
+    bool full;     /* "full": every raw value is a reading, all bits set too (a duty that can reach 100 %) */
     double mul, div, add;
     cn_expr *calc;
     int16_t req; /* index into requests, -1 for device/calc */
@@ -304,7 +305,7 @@ typedef struct {
     bool extended; /* "tier": "extended": recorded and shown, used by no check */
     char service[12];      /* "service": {"item": ...}: a service counter of the car's own, e.g. "oil" */
     char service_name[32];
-    uint8_t service_measures; /* 1 distance left (km), 2 days left */
+    uint8_t service_measures; /* 1 distance left (km), 2 days left, 3 counts up since the service (a reset drops it to 0) */
     bool verified;            /* the profile names cars this reading was confirmed on */
     bool moves;               /* "moves": true: a live measurement that cannot sit on one exact value for a whole
                                  drive; a check measuring it waits until it has changed (see cn_monitors_tick) */
@@ -328,6 +329,7 @@ typedef struct {
        different one has been seen since. Reset with the checks at the start of each drive. */
     bool mv_has, mv_moved;
     double mv_first;
+    float mv_run_s; /* seconds this drive it had a value: enough of them without a change and it is frozen */
 } cn_signal;
 
 typedef struct {
@@ -340,6 +342,7 @@ typedef struct {
     int64_t last_ok_ms;
     uint32_t ok_count, err_count;
     int16_t last_err;
+    uint8_t frozen; /* drives in a row its "moves" reading answered one exact figure; at 3 it is taken as not reported */
 } cn_request;
 
 typedef struct {
@@ -369,6 +372,7 @@ typedef struct {
     cn_expr *when, *value;
     cn_mon_text says[2]; /* [0] the default and the "too high" side; [1] the "too low" side of a two-sided check */
     bool two_sided;      /* the profile gave a "low" set */
+    bool watch;          /* "watch": a figure followed drive by drive, never judged and not counted among the checks */
     char *ok_text;
     char *needs; /* the driving this check waits for, completing "needs N of ..." */
     bool enabled;
@@ -535,6 +539,8 @@ typedef struct {
     char server_profile_hash[12];
     int64_t last_activity_ms; /* last request finished: lets a watchdog tell a long upload from a hung one */
     int failures;             /* syncs failed in a row, for backing off */
+    bool server_packs;        /* the server takes packed drives ("packed_uploads" in its check-in reply) */
+    bool pack_refused;        /* a packed drive did not unpack there: send them as they are until restart */
 } cn_sync;
 
 /* ───────────────────────────── the car's own self-tests (OBD-II service 06) ───────────────────────────── */
@@ -676,6 +682,7 @@ typedef struct cn_engine {
     int ndtc_tmp;
     uint32_t pick_count, boot_count, extra_tick;
     bool has_vbat, wake_request, support_dirty, heartbeat_logged;
+    bool frozen_dirty; /* the frozen-reading counts changed and are saved with the support file */
     int mil_sig, detect_fails;
     int64_t last_derived_ms, last_eval_ms, last_retention_ms, last_state_save_ms, last_can_open_ms, last_hist_ms;
     char state_profile[40]; /* profile used last time, so the right one loads before the VIN is read */
@@ -760,6 +767,13 @@ void cn_trips_redate(cn_engine *e, int64_t rel_before, int64_t wall_now);
 /* Sets the clock from a source that knows the real time (server, phone, browser, network time) and dates
    any drives recorded before it. Returns true when the clock changed. */
 bool cn_engine_set_clock(cn_engine *e, int64_t unix_s, const char *source);
+/* At the end of a drive: counts, per "moves" reading, the drives in a row it never changed, and drops
+ * its identifier as not reported by this car after three (engine lock held). */
+void cn_frozen_note(cn_engine *e);
+/* Packs a drive's recording for upload (pack.c): data-line times as steps, deflated as gzip members.
+ * Gives the recording's own CRC-32 and size, which the server checks after unpacking. False when the
+ * memory is not there or the recording has a line the format does not know; send it as it is then. */
+bool cn_pack_recording(const char *src, const char *dst, uint32_t *raw_crc, long *raw_size, void (*tick)(void *), void *ctx);
 
 /* ───────────────────────────── HTTP API ───────────────────────────── */
 

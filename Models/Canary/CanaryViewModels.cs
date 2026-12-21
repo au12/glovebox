@@ -72,6 +72,8 @@ namespace CarCareTracker.Models
         public DateTime When { get; set; }
         public bool HasRaw { get; set; }
         public bool CanEdit { get; set; }
+        /// <summary>A service reset on the dash that this drive shows (the counter since the service back to near 0).</summary>
+        public List<CanaryServiceReset> ServiceResets { get; set; } = new();
         public bool TimeKnown => Trip.Start > 0;
     }
 }

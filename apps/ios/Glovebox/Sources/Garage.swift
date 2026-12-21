@@ -192,6 +192,12 @@ struct GCanaryDevice {
 /// A safety recall for the model and year (NHTSA), from Glovebox's last check.
 struct GRecall: Identifiable { let campaign: String; let component: String; let summary: String; let remedy: String; let date: String; let parkIt: Bool; var id: String { campaign } }
 
+/// A service reset on the dash that CANary saw (Volkswagen's oil wear counter back to 0), with no service record yet.
+struct GServiceReset: Identifiable {
+    let tripId: String; let date: String; let odometer: Int?; let item: String; let name: String; let description: String
+    var id: String { tripId + item }
+}
+
 /// A fill-up CANary noticed that has no fuel record yet.
 struct GFillUp: Identifiable {
     let tripId: String; let date: String; let odometer: Int?; let from: Int; let to: Int
@@ -217,6 +223,7 @@ struct GVehicle: Identifiable {
     let notes: [GNote]
     let documents: [GDocument]
     var fillUps: [GFillUp] = []
+    var serviceResets: [GServiceReset] = []
     var recalls: [GRecall] = []
     var identifier = ""
     var tags: [String] = []
@@ -310,6 +317,10 @@ enum GarageParser {
                 GFillUp(tripId: str(f["tripId"]), date: str(f["date"]), odometer: intOrNil(f["odometer"]), from: int(f["from"]), to: int(f["to"]),
                         estFuel: dbl(f["estFuel"]).flatMap { $0 > 0 && $0 < 1000 ? $0 : nil }, estFuelUnit: str(f["estFuelUnit"]))
             }.filter { fillIds.insert($0.id).inserted },
+            serviceResets: list(o["serviceResets"]).map { r in
+                GServiceReset(tripId: str(r["tripId"]), date: str(r["date"]), odometer: intOrNil(r["odometer"]), item: str(r["item"]),
+                              name: str(r["name"]), description: str(r["description"]))
+            },
             recalls: list(o["recalls"]).map { r in
                 GRecall(campaign: str(r["campaign"]), component: str(r["component"]), summary: str(r["summary"]), remedy: str(r["remedy"]),
                         date: str(r["date"]), parkIt: bool(r["parkIt"]))

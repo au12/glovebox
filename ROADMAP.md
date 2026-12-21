@@ -2,6 +2,10 @@
 
 Where Glovebox is headed. Nothing here has a date. The device side has its own roadmap in the [CANary repository](https://github.com/au12/CANary/blob/main/ROADMAP.md).
 
+## Built, not released yet
+
+- With CANary 0.6: the oil service reset on the dash noticed and offered as a service record in both apps; packed drive uploads (about a sixth of the bytes); watched figures with their trends (misfires per cylinder, fuel in the oil, battery resistance, oil wear); checks on oil level, battery charge and fuel pump effort.
+
 ## Shipped
 
 - **0.9.1** With CANary 0.5.0, from its first real drives (a 2018 Tiguan): checks don't judge a reading that never changes ("Not judged" names it); filler codes (U3FFF) and impossible start dates (2110) from older firmware are ignored, the start sent with the upload used instead; self-test limits judged by the result's scaling, worded "at most" / "at least" / "no limit set"; fill-ups offered with the amount the engine counted since the fill-up before; the pre-ignition check's guide; the Android app's engine brought up to date.

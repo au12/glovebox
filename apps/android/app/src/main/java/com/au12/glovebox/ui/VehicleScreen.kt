@@ -152,6 +152,11 @@ fun VehicleScreen(vehicleId: Int, nav: Navigator) {
                 v.fillUps.forEach { f -> FillUpCard(f, v) { add("fuel", fillUpPrefill(f, v)) } }
             }
         }
+        if (canAdd && v.serviceResets.isNotEmpty()) item(key = "serviceresets") {
+            Column(Modifier.padding(16.dp, 10.dp, 16.dp, 0.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                v.serviceResets.forEach { r -> ServiceResetCard(r, v) { add("service", serviceResetPrefill(r, v)) } }
+            }
+        }
         if (v.recalls.isNotEmpty()) item(key = "recalls") {
             Column(Modifier.padding(16.dp, 10.dp, 16.dp, 0.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { v.recalls.forEach { RecallCard(it) } }
         }
@@ -285,6 +290,13 @@ fun VehicleScreen(vehicleId: Int, nav: Navigator) {
             }
         }
     }
+}
+
+private fun serviceResetPrefill(r: com.au12.glovebox.data.GServiceReset, v: GVehicle): JSONObject = JSONObject().apply {
+    if (Due.parseDate(r.date) != null) put("date", r.date)
+    put("odometer", r.odometer ?: v.odometer)
+    put("description", r.description)
+    put("notes", "${r.name} reset on the dash, noticed by CANary")
 }
 
 private fun fillUpPrefill(f: GFillUp, v: GVehicle): JSONObject = JSONObject().apply {
@@ -431,6 +443,22 @@ private fun FillUpCard(f: GFillUp, v: GVehicle, onAdd: () -> Unit) {
                 Text("Filled up on ${Due.shortDate(f.date)}?", style = MaterialTheme.typography.titleSmall)
                 Text("CANary saw the tank go from ${f.from} % to ${f.to} %${f.odometer?.let { " at ${Due.distance(it, v.unit)}" } ?: ""}" +
                     (f.estFuel?.let { ", about $it ${f.estFuelUnit}" } ?: "") + ". No fuel record yet.",
+                    style = MaterialTheme.typography.bodySmall, color = gb.text2)
+            }
+            TextButton(onClick = onAdd) { Text("Add") }
+        }
+    }
+}
+
+@Composable
+private fun ServiceResetCard(r: com.au12.glovebox.data.GServiceReset, v: GVehicle, onAdd: () -> Unit) {
+    GbCard(Modifier.fillMaxWidth(), color = gb.blueSoft) {
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.Build, null, tint = gb.blueText, modifier = Modifier.size(24.dp))
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("${r.description} on ${Due.shortDate(r.date)}?", style = MaterialTheme.typography.titleSmall)
+                Text("The ${r.name.lowercase()} was reset on the dash${r.odometer?.let { " at ${Due.distance(it, v.unit)}" } ?: ""}. No service record yet.",
                     style = MaterialTheme.typography.bodySmall, color = gb.text2)
             }
             TextButton(onClick = onAdd) { Text("Add") }

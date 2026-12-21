@@ -133,11 +133,13 @@ namespace CarCareTracker.Canary
         public string Headline { get; set; } = string.Empty;
         public string Summary { get; set; } = string.Empty;
 
-        public IEnumerable<CanaryWeekCheck> Findings => Checks.Where(x => x.Status.IsFinding() && !x.Muted).OrderByDescending(x => x.Status);
-        public IEnumerable<CanaryWeekCheck> Passed => Checks.Where(x => x.Status == CanarySeverity.Ok);
-        public IEnumerable<CanaryWeekCheck> Waiting => Checks.Where(x => x.Status == CanarySeverity.NoData);
-        public IEnumerable<CanaryWeekCheck> Unavailable => Checks.Where(x => x.Status == CanarySeverity.Unavailable);
-        public IEnumerable<CanaryWeekCheck> MutedFindings => Checks.Where(x => x.Status.IsFinding() && x.Muted);
+        public IEnumerable<CanaryWeekCheck> Findings => Checks.Where(x => !x.Check.Watch && x.Status.IsFinding() && !x.Muted).OrderByDescending(x => x.Status);
+        public IEnumerable<CanaryWeekCheck> Passed => Checks.Where(x => !x.Check.Watch && x.Status == CanarySeverity.Ok);
+        public IEnumerable<CanaryWeekCheck> Waiting => Checks.Where(x => !x.Check.Watch && x.Status == CanarySeverity.NoData);
+        public IEnumerable<CanaryWeekCheck> Unavailable => Checks.Where(x => !x.Check.Watch && x.Status == CanarySeverity.Unavailable);
+        public IEnumerable<CanaryWeekCheck> MutedFindings => Checks.Where(x => !x.Check.Watch && x.Status.IsFinding() && x.Muted);
+        /// <summary>Figures followed without a verdict that have a value this week.</summary>
+        public IEnumerable<CanaryWeekCheck> Watched => Checks.Where(x => x.Check.Watch && x.Value != null);
         /// <summary>What is different from the last week that had a verdict.</summary>
         public IEnumerable<CanaryWeekCheck> Changed => Checks.Where(x => !x.Muted && x.Change is "new" or "worse" or "better" or "cleared");
     }
@@ -310,6 +312,13 @@ namespace CarCareTracker.Canary
             if (check.PerTrip)
             {
                 var verdicts = mine.Where(x => (x.Status == CanarySeverity.Ok || x.Status.IsFinding()) && x.Value != null).ToList();
+                if (verdicts.Count > 0 && check.Watch && check.Stat == "delta")
+                {
+                    /* a watched count ("misfires the engine counted") adds up over the week */
+                    result.Status = CanarySeverity.Ok;
+                    result.Value = verdicts.Sum(x => x.Value!.Value);
+                    return result;
+                }
                 if (verdicts.Count > 0)
                 {
                     /* judge by today's thresholds, then take the worst drive */

@@ -8,6 +8,8 @@
     double avg = trip.DurationS > 0 ? trip.DistanceKm / (trip.DurationS / 3600.0) : 0;
     var economy = f.Economy(trip.DistanceKm, trip.FuelL);
     var checks = trip.Checks.Select(r => (Result: r, Check: Model.Profile?.Checks.FirstOrDefault(c => c.Id == r.Id))).Where(x => x.Check != null).Select(x => (x.Result, Check: x.Check!)).ToList();
+    var watched = checks.Where(x => x.Check.Watch && x.Result.Status == CanarySeverity.Ok && x.Result.Value != null).ToList();
+    checks = checks.Where(x => !x.Check.Watch).ToList();
     var bad = checks.Where(x => x.Result.Status.IsFinding()).OrderByDescending(x => x.Result.Status).ToList();
     var ok = checks.Where(x => x.Result.Status == CanarySeverity.Ok).ToList();
     var defs = (Model.Profile?.Signals ?? new List<CanarySignalDef>()).GroupBy(x => x.Id).ToDictionary(x => x.Key, x => x.First());
@@ -39,6 +41,10 @@
     @if (!Model.TimeKnown)
     {
         <p class="cn-note">The device had not yet learned the time when it recorded this drive, so only the upload day is known.</p>
+    }
+    @foreach (var reset in Model.ServiceResets)
+    {
+        <p class="cn-note"><i class="bi bi-wrench"></i> @reset.Name reset on the dash @(reset.During ? "during this drive" : "before this drive"): the car's count went from @reset.From.ToString("0") to @reset.To.ToString("0").</p>
     }
     @if (trip.FillUp != null)
     {
@@ -107,7 +113,23 @@
             </div>
         </details>
     }
-    else if (bad.Count == 0)
+    @if (watched.Count > 0)
+    {
+        <details class="cn-fold">
+            <summary><i class="bi bi-chevron-right"></i>Watched <small>@watched.Count @(watched.Count == 1 ? "figure" : "figures") followed without a verdict</small></summary>
+            <div class="cn-sheet">
+                @foreach (var (result, check) in watched)
+                {
+                    <article class="cn-finding cn-compact cn-wide">
+                        @CanaryHtml.Lamp(CanarySeverity.NoData)
+                        <h4>@check.Title</h4>
+                        <p class="cn-say">@f.Sentence(check.Template(result.Status, result.Low), result.Value, check.Unit, check.Dec)</p>
+                    </article>
+                }
+            </div>
+        </details>
+    }
+    @if (ok.Count == 0 && bad.Count == 0)
     {
         <p class="cn-note">@(Model.Profile == null ? "The vehicle profile for this drive has not been uploaded yet, so its checks could not be run. It arrives with the device's next check-in." : "This drive was too short for any check to reach a verdict.")</p>
     }

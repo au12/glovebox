@@ -1,5 +1,38 @@
 # Changelog
 
+## Unreleased
+
+More from the Tiguan's drives, for CANary 0.6: the oil change it had on Dec 19 is now something
+Glovebox notices, long drives arrive packed, and figures worth following get a list of their own.
+
+### Added
+- **The oil service reset on the dash is noticed.** Volkswagen's instrument cluster counts the oil's
+  wear since the oil service and goes back to 0 when the service is reset. A drive that shows the
+  drop gets a note on its page ("Oil service reset on the dash before this drive"), and both phone
+  apps offer to add the oil change as a service record, date and odometer filled in, until there is
+  a service record within ten days that mentions oil. It works on drives already recorded: the
+  Tiguan's counter went from 374 to 0 on Dec 19.
+- **Packed drive uploads.** The check-in reply tells CANary 0.6 it may send drives packed (each
+  reading's time as the step from the one before, deflated): about a sixth of the bytes, so a 22 MB
+  road trip arrives as under 4 MB, which matters most over the phone's Bluetooth link. Glovebox keeps
+  a packed drive only if it unpacks to the recording's exact size and CRC; otherwise it answers 422
+  and the device sends drives unpacked.
+- **Watched figures.** Figures followed without a verdict, each with its week-by-week trend, in a
+  list of their own on the report, the drive page and both apps: misfires counted per cylinder (the
+  week adds up), fuel in the oil, battery internal resistance, oil wear since the oil service, oil
+  pressure above 3000 rpm where the car reports it. They are not counted among the checks.
+- **New checks from CANary 0.6's profiles:** oil level against the engine's own minimum (the
+  Tiguan's sat about 15 mm below it before the Dec 19 oil change), battery charge at the start of a
+  drive from the car's battery monitor, and fuel pump effort. Their guide entries are in "What does
+  this mean?".
+- `known(x, fallback)` in profile expressions, the same as on the device.
+
+### Changed
+- The Android app's built-in CANary engine, profiles and device pages are CANary 0.6's (main), which
+  also packs the phone's own dongle drives for a Glovebox that takes them.
+- Drives are analysed again (analysis version 3) so the watched figures and the oil service
+  counter are there for drives already on the server.
+
 ## v0.9.1 — 2026-12-21
 
 What a real car's first thirteen drives (a 2018 Tiguan on CANary 0.3 and 0.4) showed, fixed on the

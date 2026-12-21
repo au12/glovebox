@@ -263,6 +263,57 @@ def main():
         check("a drive of another car is accepted but not kept", bool(reply and reply.get("complete")) and status2 == 404, f"{status} {reply} page {status2}")
         srv.json("POST", f"/api/canary/checkin?vehicleId={vehicle}", body=json.dumps(dict(checkin2, time=now + 400)).encode(), headers={"Content-Type": "application/json"})
 
+        print("Packed drives and the dash's oil service")
+        status, reply = srv.json("POST", f"/api/canary/checkin?vehicleId={vehicle}", body=json.dumps(dict(checkin2, time=now + 180)).encode(), headers={"Content-Type": "application/json"})
+        check("the check-in reply says drives may come packed", status == 200 and reply and reply.get("packed_uploads") == 1, f"{status} {reply}")
+        # a later drive on which the cluster's oil wear counter reads 0: the oil service was reset on the dash
+        wear = next((l.split()[1] for l in raw.decode().splitlines() if l.startswith("#sig ") and l.split()[2] == "dash_oil_thermal_wear"), None)
+        lines3 = []
+        for line in raw.decode().splitlines():
+            if line.startswith("!") and line.split(" ", 2)[1:2] == ["selftests"]:
+                continue
+            if line.startswith("#start "):
+                line = f"#start {start2 + 3600}"
+            f = line.split(" ")
+            if wear and len(f) == 3 and line[:1].isdigit() and f[1] == wear:
+                line = f"{f[0]} {f[1]} 0"
+            lines3.append(line)
+        raw3 = ("\n".join(lines3) + "\n").encode()
+
+        def pack(data):
+            """What CANary 0.6 sends: each data line's time as the step from the one before, in gzip members."""
+            out, prev = [], 0
+            for line in data.decode().split("\n"):
+                f = line.split(" ")
+                if len(f) == 3 and line[:1].isdigit():
+                    out.append(f"{int(f[0]) - prev} {f[1]} {f[2]}")
+                    prev = int(f[0])
+                else:
+                    out.append(line)
+            text = "\n".join(out).encode()
+            return b"".join(gzip.compress(text[i:i + 131072], mtime=0) for i in range(0, len(text), 131072))
+
+        packed = pack(raw3)
+        check("packing makes a drive much smaller", len(packed) * 3 < len(raw3), f"{len(packed)} of {len(raw3)}")
+        trip_packed = "20261216T210406Z-smoke"
+        q = f"vehicleId={vehicle}&enc=cnz&rawsize={len(raw3)}&rawcrc={zlib.crc32(raw3) & 0xFFFFFFFF:08x}"
+        status, reply = srv.json("GET", f"/api/canary/trips/{trip_packed}/status?{q}")
+        check("a packed upload starts from nothing", status == 200 and reply.get("received") == 0 and reply.get("complete") is False, f"{status} {reply}")
+        half = len(packed) // 2
+        for off, piece in ((0, packed[:half]), (half, packed[half:])):
+            status, reply = srv.json("POST", f"/api/canary/trips/{trip_packed}/chunk?{q}&offset={off}&total={len(packed)}&crc={zlib.crc32(piece) & 0xFFFFFFFF:08x}&device=canary-smoke&start={start2 + 3600}",
+                                     body=piece, headers={"Content-Type": "application/octet-stream"})
+        check("a packed drive arrives whole, unpacked to the recording", status == 200 and reply and reply.get("complete") is True, f"{status} {reply}")
+        stored = gzip.decompress((data / "canary" / f"v{vehicle}" / "trips" / f"{trip_packed}.cnl.gz").read_bytes()) if (data / "canary" / f"v{vehicle}" / "trips" / f"{trip_packed}.cnl.gz").exists() else b""
+        check("the server keeps the recording itself", stored == raw3, f"{len(stored)} bytes")
+        bad = "20261216T220406Z-smoke"
+        qb = f"vehicleId={vehicle}&enc=cnz&rawsize={len(raw3)}&rawcrc={(zlib.crc32(raw3) ^ 1) & 0xFFFFFFFF:08x}"
+        status, reply = srv.json("POST", f"/api/canary/trips/{bad}/chunk?{qb}&offset=0&total={len(packed)}&crc={zlib.crc32(packed) & 0xFFFFFFFF:08x}&device=canary-smoke&start={start2 + 7200}",
+                                 body=packed, headers={"Content-Type": "application/octet-stream"})
+        check("a packed drive that does not unpack to the recording is refused with 422", status == 422 and reply and reply.get("received") == 0, f"{status} {reply}")
+        status, body = srv.get(f"/Canary/Trip?vehicleId={vehicle}&tripId={trip_packed}")
+        check("the drive page says the oil service was reset on the dash", status == 200 and "Oil service reset on the dash before this drive" in body.decode("utf-8", "replace"), f"{status}")
+
         print("Phone app API")
         status, reply = srv.json("POST", "/api/app/signin", body=json.dumps({"device": "Smoke phone"}).encode(), headers={"Content-Type": "application/json"})
         token = (reply or {}).get("token") or ""
@@ -275,6 +326,8 @@ def main():
         status, again = srv.json("GET", f"/api/app/sync?version={sync.get('version')}", headers=app)
         fills = (v1 or {}).get("fillUps") or []
         check("the sync offers the fill-up CANary noticed", any(f.get("from") == 18 and f.get("to") == 92 and f.get("odometer") == round(165700.4 / 1.609344) for f in fills), str(fills)[:300])
+        resets = (v1 or {}).get("serviceResets") or []
+        check("the sync offers the oil service reset CANary noticed", any(r.get("item") == "oil" and r.get("description") == "Oil change" and r.get("tripId") == trip_packed for r in resets), str(resets)[:300])
         status, page = srv.get(f"/Canary/Trip?vehicleId={vehicle}&tripId={trip2}")
         page = page.decode() if isinstance(page, bytes) else page
         check("the drive page shows the marked moment and the fill-up", status == 200 and "rattle over bumps" in page and "Filled up before this drive" in page, str(status))

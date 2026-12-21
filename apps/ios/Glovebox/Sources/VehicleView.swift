@@ -19,6 +19,7 @@ struct VehicleView: View {
                     VStack(alignment: .leading, spacing: 16) {
                         if canAdd { actions(v).reveal(0) }
                         if canAdd { ForEach(v.fillUps) { f in fillUpCard(f, v) } }
+                        if canAdd { ForEach(v.serviceResets) { r in serviceResetCard(r, v) } }
                         ForEach(v.recalls) { r in RecallCard(recall: r) }
                         comingUp(v, canLog: canAdd).reveal(1)
                         if !v.history.isEmpty { history(v, data).reveal(2) }
@@ -115,6 +116,26 @@ struct VehicleView: View {
             .accessibilityLabel("Add a record")
         }
         .labelStyle(.titleAndIcon)
+    }
+
+    private func serviceResetCard(_ r: GServiceReset, _ v: GVehicle) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            IconChip(symbol: "wrench.and.screwdriver")
+            VStack(alignment: .leading, spacing: 3) {
+                Text("\(r.description) on \(Due.shortDate(r.date))?").font(.gbHeadline)
+                Text("The \(r.name.lowercased()) was reset on the dash\(r.odometer.map { " at \(Due.distance($0, v.unit))" } ?? ""). There's no service record yet.")
+                    .font(.gbFootnote).foregroundStyle(GB.text2)
+            }
+            Spacer(minLength: 4)
+            Button("Add") {
+                var p: [String: String] = ["odometer": String(r.odometer ?? v.odometer), "description": r.description,
+                                           "notes": "\(r.name) reset on the dash, noticed by CANary"]
+                if Due.parseDate(r.date) != nil { p["date"] = String(r.date.prefix(10)) }
+                presenter.open(.edit(vehicleId: v.id, kind: "service", prefill: p))
+            }
+            .font(.gbSub).buttonStyle(.bordered).tint(GB.text)
+        }
+        .padding(14).card()
     }
 
     private func fillUpCard(_ f: GFillUp, _ v: GVehicle) -> some View {

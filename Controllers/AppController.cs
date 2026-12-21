@@ -325,6 +325,39 @@ namespace CarCareTracker.Controllers
             return result;
         }
 
+        /// <summary>
+        /// Oil services (and the like) reset on the dash in the last 60 days that have no service record yet: the
+        /// apps offer to log them, as they do fill-ups. A record within ten days that names the item (an "oil"
+        /// change) counts as logged.
+        /// </summary>
+        private List<object> ServiceResets(int vehicleId, string unit)
+        {
+            var result = new List<object>();
+            if (!_canary.Enabled || _canary.GetDevice(vehicleId) == null)
+            {
+                return result;
+            }
+            var clock = _reports.ClockFor(vehicleId);
+            List<ServiceRecord>? records = null;
+            foreach (var r in CanaryServiceResets.Find(_canary.TripsSnapshot(vehicleId)).OrderByDescending(x => x.Start).Take(5))
+            {
+                var when = clock.Local(r.Start);
+                if (when < DateTime.Now.AddDays(-60))
+                {
+                    break;
+                }
+                records ??= _service.GetServiceRecordsByVehicleId(vehicleId);
+                if (records.Any(x => Math.Abs((x.Date.Date - when.Date).TotalDays) <= 10 && (x.Description ?? string.Empty).Contains(r.Item, StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+                int? odometer = r.OdoKm is > 0 ? (int)Math.Round(unit == "km" ? r.OdoKm.Value : r.OdoKm.Value / 1.609344) : null;
+                result.Add(new { tripId = r.TripId, date = D(when), odometer, item = r.Item, name = r.Name,
+                    description = r.Item == "oil" ? "Oil change" : r.Name });
+            }
+            return result;
+        }
+
         private static string D(DateTime d) => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
         /// <summary>The record kinds as the apps name them, by the section of the web page they belong to.</summary>
@@ -527,6 +560,7 @@ namespace CarCareTracker.Controllers
                         costPerDistance = hideCosts || distance <= 0 ? (decimal?)null : Math.Round(total / distance, 4)
                     },
                     fillUps = canEdit ? FillUps(v.Id, unit, userConfig) : new List<object>(),
+                    serviceResets = canEdit ? ServiceResets(v.Id, unit) : new List<object>(),
                     /* safety recalls from the last monthly check (CANary cars only) */
                     recalls = (_canary.Enabled ? _recalls.Get(v.Id)?.Recalls : null)?.Select(r => new { campaign = r.Campaign, component = r.Component, summary = r.Summary, remedy = r.Remedy, date = r.Date, parkIt = r.ParkIt }).ToList()
                 });
@@ -618,6 +652,7 @@ namespace CarCareTracker.Controllers
                 findings = w.Findings.Select(Finding).ToList(),
                 passed = w.Passed.Select(c => new { id = c.Check.Id, title = c.Check.Title, sentence = f.Sentence(c) }).ToList(),
                 waiting = w.Waiting.Select(c => new { id = c.Check.Id, title = c.Check.Title, needs = c.Check.Needs }).ToList(),
+                watched = w.Watched.Select(c => new { id = c.Check.Id, title = c.Check.Title, sentence = f.Sentence(c) }).ToList(),
                 codes = w.Codes.Select(c =>
                 {
                     var meaning = _codeBook.Describe(c.Code.Code);

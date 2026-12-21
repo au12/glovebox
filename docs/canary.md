@@ -51,7 +51,11 @@ Switching it off again hides everything and keeps every file. The choice is stor
    profile the device is using.
 3. If the profile is new, the device uploads it once.
 4. Each drive not yet on the server is uploaded in 64 KB pieces. An upload that is cut off
-   resumes where it stopped the next time.
+   resumes where it stopped the next time. Glovebox's check-in reply says `packed_uploads`, so
+   CANary 0.6 sends a drive over 32 KB packed: each reading's time written as the step from the one
+   before, then deflated, about a sixth of the bytes (a 22 MB road trip becomes under 4 MB, which
+   matters over the phone's Bluetooth link). Glovebox unpacks it and keeps it only if it gives back
+   the recording's exact size and CRC; otherwise it answers 422 and the device sends drives unpacked.
 5. When the last piece of a drive arrives, Glovebox compresses the log, analyses it, and sends a
    notification if something new turned up.
 
@@ -179,6 +183,11 @@ With CANary 0.2.0 or later on the device:
   changed; if it never does, the report says "Not judged" and names the reading instead of giving a
   verdict, because a dead sensor or an identifier that answers a constant is not evidence. A 2018
   Tiguan's low-side fuel pressure read 0 on every drive and would otherwise be "critical" every time.
+- **Watched figures.** Some figures are worth following without a fair threshold to judge them by:
+  how many misfires each cylinder's counter added, the engine's estimate of fuel in the oil, the
+  battery's internal resistance, the oil wear since the oil service. A profile marks them `"watch"`;
+  the report lists them under **Watched**, each with its week-by-week trend, and they never count
+  among the checks. A watched count adds up over the week.
 - **Conditions when a fault was stored.** A stored engine code in the report has the freeze frame
   saved with it: engine speed, road speed, load, temperatures and fuel trims.
 - **Battery.** Two checks: the dip while starting, and the resting voltage after the car has stood
@@ -196,6 +205,11 @@ With CANary 0.2.0 or later on the device:
 - **Fill-ups.** When a drive starts with the tank 15 points or more fuller than the last one ended,
   the drive page says so, and the phone apps offer to add the fuel record (date and odometer filled
   in) until there is one within a day of it.
+- **The oil service reset on the dash.** Volkswagen's instrument cluster counts the oil's wear since
+  the oil service; resetting the service on the dash puts it back to 0. When a drive shows that
+  (between two drives, or during one with the ignition on at the workshop), the drive page says so,
+  and the phone apps offer to add the oil change as a service record (date and odometer filled in)
+  until there is a service record within ten days whose description mentions oil.
 - **For the mechanic.** A printable page per car (**For the mechanic** on the report): the VIN, trouble
   codes with what they mean, the conditions when they were stored and common causes, four weeks of
   findings, failed self-tests, the moments you marked, and the recent service and repairs.

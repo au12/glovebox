@@ -21,6 +21,7 @@
     var waiting = week.Waiting.ToList();
     var unavailable = week.Unavailable.ToList();
     var muted = week.MutedFindings.ToList();
+    var watched = week.Watched.ToList();
     int assessed = findings.Count + passed.Count;
     string span = week.Current ? "so far this week" : "this week";
     /* a check that only some drives could judge says so, or "all 11 drives" reads oddly in a week of 16 */
@@ -344,6 +345,22 @@ else
                     <h4>@c.Check.Title @if (c.Change == "cleared") {<span class="cn-tag cn-tag-good">Cleared</span>}</h4>
                     <p class="cn-say">@f.Sentence(c)</p>
                     @CanaryHtml.Gauge(f.GaugeFor(c.Check, c.Value), true)
+                    @CanaryHtml.Trend(f.TrendFor(c, 84, 26))
+                </article>
+            }
+        </div>
+    }
+
+    @if (watched.Count > 0)
+    {
+        <h3 class="cn-group">@T("Watched") <small>@watched.Count @(watched.Count == 1 ? "figure" : "figures") followed week by week, without a verdict</small></h3>
+        <div class="cn-sheet">
+            @foreach (var c in watched)
+            {
+                <article class="cn-finding cn-compact">
+                    @CanaryHtml.Lamp(CanarySeverity.NoData)
+                    <h4>@c.Check.Title</h4>
+                    <p class="cn-say">@f.Sentence(c)</p>
                     @CanaryHtml.Trend(f.TrendFor(c, 84, 26))
                 </article>
             }

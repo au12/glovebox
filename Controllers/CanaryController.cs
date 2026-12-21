@@ -162,7 +162,9 @@ namespace CarCareTracker.Controllers
                     ["ok"] = true,
                     ["have_profile"] = result.HaveProfile,
                     ["time"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
-                    ["odometer"] = new Dictionary<string, object> { ["recorded"] = result.OdometerRecorded, ["value"] = result.OdometerValue, ["unit"] = result.OdometerUnit }
+                    ["odometer"] = new Dictionary<string, object> { ["recorded"] = result.OdometerRecorded, ["value"] = result.OdometerValue, ["unit"] = result.OdometerUnit },
+                    /* drives may come packed (CANary 0.6): about a sixth of the bytes, see CanaryStore.Unpack */
+                    ["packed_uploads"] = 1
                 };
                 /* A server with a real time zone (TZ set) tells the device today's offset, so the device
                    follows daylight saving time. A server on plain UTC says nothing and the device keeps its own. */
@@ -208,7 +210,7 @@ namespace CarCareTracker.Controllers
         [TypeFilter(typeof(CollaboratorFilter), Arguments = new object[] { false, true, HouseholdPermission.Edit })]
         [HttpGet]
         [Route("/api/canary/trips/{id}/status")]
-        public IActionResult TripStatus(int vehicleId, string id)
+        public IActionResult TripStatus(int vehicleId, string id, string? enc = null)
         {
             if (!CanaryStore.ValidTripId(id))
             {
@@ -218,7 +220,7 @@ namespace CarCareTracker.Controllers
             {
                 return Refuse("no such vehicle", 404);
             }
-            var (received, complete) = _store.UploadStatus(vehicleId, id);
+            var (received, complete) = _store.UploadStatus(vehicleId, id, enc == "cnz");
             return Reply(new Dictionary<string, object> { ["ok"] = true, ["received"] = received, ["complete"] = complete });
         }
 
@@ -227,7 +229,8 @@ namespace CarCareTracker.Controllers
         [TypeFilter(typeof(CollaboratorFilter), Arguments = new object[] { false, true, HouseholdPermission.Edit })]
         [HttpPost]
         [Route("/api/canary/trips/{id}/chunk")]
-        public async Task<IActionResult> TripChunk(int vehicleId, string id, long offset, long total, string? crc, long start = 0)
+        public async Task<IActionResult> TripChunk(int vehicleId, string id, long offset, long total, string? crc, long start = 0,
+            string? enc = null, long rawsize = 0, string? rawcrc = null)
         {
             if (!CanaryStore.ValidTripId(id))
             {
@@ -251,7 +254,13 @@ namespace CarCareTracker.Controllers
             CanaryStore.ChunkResult result;
             try
             {
-                result = _store.AppendChunk(vehicleId, id, offset, total, checksum, buffer.ToArray(), start);
+                bool packed = enc == "cnz";
+                uint.TryParse(rawcrc, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out uint rawChecksum);
+                if (enc != null && !packed)
+                {
+                    return Refuse("unknown encoding", 400);
+                }
+                result = _store.AppendChunk(vehicleId, id, offset, total, checksum, buffer.ToArray(), start, packed, rawsize, rawChecksum);
             }
             catch (IOException ex)
             {
@@ -260,7 +269,11 @@ namespace CarCareTracker.Controllers
             }
             if (result.Error != null)
             {
-                return Reply(new Dictionary<string, object> { ["ok"] = false, ["error"] = result.Error, ["received"] = result.Received }, 400);
+                if (result.Unpacked422)
+                {
+                    _logger.LogWarning($"CANary: drive {id} arrived packed but did not unpack to the recording; the device sends it unpacked next");
+                }
+                return Reply(new Dictionary<string, object> { ["ok"] = false, ["error"] = result.Error, ["received"] = result.Received }, result.Unpacked422 ? 422 : 400);
             }
             if (result.Trip != null)
             {
@@ -471,6 +484,7 @@ namespace CarCareTracker.Controllers
                 CodeBook = _codeBook,
                 Guide = _guide,
                 When = _reports.ClockFor(vehicleId).TripTime(trip),
+                ServiceResets = CanaryServiceResets.Find(_store.TripsSnapshot(vehicleId)).Where(r => r.TripId == trip.Id).ToList(),
                 HasRaw = _store.HasRaw(vehicleId, tripId),
                 CanEdit = CanEdit(vehicleId)
             };

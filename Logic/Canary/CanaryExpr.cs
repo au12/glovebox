@@ -22,7 +22,7 @@ namespace CarCareTracker.Canary
     /// </summary>
     public sealed class CanaryExpr
     {
-        private enum Op : byte { Num, Var, Add, Sub, Mul, Div, Mod, Neg, Not, Eq, Ne, Lt, Le, Gt, Ge, And, Or, Abs, Min, Max, If }
+        private enum Op : byte { Num, Var, Add, Sub, Mul, Div, Mod, Neg, Not, Eq, Ne, Lt, Le, Gt, Ge, And, Or, Abs, Min, Max, If, Known }
 
         private readonly struct Ins
         {
@@ -124,6 +124,12 @@ namespace CarCareTracker.Canary
                     return double.NaN;
                 }
                 double b = stack[--sp], a = stack[sp - 1], r;
+                if (ins.Op == Op.Known)
+                {
+                    /* known(x, fallback): x when it has a value */
+                    stack[sp - 1] = double.IsNaN(a) ? b : a;
+                    continue;
+                }
                 if (double.IsNaN(a) || double.IsNaN(b))
                 {
                     stack[sp - 1] = double.NaN;
@@ -281,6 +287,7 @@ namespace CarCareTracker.Canary
                         else if (name == "min" && argc == 2) Emit(Op.Min);
                         else if (name == "max" && argc == 2) Emit(Op.Max);
                         else if (name == "if" && argc == 3) Emit(Op.If);
+                        else if (name == "known" && argc == 2) Emit(Op.Known);
                         else Fail("unknown function or wrong argument count", name);
                         return;
                     }

@@ -119,7 +119,7 @@ string dir = Path.Combine(AppContext.BaseDirectory, "fixtures");
     Check(trip.Checks.First(x => x.Id == "catalyst_overheat").Status == CanarySeverity.Unavailable, "catalyst temperature is not reported by this car");
     /* and the simulated car has no transmission readings, and this drive did not follow four hours parked */
     var unavailable = trip.Checks.Where(x => x.Status == CanarySeverity.Unavailable).Select(x => x.Id).OrderBy(x => x).ToList();
-    Check(unavailable.SequenceEqual(new[] { "battery_rest_low", "catalyst_overheat", "fuel_trim_bank_split", "tcc_slip_cruise", "trans_temp_high" }),
+    Check(unavailable.SequenceEqual(new[] { "battery_rest_low", "catalyst_overheat", "fuel_trim_bank_split", "oil_pressure_trend", "tcc_slip_cruise", "trans_temp_high" }),
         $"and only those ({string.Join(", ", unavailable)})");
 
     var idle = trip.Checks.First(x => x.Id == "fuel_trim_idle");
@@ -185,12 +185,96 @@ string dir = Path.Combine(AppContext.BaseDirectory, "fixtures");
     }
     Console.WriteLine($"recorded drive: {checks - before} checks ({trip.Samples} samples, {trip.Checks.Count} health checks)");
 
+    // Watched figures (CANary 0.6): worked out like a check, never judged, not among the findings.
+    foreach (var id in new[] { "misfires_counted_c2", "fuel_in_oil_trend", "battery_resistance_trend", "oil_wear_trend" })
+    {
+        var w = trip.Checks.FirstOrDefault(x => x.Id == id);
+        Check(profile.Checks.First(x => x.Id == id).Watch && w != null && w.Status == CanarySeverity.Ok && w.Value != null, $"{id} is a watched figure with a value ({w?.Status}, {w?.Value})");
+    }
+    Check(trip.Checks.First(x => x.Id == "misfires_counted_c2").Value >= 1, "the simulated car's misfires on cylinder 2 are counted");
+    Check(trip.Checks.First(x => x.Id == "battery_resistance_trend").Value is > 8 and < 9, "a tired battery's resistance, as its monitor reports it");
+    Check(!d.GetProperty("findings").EnumerateArray().Any(x => profile.Checks.First(c => c.Id == x.GetProperty("id").GetString()).Watch), "the device lists no watched figure among its findings");
+    Check(trip.ServiceCounts.Any(x => x.Item == "oil" && x.Name == "Oil service"), "the oil wear counter is kept with the drive");
+
     // 4. Charts read straight from the raw log.
     using var again = new GZipStream(File.OpenRead(Path.Combine(dir, "trip.cnl.gz")), CompressionMode.Decompress);
     var (duration, series) = CanaryLog.ReadSeries(again, new[] { "rpm", "speed", "no_such_signal" }, 200);
     Check(series.Count == 2 && series[0].T.Count > 100 && series[0].T.Count <= 200, "series are downsampled");
     Check(Math.Abs(duration - trip.DurationS) <= 1, "series duration");
     Check(series[1].Hi.Max() >= trip.MaxSpeed - 1, "series keep the extremes");
+}
+
+// 5. Service resets on the dash (CANary 0.6): the counter since the oil service back to near 0, between
+// drives or during one, and nothing for a counter that only grows or wobbles.
+{
+    int before = checks;
+    CanaryTrip T(string id, long start, double first, double min, double last) => new CanaryTrip
+    {
+        Id = id, Start = start, OdoStartKm = 242000 + start % 1000,
+        ServiceCounts = new() { new CanaryServiceCount { Item = "oil", Name = "Oil service", First = first, Min = min, Last = last } }
+    };
+    var resets = CanaryServiceResets.Find(new[] { T("a", 1000, 373, 373, 374), T("b", 2000, 374, 374, 374), T("c", 3000, 0, 0, 0), T("d", 4000, 0, 0, 9) });
+    Check(resets.Count == 1 && resets[0].TripId == "c" && resets[0].From == 374 && resets[0].To == 0 && !resets[0].During, "a reset between two drives");
+    resets = CanaryServiceResets.Find(new[] { T("a", 1000, 120, 0, 2) });
+    Check(resets.Count == 1 && resets[0].During && resets[0].OdoKm > 0, "a reset during a drive (ignition on at the workshop)");
+    resets = CanaryServiceResets.Find(new[] { T("a", 1000, 10, 10, 12), T("b", 2000, 1, 1, 3), T("c", 3000, 50, 45, 52), T("d", 4000, 40, 40, 41) });
+    Check(resets.Count == 0, "small counts and small dips are not resets");
+    Console.WriteLine($"service resets: {checks - before} checks");
+}
+
+// 6. Packed uploads (CANary 0.6): steps added back up across gzip members, the same bytes or nothing.
+{
+    int before = checks;
+    var raw = new System.Text.StringBuilder("#CNL 1\n#trip p\n");
+    for (int i = 0; i < 6000; i++)
+    {
+        raw.Append(618 + i * 37).Append(' ').Append(i % 9).Append(' ').Append((800 + i % 311 * 3.25).ToString(System.Globalization.CultureInfo.InvariantCulture)).Append('\n');
+        if (i == 3000) raw.Append("!1234 mark {\"n\": 1, \"note\": \"2 3 4\"}\n");
+    }
+    raw.Append("223456 4 14.6"); /* cut short: no newline */
+    byte[] bytes = System.Text.Encoding.ASCII.GetBytes(raw.ToString());
+    var steps = new System.Text.StringBuilder();
+    long prev = 0;
+    foreach (var line in raw.ToString().Split('\n'))
+    {
+        var f = line.Split(' ');
+        if (f.Length == 3 && line.Length > 0 && char.IsDigit(line[0]))
+        {
+            long t = long.Parse(f[0]);
+            steps.Append(t - prev).Append(line[f[0].Length..]);
+            prev = t;
+        }
+        else
+        {
+            steps.Append(line);
+        }
+        steps.Append('\n');
+    }
+    steps.Length--; /* the last line had no newline */
+    byte[] stepped = System.Text.Encoding.ASCII.GetBytes(steps.ToString());
+    string packedPath = Path.GetTempFileName(), rawPath = Path.GetTempFileName();
+    using (var file = File.Create(packedPath))
+    {
+        /* two gzip members, as the device writes them */
+        foreach (var part in new[] { stepped.AsMemory(0, stepped.Length / 2), stepped.AsMemory(stepped.Length / 2) })
+        {
+            using var ms = new MemoryStream();
+            using (var gz = new GZipStream(ms, CompressionLevel.Optimal, true))
+            {
+                gz.Write(part.Span);
+            }
+            file.Write(ms.ToArray());
+        }
+    }
+    uint crc = CanaryStore.Crc32(bytes);
+    Check(CanaryStore.Unpack(packedPath, rawPath, bytes.Length, crc) && File.ReadAllBytes(rawPath).AsSpan().SequenceEqual(bytes), "a packed drive unpacks to the same bytes");
+    Check(!CanaryStore.Unpack(packedPath, rawPath, bytes.Length, crc ^ 1), "a wrong CRC is refused");
+    Check(!CanaryStore.Unpack(packedPath, rawPath, bytes.Length - 1, crc), "a wrong size is refused");
+    File.WriteAllBytes(packedPath, new byte[] { 1, 2, 3 });
+    Check(!CanaryStore.Unpack(packedPath, rawPath, bytes.Length, crc), "a damaged packed drive is refused");
+    File.Delete(packedPath);
+    File.Delete(rawPath);
+    Console.WriteLine($"packed uploads: {checks - before} checks");
 }
 
 Console.WriteLine(failures == 0 ? $"\n{checks} checks, all passed" : $"\n{checks} checks, {failures} FAILED");

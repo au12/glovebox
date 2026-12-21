@@ -119,6 +119,8 @@ namespace CarCareTracker.Canary
         public List<CanaryLevel> Levels { get; set; } = new();
         public string? Ok { get; set; }
         public string? Needs { get; set; }
+        /// <summary>A figure followed drive by drive and week by week, never judged and not counted among the checks.</summary>
+        public bool Watch { get; set; }
         /// <summary>Default texts, also used for the "too high" side.</summary>
         public CanaryCheckText High { get; set; } = new();
         /// <summary>Texts for the "too low" side of a two-sided check; null when the check has one side.</summary>
@@ -158,6 +160,9 @@ namespace CarCareTracker.Canary
         /// it waits until it has changed, so a dead sensor or an identifier that answers a constant gives no verdict.
         /// </summary>
         public bool Moves { get; set; }
+        /// <summary>A counter of the car's own that counts up from a service ("service": {"measures": "since"}): the item, such as "oil".</summary>
+        public string? ServiceSince { get; set; }
+        public string? ServiceName { get; set; }
     }
 
     /// <summary>The parts of a vehicle profile the server needs: signal names and the health checks.</summary>
@@ -223,7 +228,9 @@ namespace CarCareTracker.Canary
                         Rate = Str(s, "rate") ?? "medium",
                         Dec = Decimals(Num(s, "dec", 1)),
                         Extended = Str(s, "tier") == "extended",
-                        Moves = s.TryGetProperty("moves", out var mv) && mv.ValueKind == JsonValueKind.True && !(s.TryGetProperty("log", out var lg) && lg.ValueKind == JsonValueKind.False)
+                        Moves = s.TryGetProperty("moves", out var mv) && mv.ValueKind == JsonValueKind.True && !(s.TryGetProperty("log", out var lg) && lg.ValueKind == JsonValueKind.False),
+                        ServiceSince = s.TryGetProperty("service", out var svc) && svc.ValueKind == JsonValueKind.Object && Str(svc, "measures") == "since" ? Str(svc, "item") : null,
+                        ServiceName = s.TryGetProperty("service", out var svn) && svn.ValueKind == JsonValueKind.Object ? Str(svn, "name") ?? Str(svn, "item") : null
                     });
                 }
             }
@@ -250,6 +257,7 @@ namespace CarCareTracker.Canary
                         Value = Str(m, "value") ?? string.Empty,
                         Ok = Str(m, "ok"),
                         Needs = Str(m, "needs"),
+                        Watch = m.TryGetProperty("watch", out var watch) && watch.ValueKind == JsonValueKind.True,
                         High = Text(m)
                     };
                     if (m.TryGetProperty("low", out var low) && low.ValueKind == JsonValueKind.Object)
@@ -538,8 +546,8 @@ namespace CarCareTracker.Canary
     /// <summary>One drive, as analysed by the server from its raw log.</summary>
     public sealed class CanaryTrip
     {
-        /// <summary>2: readings marked "moves", filler codes and impossible start times (CANary 0.5).</summary>
-        public const int CurrentVersion = 2;
+        /// <summary>2: readings marked "moves", filler codes and impossible start times (CANary 0.5). 3: watched figures and service counters (0.6).</summary>
+        public const int CurrentVersion = 3;
         /// <summary>Version of the analysis that produced this summary; older ones are redone.</summary>
         public int V { get; set; } = CurrentVersion;
         public string Id { get; set; } = string.Empty;
@@ -572,6 +580,8 @@ namespace CarCareTracker.Canary
         public List<CanaryMark> Marks { get; set; } = new();
         /// <summary>The tank was filled before this drive (CANary saw the fuel level jump).</summary>
         public CanaryFillUp? FillUp { get; set; }
+        /// <summary>The car's own counters since a service, as this drive saw them: a reset shows as a drop to near 0.</summary>
+        public List<CanaryServiceCount> ServiceCounts { get; set; } = new();
         /// <summary>Trouble codes cleared from the phone app during this drive.</summary>
         public List<string> CodesCleared { get; set; } = new();
         /// <summary>The drive was judged with a tuned engine's limits (the device's "The engine has a tune").</summary>
@@ -612,6 +622,16 @@ namespace CarCareTracker.Canary
     }
 
     /// <summary>A fill-up CANary noticed: fuel level before and after (percent), and the odometer.</summary>
+    /// <summary>One of the car's counters since a service, over one drive.</summary>
+    public sealed class CanaryServiceCount
+    {
+        public string Item { get; set; } = string.Empty;
+        public string Name { get; set; } = string.Empty;
+        public double First { get; set; }
+        public double Min { get; set; }
+        public double Last { get; set; }
+    }
+
     public sealed class CanaryFillUp
     {
         public double From { get; set; }

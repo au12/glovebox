@@ -15,6 +15,7 @@ rm -rf "$cpp/canary_core" "$cpp/cJSON" "$assets"
 mkdir -p "$cpp/canary_core/include/canary" "$cpp/canary_core/src" "$cpp/cJSON" "$assets/profiles" "$assets/web"
 cp "$core/include/canary/core.h" "$cpp/canary_core/include/canary/"
 cp "$core"/src/*.c "$cpp/canary_core/src/"
+[ -d "$core/src/third_party" ] && cp -r "$core/src/third_party" "$cpp/canary_core/src/" # sdefl, for packed uploads
 cp "$src/host/third_party/cJSON/cJSON.c" "$src/host/third_party/cJSON/cJSON.h" "$src/host/third_party/cJSON/LICENSE" "$cpp/cJSON/"
 cp "$src/LICENSE" "$cpp/canary_core/LICENSE"
 tr -d '[:space:]' < "$src/firmware/version.txt" > "$cpp/canary_core/VERSION"

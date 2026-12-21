@@ -71,6 +71,8 @@ data class GVehicle(
     val documents: List<GDocument>,
     /** Fill-ups CANary noticed that have no fuel record yet: the app offers to add them. */
     val fillUps: List<GFillUp> = emptyList(),
+    /** Service resets CANary saw that have no service record yet: the app offers to add them. */
+    val serviceResets: List<GServiceReset> = emptyList(),
     /** Safety recalls for the model and year (NHTSA), from Glovebox's last monthly check. */
     val recalls: List<GRecall> = emptyList(),
     /** What the web card shows on the plate: the licence plate, or the field chosen as the identifier. */
@@ -162,6 +164,9 @@ data class GFile(val name: String, val url: String, val kind: String = "") {
 
 data class GRecall(val campaign: String, val component: String, val summary: String, val remedy: String, val date: String, val parkIt: Boolean)
 
+/** A service reset on the dash that CANary saw (Volkswagen's oil wear counter back to 0) with no service record yet. */
+data class GServiceReset(val tripId: String, val date: String, val odometer: Int?, val item: String, val name: String, val description: String)
+
 data class GFillUp(val tripId: String, val date: String, val odometer: Int?, val from: Int, val to: Int,
                    /** the engine computer's count of the fuel used since the fill-up before, in the person's volume unit */
                    val estFuel: Double? = null, val estFuelUnit: String = "")
@@ -252,6 +257,9 @@ object GarageParser {
                 GFillUp(f.str("tripId"), f.str("date"), f.intOrNull("odometer"), f.int("from"), f.int("to"),
                     f.dblOrNull("estFuel")?.takeIf { it > 0 && it < 1000 }, f.str("estFuelUnit"))
             }.distinctBy { it.tripId },
+            serviceResets = o.objects("serviceResets").map { r ->
+                GServiceReset(r.str("tripId"), r.str("date"), r.intOrNull("odometer"), r.str("item"), r.str("name"), r.str("description"))
+            }.distinctBy { it.tripId + it.item },
             identifier = o.str("identifier"),
             tags = o.strings("tags"),
             electric = o.bool("electric"),
