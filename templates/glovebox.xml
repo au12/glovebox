@@ -24,6 +24,9 @@
   <Screenshot>https://raw.githubusercontent.com/au12/glovebox/main/docs/screenshots/report-summary.png</Screenshot>
   <Date>2026-12-20</Date>
   <Changes>
+### 0.8.1 (2026-12-20)
+- Phone apps show the odometer CANary records, so it's clear a car with CANary needs no OBD dongle
+- Android Drive tab works for a CANary car; plainer wording throughout both apps
 ### 0.8.0 (2026-12-20)
 - New Admin page: add people with a password and their cars, link their phones by QR code, see and remove every phone and key, CANary devices, sign-in and the server address in one place
 - CANary setup from the phone works for the owner account, can switch CANary on, picks the car by VIN, and finishes only once Glovebox has heard from the device

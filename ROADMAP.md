@@ -4,6 +4,7 @@ Where Glovebox is headed. Nothing here has a date. The device side has its own r
 
 ## Shipped
 
+- **0.8.1** The apps show the odometer CANary writes to the car, and say a car with CANary needs no OBD dongle; the Android Drive tab works for a CANary car; plainer wording throughout both apps.
 - **0.8.0** An admin page that does it all: people added with a password and their cars, or invited by link; phones linked with a QR code, for yourself or someone else; every phone, CANary device and key with when it was last used; CANary devices with when they last checked in; sign-in, who can join, and the server address phones use; a list of anything that needs doing. CANary setup on the phone that switches CANary on for the owner, picks the car by VIN, and only finishes once Glovebox has heard from the device; CANary keys that replace themselves cleanly. The owner account can set CANary up from the phone (0.7.1 refused it).
 - **0.7.1** Settings on both phones as one short list with a page behind each row; CANary set up in a few guided steps from the phone (no code for the first phone with CANary 0.4.0, the server address, car and key handed over by the app, home Wi-Fi from the phone).
 - **0.7.0** The phone apps redone: the web's look with car photos and the drum odometer, every kind of record listed, opened, added and changed, notes as rich text written in markdown, documents viewed in the app with Share and Save, what's due soonest really first (server and apps), Log it for repeating reminders, fuzz tests for both apps.

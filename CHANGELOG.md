@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.8.1 — 2026-12-20
+
+The phone apps make it obvious that CANary already records the odometer, and read more plainly throughout.
+
+### Changed
+- **CANary's odometer is shown in the apps.** A car with CANary needs no OBD dongle: CANary reads the dash odometer and Glovebox writes it to the car each time it checks in. The apps now say so. The Android Drive tab shows CANary's last reading and when it was written, Settings > OBD dongle reads "Not needed: CANary reads the odometer", and the CANary page on both phones has an Odometer row (or says odometer records are switched off for the car on the web).
+- **The Android Drive tab works for a CANary car.** It shows CANary's status with an Open CANary button, its setup list asks for CANary or an OBD dongle (never both, and no longer for the car's Bluetooth, which is found by itself), and the dongle's readings and "Sent to Glovebox" appear only when there is a dongle.
+- **Plainer words everywhere.** What CANary is, in a sentence, at the start of setup; where a sign-in code comes from on the web; drives rather than trips; "Glovebox" rather than "LubeLogger" in the drive notifications, the activity log and the Drive tab; "In the car" for how the phone knows you're driving.
+
 ## v0.8.0 — 2026-12-20
 
 A real admin page, and CANary that connects from the phone to the server without a dead end.
