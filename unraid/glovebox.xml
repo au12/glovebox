@@ -24,6 +24,9 @@
   <Screenshot>https://raw.githubusercontent.com/au12/glovebox/main/docs/screenshots/report-summary.png</Screenshot>
   <Date>2026-12-21</Date>
   <Changes>
+### 0.10.0 (2026-12-21)
+- CANary 0.6: an oil change reset on the dash is noticed and the apps offer to log it; drives upload packed, about a sixth of the size
+- New CANary checks on oil level, battery charge and fuel pump effort, and a Watched list of figures followed week by week (misfires per cylinder, fuel in the oil, battery resistance)
 ### 0.9.1 (2026-12-21)
 - CANary, from its first real drives: a reading that never changes gets no verdict (no more "critical" every drive from a dead sensor), drives dated 2110 and the U3FFF filler code ignored, the car's own tests only "close" when they really are
 - Fill-ups CANary notices come with the fuel the engine counted since the last one; pre-ignition check explained

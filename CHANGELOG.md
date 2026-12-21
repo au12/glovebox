@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.10.0 — 2026-12-21
 
 More from the Tiguan's drives, for CANary 0.6: the oil change it had on Dec 19 is now something
 Glovebox notices, long drives arrive packed, and figures worth following get a list of their own.
@@ -28,7 +28,7 @@ Glovebox notices, long drives arrive packed, and figures worth following get a l
 - `known(x, fallback)` in profile expressions, the same as on the device.
 
 ### Changed
-- The Android app's built-in CANary engine, profiles and device pages are CANary 0.6's (main), which
+- The Android app's built-in CANary engine, profiles and device pages are CANary 0.6.0's, which
   also packs the phone's own dongle drives for a Glovebox that takes them.
 - Drives are analysed again (analysis version 3) so the watched figures and the oil service
   counter are there for drives already on the server.
