@@ -1,5 +1,29 @@
 # Changelog
 
+## v0.11.0 — 2026-12-21
+
+For CANary 0.7: its new Settings in both apps, CANary updates carried by the phone, and the files
+CANary offers saved on the phone.
+
+### Added
+- **CANary updates through the phone.** CANary's **Update CANary** page, opened in the app, has the
+  phone download the new release from GitHub and send it to CANary over Bluetooth, for a car with no
+  Wi-Fi. The apps download nothing but CANary-style release files from GitHub.
+- **Files from CANary's pages save on the phone:** the support bundle, drive recordings and the
+  vehicle report from **Test this car for a profile**. Android puts them in Downloads; the iPhone
+  opens the share sheet, with Save to Files. Links on CANary's pages open in the phone's browser.
+
+### Changed
+- **CANary's pages are CANary 0.7's:** Settings laid out like the app's own, with one-tap updates,
+  Help and support, and testing a car for a profile. The tools for profile makers work over
+  Bluetooth now (answers over 64 KB used to time out).
+- **The Android app's own CANary engine** (with an OBD dongle) is CANary 0.7's. Its pages hide the
+  settings that only a device has (Wi-Fi, power, storage, updates).
+
+### Fixed
+- **Drive recordings and the vehicle report** from the Android app's own engine downloaded empty.
+  They come whole now, with the VIN's last six characters masked.
+
 ## v0.10.0 — 2026-12-21
 
 More from the Tiguan's drives, for CANary 0.6: the oil change it had on Dec 19 is now something

@@ -93,7 +93,10 @@ After that the app connects only while the phone is on the
 car's Bluetooth or CANary's pages are open in the app, and lets go a few minutes after you leave, or
 as soon as CANary has finished sending its drive through the phone. Over the link:
 
-- CANary's own pages (the heart icon on the Drive tab): live readings, checks, codes, the car's tests.
+- CANary's own pages (the heart icon on the Drive tab): live readings, checks, codes, the car's tests,
+  and its Settings. Files they offer (the support bundle, drive recordings, the vehicle report from
+  **Test this car for a profile**) save to Downloads. **Update CANary** works without internet in the
+  car: the phone downloads the release from GitHub and sends it to CANary over Bluetooth.
 - Uploads through the phone: when CANary has no Wi-Fi its check-ins and drives go to Glovebox through
   the phone. The phone only sends them to the Glovebox server it is signed in to.
 - Mark this moment: a button in the notification while driving (Android) or in the CANary tab
@@ -144,7 +147,8 @@ an XcodeGen `project.yml`. It has the same native core as the Android app:
   code, or an API key. The token is kept in the Keychain.
 - **CANary in the car over Bluetooth**, the same protocol and rules as on Android: the same guided
   setup under **Settings > CANary** (no code for the first phone on CANary 0.4+, else from Glovebox or
-  typed in; then the server address, car and key handed to CANary, and its home Wi-Fi), CANary's own pages in the **CANary** tab, its drives
+  typed in; then the server address, car and key handed to CANary, and its home Wi-Fi), CANary's own pages in the **CANary** tab (files they offer go to the share sheet, and the phone can
+  carry a CANary update from GitHub), its drives
   carried to Glovebox through the phone when it has no Wi-Fi (only to the server the phone is signed in
   to), and clearing trouble codes with the engine off after a confirmation, noted in the car's history.
   iOS keeps a pending connection to the paired CANary and makes it when CANary starts advertising,
