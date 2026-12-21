@@ -117,11 +117,57 @@ string dir = Path.Combine(AppContext.BaseDirectory, "fixtures");
     var bank = trip.Checks.First(x => x.Id == "fuel_trim_bank_split");
     Check(bank.Status == CanarySeverity.Unavailable && bank.Missing == "Total fuel trim, bank 2", $"a check on a reading the car never sends is unavailable ({bank.Status}, {bank.Missing})");
     Check(trip.Checks.First(x => x.Id == "catalyst_overheat").Status == CanarySeverity.Unavailable, "catalyst temperature is not reported by this car");
-    Check(trip.Checks.Count(x => x.Status == CanarySeverity.Unavailable) == 2, "and only those two");
+    /* and the simulated car has no transmission readings, and this drive did not follow four hours parked */
+    var unavailable = trip.Checks.Where(x => x.Status == CanarySeverity.Unavailable).Select(x => x.Id).OrderBy(x => x).ToList();
+    Check(unavailable.SequenceEqual(new[] { "battery_rest_low", "catalyst_overheat", "fuel_trim_bank_split", "tcc_slip_cruise", "trans_temp_high" }),
+        $"and only those ({string.Join(", ", unavailable)})");
 
     var idle = trip.Checks.First(x => x.Id == "fuel_trim_idle");
     Check(idle.Status == CanarySeverity.Advisory && !idle.Low, "lean idle is an advisory on the high side");
     Check(profile.Checks.First(x => x.Id == "fuel_trim_idle").Headline(idle.Status, idle.Low) == "Running lean at idle", "headline follows the side");
+
+    // Lessons from a real 2018 Tiguan (CANary 0.5): a reading marked "moves" that never changes gives no verdict,
+    // filler codes are not codes, a 2110 start is not believed, and "allowed 0 to 65535" limits nothing.
+    {
+        string Log(string lp, long start = 1790000000)
+        {
+            var sb = new System.Text.StringBuilder($"#CNL 1\n#device d\n#fw 0.5.0\n#vin X\n#profile vw-tiguan-mk2 fixture\n#trip t\n#start {start}\n"
+                + "#sig 0 rpm rpm fast Engine speed\n#sig 1 lp_fuel_pressure kPa medium Low-side fuel pressure\n"
+                + "!100 dtc {\"codes\":[{\"code\":\"U3FFF\",\"kind\":\"stored\",\"ecu\":\"cluster\",\"ftb\":60,\"status\":8}]}\n");
+            for (int ms = 0; ms <= 150000; ms += 1000)
+            {
+                sb.Append($"{ms} 0 {900 + (ms / 1000 % 7)}\n{ms} 1 {(lp == "dead" ? "0" : (480 + ms / 1000 % 9).ToString())}\n");
+            }
+            return sb.Append("!150000 end {\"reason\":\"ignition off\"}\n").ToString();
+        }
+        var dead = CanaryLog.Analyze(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(Log("dead"))), _ => profile);
+        var lp = dead.Checks.First(x => x.Id == "lp_fuel_low");
+        Check(lp.Status == CanarySeverity.NoData && lp.Stuck == "Low-side fuel pressure", $"a frozen reading is not judged ({lp.Status}, {lp.Stuck})");
+        Check(dead.Worst != CanarySeverity.Critical, "and a dead sensor does not make the drive critical");
+        Check(dead.Codes.Count == 0, "FFFF in a code list is not a code");
+        var live = CanaryLog.Analyze(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(Log("live"))), _ => profile);
+        var lp2 = live.Checks.First(x => x.Id == "lp_fuel_low");
+        Check(lp2.Status == CanarySeverity.Ok && lp2.Stuck == null, $"a live reading is judged ({lp2.Status})");
+        var y2110 = CanaryLog.Analyze(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(Log("live", 4423230827))), _ => profile, 1797000000);
+        Check(y2110.Start == 1797000000, $"a start in 2110 gives way to the one sent with the upload ({y2110.Start})");
+        var older = CanaryLog.Analyze(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(Log("live", 4423230827))), _ => profile);
+        Check(older.Start == 0, "and with none, the drive is undated rather than wrong");
+        var count = new CanarySelfTest { Value = 1, Min = 0, Max = 65535, Unit = "", Passed = true };
+        Check(count.RealLimits == "none" && !count.Close, $"a misfire count allowed 0 to 65535 has no limit ({count.RealLimits})");
+        var lean = new CanarySelfTest { Value = 0.2916, Min = 0, Max = 0.3001, Unit = "V", Passed = true };
+        Check(lean.RealLimits == "max" && lean.Close, "an oxygen sensor just under its only limit is close");
+        var cat = new CanarySelfTest { Value = 262.79, Min = 100, Max = 655.35, Unit = "%", Passed = true, Uas = 0x2F };
+        Check(cat.RealLimits == "min" && !cat.Close, "a catalyst well above its minimum is not close");
+        var judged = new CanarySelfTest { Value = 5, Min = 0, Max = 10, Unit = "", Passed = true, Limits = "max", Near = false };
+        Check(judged.RealLimits == "max" && !judged.Close, "the device's own judgement wins");
+        /* one figure checked against an upper and a lower limit, as older firmware sent it (rounded): one window */
+        using var split = JsonDocument.Parse("[{\"mid\":129,\"tid\":144,\"name\":\"Fuel system, bank 1\",\"value\":1.0223,\"min\":0.0000,\"max\":1.1194,\"unit\":\"\",\"passed\":true},"
+            + "{\"mid\":129,\"tid\":145,\"name\":\"Fuel system, bank 1\",\"value\":1.0223,\"min\":0.8695,\"max\":1.9988,\"unit\":\"\",\"passed\":true},"
+            + "{\"mid\":1,\"tid\":138,\"name\":\"Oxygen sensor, bank 1 sensor 1\",\"value\":-0.0074,\"min\":-0.9994,\"max\":0.0700,\"unit\":\"\",\"passed\":true}]");
+        var pair = CanaryLog.ReadSelfTests(split.RootElement);
+        Check(pair[0].RealLimits == "max" && pair[1].RealLimits == "min" && !pair[0].Close && !pair[1].Close, $"a split window is judged whole ({pair[0].RealLimits}/{pair[0].Close}, {pair[1].RealLimits}/{pair[1].Close})");
+        Check(pair[2].RealLimits == "max" && !pair[2].Close, $"a rounded end of a signed scaling is still no limit ({pair[2].RealLimits})");
+    }
 
     // 3. Merging drives: one drive merged alone is itself; two copies keep the statistics that should not move.
     foreach (var result in trip.Checks.Where(x => x.State != null && x.State.N > 0))

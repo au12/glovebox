@@ -162,7 +162,9 @@ data class GFile(val name: String, val url: String, val kind: String = "") {
 
 data class GRecall(val campaign: String, val component: String, val summary: String, val remedy: String, val date: String, val parkIt: Boolean)
 
-data class GFillUp(val tripId: String, val date: String, val odometer: Int?, val from: Int, val to: Int)
+data class GFillUp(val tripId: String, val date: String, val odometer: Int?, val from: Int, val to: Int,
+                   /** the engine computer's count of the fuel used since the fill-up before, in the person's volume unit */
+                   val estFuel: Double? = null, val estFuelUnit: String = "")
 
 /** The car's CANary device as Glovebox knows it. [seenAt]: unix seconds of its last check-in (0 from a server before 0.8). */
 /** [odometer] is the last reading CANary wrote to the car (the car's unit), at [odometerAt] (unix seconds); 0 for none yet. */
@@ -247,7 +249,8 @@ object GarageParser {
                 GRecall(r.str("campaign"), r.str("component"), r.str("summary"), r.str("remedy"), r.str("date"), r.bool("parkIt"))
             }.distinctBy { it.campaign },
             fillUps = o.objects("fillUps").map { f ->
-                GFillUp(f.str("tripId"), f.str("date"), f.intOrNull("odometer"), f.int("from"), f.int("to"))
+                GFillUp(f.str("tripId"), f.str("date"), f.intOrNull("odometer"), f.int("from"), f.int("to"),
+                    f.dblOrNull("estFuel")?.takeIf { it > 0 && it < 1000 }, f.str("estFuelUnit"))
             }.distinctBy { it.tripId },
             identifier = o.str("identifier"),
             tags = o.strings("tags"),

@@ -122,12 +122,14 @@ struct VehicleView: View {
             IconChip(symbol: "fuelpump")
             VStack(alignment: .leading, spacing: 3) {
                 Text("Filled up on \(Due.shortDate(f.date))?").font(.gbHeadline)
-                Text("CANary saw the tank go from \(f.from) % to \(f.to) %\(f.odometer.map { " at \(Due.distance($0, v.unit))" } ?? ""). There's no fuel record yet.")
+                Text("CANary saw the tank go from \(f.from) % to \(f.to) %\(f.odometer.map { " at \(Due.distance($0, v.unit))" } ?? "")\(f.estFuel.map { ", about \($0.formatted()) \(f.estFuelUnit)" } ?? ""). There's no fuel record yet.")
                     .font(.gbFootnote).foregroundStyle(GB.text2)
             }
             Spacer(minLength: 4)
             Button("Add") {
-                var p: [String: String] = ["odometer": String(f.odometer ?? v.odometer), "notes": "Fill-up noticed by CANary (\(f.from) % to \(f.to) %)"]
+                var p: [String: String] = ["odometer": String(f.odometer ?? v.odometer),
+                                           "notes": "Fill-up noticed by CANary (\(f.from) % to \(f.to) %)" + (f.estFuel.map { "; about \($0.formatted()) \(f.estFuelUnit) by the engine's count since the last fill-up" } ?? "")]
+                if let est = f.estFuel { p["fuelConsumed"] = String(est) }
                 if Due.parseDate(f.date) != nil { p["date"] = String(f.date.prefix(10)) }
                 presenter.open(.edit(vehicleId: v.id, kind: "fuel", prefill: p))
             }

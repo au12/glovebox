@@ -134,7 +134,7 @@
                 <tr><th>Test</th><th>Result</th><th>Limits</th><th></th></tr>
                 @foreach (var t in shown)
                 {
-                    <tr><td>@t.Name</td><td>@t.Value.ToString("0.###") @t.Unit</td><td>@t.Min.ToString("0.###") to @t.Max.ToString("0.###")</td><td>@(t.Passed ? "close" : "failed")</td></tr>
+                    <tr><td>@t.Name</td><td>@t.Value.ToString("0.###") @t.Unit</td><td>@(t.RealLimits switch { "min" => $"at least {t.Min:0.###}", "max" => $"at most {t.Max:0.###}", "none" => "none", _ => $"{t.Min:0.###} to {t.Max:0.###}" })</td><td>@(t.Passed ? "close" : "failed")</td></tr>
                 }
             </table>
         }

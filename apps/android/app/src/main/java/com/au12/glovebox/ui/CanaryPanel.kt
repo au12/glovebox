@@ -102,7 +102,15 @@ fun CanaryPanel(v: GVehicle) {
                             Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(t.optString("name"), style = MaterialTheme.typography.bodyMedium)
-                                Hint("${sig3(t.optDouble("value"))}${unit(t.optString("unit"))}, allowed ${sig3(t.optDouble("min"))} to ${sig3(t.optDouble("max"))}")
+                                val u = unit(t.optString("unit"))
+                                /* a limit at the end of what the result can hold ("allowed 0 to 65535") limits nothing */
+                                val allowed = when (t.optString("limits", "both")) {
+                                    "none" -> "no limit set"
+                                    "min" -> "at least ${sig3(t.optDouble("min"))}$u"
+                                    "max" -> "at most ${sig3(t.optDouble("max"))}$u"
+                                    else -> "allowed ${sig3(t.optDouble("min"))} to ${sig3(t.optDouble("max"))}"
+                                }
+                                Hint("${sig3(t.optDouble("value"))}$u, $allowed")
                             }
                         }
                     }

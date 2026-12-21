@@ -20,6 +20,11 @@ namespace CarCareTracker.Canary
             public string? Missing;
             /// <summary>Every signal the check's conditions and value refer to.</summary>
             public List<string> Signals = new();
+            /// <summary>Columns of the "moves" readings its value refers to directly.</summary>
+            public List<int> Moving = new();
+            /// <summary>Time its conditions held while one of those had a value but had not changed yet.</summary>
+            public double StuckS;
+            public int StuckColumn = -1;
             public CanaryCheckState State = new();
             public float[] Res = new float[CanaryCheckState.Reservoir];
             public long GateRun;
@@ -30,11 +35,18 @@ namespace CarCareTracker.Canary
         private readonly List<Running> _checks = new();
 
         /// <summary>
+        /// "moves" readings: whether each has changed since its first value in this drive (the device's
+        /// track_moves). Compared as the recording holds them, which is how the device compares them too.
+        /// </summary>
+        private readonly Dictionary<int, (bool Has, double First, bool Moved)> _moving = new();
+        private readonly Dictionary<int, string> _columnName = new();
+
+        /// <summary>
         /// Prepares the checks for one log. <paramref name="resolve"/> maps a signal id to its column
         /// in the values array; a check that needs a signal the log does not have is reported as
-        /// unavailable instead of failing.
+        /// unavailable instead of failing. <paramref name="moves"/> says which readings are marked "moves".
         /// </summary>
-        public CanaryCheckEngine(IEnumerable<CanaryCheck> checks, Func<string, int> resolve)
+        public CanaryCheckEngine(IEnumerable<CanaryCheck> checks, Func<string, int> resolve, Func<string, bool>? moves = null)
         {
             foreach (var check in checks)
             {
@@ -63,7 +75,18 @@ namespace CarCareTracker.Canary
                 }
                 if (running.Missing == null)
                 {
-                    running.Value = CanaryExpr.Compile(check.Value, Resolve, out _);
+                    int ValueResolve(string name)
+                    {
+                        int index = Resolve(name);
+                        if (index >= 0 && moves != null && moves(name) && !running.Moving.Contains(index) && running.Moving.Count < 4)
+                        {
+                            running.Moving.Add(index);
+                            _moving[index] = (false, 0, false);
+                            _columnName[index] = name;
+                        }
+                        return index;
+                    }
+                    running.Value = CanaryExpr.Compile(check.Value, ValueResolve, out _);
                     if (running.Value == null)
                     {
                         running.Missing = missing ?? "its value";
@@ -88,6 +111,16 @@ namespace CarCareTracker.Canary
         /// <summary>One half-second step. <paramref name="values"/> holds the current reading of every signal, NaN when stale.</summary>
         public void Tick(double[] values, double tripTimeS)
         {
+            foreach (int column in _moving.Keys.ToList())
+            {
+                var m = _moving[column];
+                double v = column < values.Length ? values[column] : double.NaN;
+                if (m.Moved || double.IsNaN(v))
+                {
+                    continue;
+                }
+                _moving[column] = !m.Has ? (true, v, false) : v != m.First ? (true, m.First, true) : m;
+            }
             foreach (var r in _checks)
             {
                 if (r.Missing != null || r.Value == null)
@@ -100,6 +133,37 @@ namespace CarCareTracker.Canary
                     r.PrevTrue = false;
                     r.GateRun = 0;
                     continue;
+                }
+                if (r.Moving.Count > 0)
+                {
+                    /* a reading that should move has sat on one figure so far: not evidence of anything yet */
+                    bool ok = true;
+                    int stuck = -1;
+                    foreach (int column in r.Moving)
+                    {
+                        var m = _moving[column];
+                        if (m.Moved)
+                        {
+                            continue;
+                        }
+                        ok = false;
+                        if (m.Has && stuck < 0)
+                        {
+                            stuck = column;
+                        }
+                    }
+                    if (!ok)
+                    {
+                        if (stuck >= 0)
+                        {
+                            r.StuckS += TickS;
+                            r.StuckColumn = stuck;
+                        }
+                        r.PrevTrue = false;
+                        r.GateRun = 0;
+                        continue;
+                    }
+                    r.StuckColumn = -1;
                 }
                 if (++r.GateRun * TickS <= r.Check.SettleS)
                 {
@@ -199,6 +263,11 @@ namespace CarCareTracker.Canary
                 r.State.Res = r.Res.AsSpan(0, kept).ToArray();
                 var result = Evaluate(r.Check, r.State, tripTimeS);
                 result.State = r.State;
+                if (result.Status == CanarySeverity.NoData && r.StuckColumn >= 0 && r.StuckS >= r.Check.MinTimeS)
+                {
+                    string column = _columnName.GetValueOrDefault(r.StuckColumn, string.Empty);
+                    result.Stuck = nameOf?.Invoke(column) ?? column;
+                }
                 results.Add(result);
             }
             return results;

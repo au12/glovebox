@@ -167,8 +167,18 @@ With CANary 0.2.0 or later on the device:
 
 - **The car's own tests.** The engine computer tests its catalytic converter, oxygen sensors, EGR
   and more while the car is driven. The device reads the results once a drive; the report lists the
-  newest of the week against their limits and marks a result that passes but sits within a tenth
-  of its range from a limit, which is often the first sign of wear.
+  newest of the week against their limits and marks a result that passes but sits near a limit,
+  which is often the first sign of wear. Only real limits count: a limit at the end of what the
+  result can hold (a count "allowed 0 to 65535") limits nothing, so such a result reads "no limit
+  set", and one with a single real limit reads "at most 500 ms" or "at least 100 %". Near means
+  within a tenth of the span between two real limits, or of the only one; one figure checked against
+  an upper and a lower limit in two results is judged against the window the two make. CANary 0.5
+  sends its own judgement; for results from older firmware Glovebox works it out the same way.
+- **Readings that never change.** A reading the profile marks `"moves"` (a temperature, a pressure,
+  boost) cannot sit on one exact figure for a whole drive. A check measuring it waits until it has
+  changed; if it never does, the report says "Not judged" and names the reading instead of giving a
+  verdict, because a dead sensor or an identifier that answers a constant is not evidence. A 2018
+  Tiguan's low-side fuel pressure read 0 on every drive and would otherwise be "critical" every time.
 - **Conditions when a fault was stored.** A stored engine code in the report has the freeze frame
   saved with it: engine speed, road speed, load, temperatures and fuel trims.
 - **Battery.** Two checks: the dip while starting, and the resting voltage after the car has stood

@@ -161,7 +161,8 @@ namespace CarCareTracker.Canary
                 profile = profileFor(header);
                 if (profile != null)
                 {
-                    engine = new CanaryCheckEngine(profile.Checks, id => byId.GetValueOrDefault(id, -1));
+                    var moving = profile.Signals.Where(s => s.Moves).Select(s => s.Id).ToHashSet();
+                    engine = new CanaryCheckEngine(profile.Checks, id => byId.GetValueOrDefault(id, -1), moving.Contains);
                 }
             }
 
@@ -291,7 +292,9 @@ namespace CarCareTracker.Canary
             trip.Profile = header.ProfileId;
             trip.ProfileHash = header.ProfileHash;
             trip.Tuned = profile?.Tuned == true && profile.Hash == header.ProfileHash;
-            trip.Start = header.Start > 0 ? header.Start : startIfUnknown;
+            /* the recording's own start, unless no clock could have given it; then what the device sent with the
+               upload (it dates such drives once it learns the time), then nothing */
+            trip.Start = PlausibleStart(header.Start) ? header.Start : PlausibleStart(startIfUnknown) ? startIfUnknown : 0;
             trip.DurationS = Math.Round(duration, 1);
             trip.DistanceKm = Math.Round(trip.DistanceKm, 3);
             trip.FuelL = Math.Round(trip.FuelL, 3);
@@ -405,6 +408,18 @@ namespace CarCareTracker.Canary
 
         private static int KindRank(string kind) => kind switch { "stored" => 3, "permanent" => 2, _ => 1 };
 
+        /// <summary>
+        /// Not trouble codes: FFFF read as a code (U3FFF; a 2018 Tiguan's instrument cluster lists it on every drive)
+        /// and an empty slot (P0000). Firmware 0.5 and later drops them; this keeps older drives clean too.
+        /// </summary>
+        public static bool IsFiller(string code) => code is "U3FFF" or "P0000";
+
+        /// <summary>
+        /// A start time no clock could have given: before 2020, or days in the future. Firmware before 0.5 believed
+        /// a real-time clock that had lost its power, and dated drives in 2110.
+        /// </summary>
+        public static bool PlausibleStart(long unix) => unix >= 1577836800 && unix <= DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 2 * 86400;
+
         public static List<CanarySelfTest> ReadSelfTests(JsonElement list)
         {
             var result = new List<CanarySelfTest>();
@@ -433,19 +448,27 @@ namespace CarCareTracker.Canary
                     Min = min,
                     Max = max,
                     Unit = t.TryGetProperty("unit", out var u) ? CanaryJson.Str(u) ?? string.Empty : string.Empty,
-                    Passed = !(t.TryGetProperty("passed", out var p) && p.ValueKind == JsonValueKind.False)
+                    Passed = !(t.TryGetProperty("passed", out var p) && p.ValueKind == JsonValueKind.False),
+                    Uas = t.TryGetProperty("uas", out var uas) && uas.ValueKind == JsonValueKind.Number && uas.GetDouble() is >= 1 and <= 255 ? (int)uas.GetDouble() : null,
+                    Limits = t.TryGetProperty("limits", out var lim) && CanaryJson.Str(lim) is "both" or "min" or "max" or "none" ? CanaryJson.Str(lim) : null,
+                    Near = t.TryGetProperty("close", out var cl) && cl.ValueKind is JsonValueKind.True or JsonValueKind.False ? cl.ValueKind == JsonValueKind.True : null
                 });
                 if (result.Count >= 200)
                 {
                     break; /* the device keeps at most 96 */
                 }
             }
+            CanarySelfTestLimits.Fill(result); /* older firmware sent neither: judge them here, as the device would */
             return result;
         }
 
         public static CanaryCode? ReadCode(JsonElement c)
         {
             if (c.ValueKind != JsonValueKind.Object || !c.TryGetProperty("code", out var codeElement) || CanaryJson.Str(codeElement) is not string code)
+            {
+                return null;
+            }
+            if (IsFiller(code))
             {
                 return null;
             }

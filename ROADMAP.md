@@ -2,6 +2,10 @@
 
 Where Glovebox is headed. Nothing here has a date. The device side has its own roadmap in the [CANary repository](https://github.com/au12/CANary/blob/main/ROADMAP.md).
 
+## Built, not released yet
+
+- With CANary from its first real drives (a 2018 Tiguan): checks don't judge a reading that never changes ("Not judged" names it); filler codes (U3FFF) and impossible start dates (2110) from older firmware are ignored, the start sent with the upload used instead; self-test limits judged by the result's scaling, worded "at most" / "at least" / "no limit set"; fill-ups offered with the amount the engine counted since the fill-up before; the pre-ignition check's guide; the Android app's engine brought up to date.
+
 ## Shipped
 
 - **0.9.0** Service goals: reminders grouped into one repeating job with starters (oil change, brake check, state inspection, major service), lines folded into their job's row and its ntfy notification, a checklist when it's logged, failed inspection points left due, the same on both phones and offline. Service types: description fields that suggest what the car had done lately and a shared list of names, managed in Settings. From @dambry's pull request #14.

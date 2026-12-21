@@ -272,14 +272,26 @@ else
             <summary><i class="bi bi-chevron-right"></i>@T("The car's own tests") <small>@week.SelfTests.Count results@(failedTests > 0 ? $", {failedTests} failed" : closeTests > 0 ? $", {closeTests} close to the limit" : ", all passed"), read @Day(week.SelfTestsAt ?? now)</small></summary>
             <p class="cn-note">The engine computer tests parts such as the catalytic converter and oxygen sensors while the car is driven. A result close to its limit is often the first sign of wear, well before a warning light.</p>
             <div class="cn-sheet">
-                @foreach (var t in week.SelfTests)
+                @foreach (var t in week.SelfTests.OrderBy(x => x.Passed).ThenByDescending(x => x.Close).ThenBy(x => x.Mid))
                 {
                     double span2 = t.Max - t.Min, pos = span2 > 0 ? Math.Clamp(100 * (t.Value - t.Min) / span2, 0, 100) : 50;
+                    string unit = t.Unit == "°" ? "°" : t.Unit.Length > 0 ? " " + t.Unit : "";
+                    /* a limit at the end of what the result can hold ("allowed 0 to 65535") limits nothing */
+                    string limits = t.RealLimits switch
+                    {
+                        "none" => "no limit set",
+                        "min" => $"at least {Sig3(t.Min)}{unit}",
+                        "max" => $"at most {Sig3(t.Max)}{unit}",
+                        _ => $"allowed {Sig3(t.Min)} to {Sig3(t.Max)}"
+                    };
                     <div class="cn-code cn-wide">
                         @CanaryHtml.Lamp(!t.Passed ? CanarySeverity.Warning : t.Close ? CanarySeverity.Advisory : CanarySeverity.Ok)
                         <div class="cn-code-id">@t.Name</div>
-                        <div class="cn-code-what">@Sig3(t.Value)@(t.Unit == "°" ? "°" : t.Unit.Length > 0 ? " " + t.Unit : ""), allowed @Sig3(t.Min) to @Sig3(t.Max)@(!t.Passed ? ". Failed." : t.Close ? ". Passing, but close to the limit." : "")
-                            <span class="cn-st-bar" aria-hidden="true"><i style="left:@pos.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)%"></i></span></div>
+                        <div class="cn-code-what">@Sig3(t.Value)@unit, @limits@(!t.Passed ? ". Failed." : t.Close ? ". Passing, but close to the limit." : "")
+                            @if (t.RealLimits == "both")
+                            {
+                                <span class="cn-st-bar" aria-hidden="true"><i style="left:@pos.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)%"></i></span>
+                            }</div>
                     </div>
                 }
             </div>
@@ -348,7 +360,14 @@ else
                     <article class="cn-finding cn-compact cn-wide">
                         @CanaryHtml.Lamp(CanarySeverity.NoData)
                         <h4>@c.Check.Title</h4>
-                        <p class="cn-say">Needs @CanaryFormat.Duration(c.Check.MinTimeS) of @(c.Check.Needs ?? "the right driving conditions"). @(c.SeenS > 0 ? $"{CanaryFormat.Duration(c.SeenS)} {span}." : $"None {span}.")</p>
+                        @if (c.Stuck != null)
+                        {
+                            <p class="cn-say">Not judged: @c.Stuck has not changed at all on a drive, which a working sensor would. The sensor may be faulty, or this car may not really report it.</p>
+                        }
+                        else
+                        {
+                            <p class="cn-say">Needs @CanaryFormat.Duration(c.Check.MinTimeS) of @(c.Check.Needs ?? "the right driving conditions"). @(c.SeenS > 0 ? $"{CanaryFormat.Duration(c.SeenS)} {span}." : $"None {span}.")</p>
+                        }
                     </article>
                 }
             </div>
@@ -403,7 +422,7 @@ else
                     int flagged = trip.Checks.Count(x => x.Status.IsFinding());
                     <button type="button" class="cn-trip" onclick="canaryTrip('@trip.Id')">
                         @CanaryHtml.Lamp(trip.Worst.IsFinding() ? trip.Worst : trip.Worst == CanarySeverity.Ok ? CanarySeverity.Ok : CanarySeverity.NoData)
-                        <span class="cn-when">@(trip.Start > 0 ? when.ToString("t") : "Time not known")<small>@(flagged > 0 ? $"{flagged} {(flagged == 1 ? "finding" : "findings")}" : trip.Worst == CanarySeverity.Ok ? "All checks passed" : "Too short to judge")</small></span>
+                        <span class="cn-when">@(trip.Start > 0 ? when.ToString("t") : "Time not known")<small>@(flagged > 0 ? $"{flagged} {(flagged == 1 ? "finding" : "findings")}" : trip.Worst == CanarySeverity.Ok ? "All checks passed" : trip.DistanceKm < 0.1 && trip.DurationS < 180 ? "Switched on, not driven" : "Too short to judge")</small></span>
                         <span class="cn-num">@f.Distance(trip.DistanceKm, 1)</span>
                         <span class="cn-num cn-opt">@CanaryFormat.DriveTime(trip.DurationS)</span>
                         <span class="cn-num cn-opt">@f.Speed(trip.MaxSpeed)<small>top speed</small></span>

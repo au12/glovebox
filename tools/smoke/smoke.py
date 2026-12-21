@@ -207,9 +207,14 @@ def main():
                  {"mid": 1, "tid": 1, "name": "Oxygen sensor, bank 1 sensor 1", "value": 0.45, "min": 0.4, "max": 0.5, "unit": "V", "passed": True}]
         frame = {"coolant_temp": 88.0, "rpm": 2150.0, "speed": 72.0}
         lines = []
+        # recent, so the app is offered its fill-up, and after the first drive (a fixture just made is dated minutes ago)
+        fixture_start = next((int(l.split()[1]) for l in raw.decode().splitlines() if l.startswith("#start ")), 0)
+        start2 = max(now - 1800, fixture_start + 60)
         for line in raw.decode().splitlines():
+            if line.startswith("!") and line.split(" ", 2)[1:2] == ["selftests"]:
+                continue  # the recorded drive's own results; this drive carries the ones below
             if line.startswith("#start "):
-                line = f"#start {now - 1800}"  # recent, so the app is offered its fill-up
+                line = f"#start {start2}"
             if line.startswith("!0 dtc "):
                 line = "!0 dtc " + json.dumps({"codes": [{"code": "P0301", "kind": "stored", "module": "Engine (OBD-II)", "frame": frame}]})
                 lines.append("!0 selftests " + json.dumps({"tests": tests}))
@@ -218,7 +223,7 @@ def main():
             lines.append(line)
         raw2 = ("\n".join(lines) + "\n").encode()
         trip2 = "20261216T190406Z-smoke"
-        status, reply = srv.json("POST", f"/api/canary/trips/{trip2}/chunk?vehicleId={vehicle}&offset=0&total={len(raw2)}&crc={zlib.crc32(raw2) & 0xFFFFFFFF:08x}&device=canary-smoke&start={now - 1800}",
+        status, reply = srv.json("POST", f"/api/canary/trips/{trip2}/chunk?vehicleId={vehicle}&offset=0&total={len(raw2)}&crc={zlib.crc32(raw2) & 0xFFFFFFFF:08x}&device=canary-smoke&start={start2}",
                                  body=raw2, headers={"Content-Type": "application/octet-stream"})
         check("a drive with self-test results and a freeze frame uploads", bool(reply and reply.get("complete")), f"{status} {reply}")
         status, reply = srv.json("POST", "/Canary/SaveSettings", form={"vehicleId": str(vehicle), "recordOdometer": "true", "odometerUnit": "mi", "odometerOffset": "0",

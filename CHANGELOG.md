@@ -1,5 +1,39 @@
 # Changelog
 
+## Unreleased
+
+What a real car's first thirteen drives (a 2018 Tiguan on CANary 0.3 and 0.4) showed, fixed on the
+server and in the apps. Pairs with CANary 0.5.0, which fixes the device side.
+
+### Fixed
+- **A reading that never changes no longer gives a verdict.** A reading the vehicle profile marks
+  `"moves"` (a temperature, a pressure, boost) must change at least once during a drive before a check
+  measuring it counts, the same rule CANary 0.5 applies on the device. The Tiguan's low-side fuel
+  pressure read 0 kPa for every second of every drive (a dead identifier), which made every drive
+  "critical". The report now lists such a check as "Not judged" and names the reading.
+- **Drives dated 2110 are not believed.** CANary before 0.5 trusted a clock chip that had lost its
+  power. A drive whose own start time no clock could have given (before 2020, or days ahead) takes the
+  start the device sent with the upload (CANary 0.5 dates such drives once it learns the time), or
+  stays undated, instead of landing in the year 2110.
+- **Filler is not a trouble code.** "U3FFF" (FFFF in a control unit's list, on every drive of the
+  Tiguan, with the check engine light off) and "P0000" are left out, also from older drives.
+- **Self-tests "close to the limit" mean it.** Only real limits count: a limit at the end of what the
+  result can hold limits nothing, and one figure checked against an upper and a lower limit in two
+  results is judged against the window the two make. The Tiguan's 25 of 39 "close" results become 3. Results read "at
+  most 500 ms", "at least 100 %" or "no limit set" instead of "allowed 0 to 500" (report, mechanic
+  page, Android app).
+- Drives are analysed again with these rules (the analysis version goes to 2).
+
+### Added
+- **Fill-ups come with an amount.** When CANary counted the fuel used on every drive since the
+  fill-up before (CANary 0.5 reads the engine computer's own fuel rate), the apps offer the fill-up
+  with that amount filled in, in your volume unit, and say so in the note.
+- **Pre-ignition** in "What does this mean?": what to check first for CANary 0.5's new check, and
+  what the per-cylinder counters are.
+- The Android app's built-in CANary engine, profiles and device pages are CANary 0.5's: standard
+  readings from the engine, readings that never change not judged, fuel used per drive, the
+  Tiguan's corrected identifiers.
+
 ## v0.9.0 — 2026-12-21
 
 Service goals and service types, from an idea by @dambry ([#14](https://github.com/au12/glovebox/pull/14)). Thank you!

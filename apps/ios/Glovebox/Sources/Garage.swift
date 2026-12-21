@@ -193,7 +193,12 @@ struct GCanaryDevice {
 struct GRecall: Identifiable { let campaign: String; let component: String; let summary: String; let remedy: String; let date: String; let parkIt: Bool; var id: String { campaign } }
 
 /// A fill-up CANary noticed that has no fuel record yet.
-struct GFillUp: Identifiable { let tripId: String; let date: String; let odometer: Int?; let from: Int; let to: Int; var id: String { tripId } }
+struct GFillUp: Identifiable {
+    let tripId: String; let date: String; let odometer: Int?; let from: Int; let to: Int
+    /// The engine computer's count of the fuel used since the fill-up before, in the person's volume unit.
+    var estFuel: Double? = nil; var estFuelUnit: String = ""
+    var id: String { tripId }
+}
 
 struct GVehicle: Identifiable {
     let id: Int
@@ -302,7 +307,8 @@ enum GarageParser {
                           description: str(d["description"]), files: files(d["files"]))
             }.filter { !$0.files.isEmpty && docIds.insert($0.id).inserted },
             fillUps: list(o["fillUps"]).map { f in
-                GFillUp(tripId: str(f["tripId"]), date: str(f["date"]), odometer: intOrNil(f["odometer"]), from: int(f["from"]), to: int(f["to"]))
+                GFillUp(tripId: str(f["tripId"]), date: str(f["date"]), odometer: intOrNil(f["odometer"]), from: int(f["from"]), to: int(f["to"]),
+                        estFuel: dbl(f["estFuel"]).flatMap { $0 > 0 && $0 < 1000 ? $0 : nil }, estFuelUnit: str(f["estFuelUnit"]))
             }.filter { fillIds.insert($0.id).inserted },
             recalls: list(o["recalls"]).map { r in
                 GRecall(campaign: str(r["campaign"]), component: str(r["component"]), summary: str(r["summary"]), remedy: str(r["remedy"]),

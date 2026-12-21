@@ -55,6 +55,55 @@ static bool uas_scale(uint8_t id, uint16_t raw, double *out, const char **unit)
     return true;
 }
 
+/* Which of one result's limits mean anything, by its own scaling alone. */
+static int real_limits(const cn_selftest *t)
+{
+    bool sign = t->uas >= 0x81;
+    int base = sign ? t->uas - 0x80 : t->uas;
+    int real = 3;
+    if (base >= 1 && base < UAS_N && k_uas[base].unit) {
+        double mul = k_uas[base].mul, add = k_uas[base].add;
+        double lo_end = (sign ? -32768.0 : 0.0) * mul + add, hi_end = (sign ? 32767.0 : 65535.0) * mul + add;
+        double half = fabs(mul) / 2;
+        if (fabs(t->min - lo_end) <= half) real &= ~1; /* "at least the smallest number it can hold" limits nothing */
+        if (fabs(t->max - hi_end) <= half) real &= ~2;
+    }
+    return real;
+}
+
+int cn_selftest_limits(const cn_selftest *all, int n, int i, bool *close)
+{
+    const cn_selftest *t = &all[i];
+    int real = real_limits(t);
+    double lo = t->min, hi = t->max;
+    int window = real;
+    if (real == 1 || real == 2) {
+        /* the same figure, same monitor and unit, checked against the other side: one window in two results */
+        for (int j = 0; j < n; j++) {
+            const cn_selftest *o = &all[j];
+            if (j == i || o->mid != t->mid || strcmp(o->unit, t->unit) != 0 || o->value != t->value || real_limits(o) != 3 - real) continue;
+            if (real == 1) hi = o->max;
+            else lo = o->min;
+            if (lo < hi) window = 3;
+            else lo = t->min, hi = t->max;
+            break;
+        }
+    }
+    bool c = false;
+    if (t->value >= t->min && t->value <= t->max) {
+        if (window == 3) {
+            double span = hi - lo;
+            c = span > 0 && ((real & 1 && t->value - lo < span * 0.1) || (real & 2 && hi - t->value < span * 0.1));
+        } else if (window == 1) {
+            c = t->value - t->min < fabs(t->min) * 0.1;
+        } else if (window == 2) {
+            c = t->max - t->value < fabs(t->max) * 0.1;
+        }
+    }
+    if (close) *close = c;
+    return real;
+}
+
 /* What each standard monitor (OBDMID) tests, in words. */
 const char *cn_mid_name(uint8_t mid, char *buf, size_t n)
 {
@@ -168,11 +217,10 @@ bool cn_selftest_step(cn_engine *e)
     int failed = 0, close = 0;
     for (int i = 0; i < ntmp; i++) {
         const cn_selftest *t = &tmp[i];
+        bool near;
+        cn_selftest_limits(tmp, ntmp, i, &near);
         if (t->value < t->min || t->value > t->max) failed++;
-        else {
-            double span = t->max - t->min;
-            if (span > 0 && (t->value - t->min < span * 0.1 || t->max - t->value < span * 0.1)) close++;
-        }
+        else if (near) close++;
     }
     if (ntmp) cn_log(e, failed ? 'w' : 'i', "The car's own self-tests: %d results, %d failed, %d close to a limit", ntmp, failed, close);
     if (e->trip.active && ntmp) {
@@ -205,6 +253,13 @@ void cn_json_selftests(cn_engine *e, cn_jw *w)
         cn_jw_knum(w, "max", t->max, 4);
         cn_jw_kstr(w, "unit", t->unit);
         cn_jw_kbool(w, "passed", t->value >= t->min && t->value <= t->max);
+        /* which limits mean anything (a count "allowed 0 to 65535" has none), and whether it is near one */
+        bool near;
+        int real = cn_selftest_limits(e->selftests, e->nselftests, i, &near);
+        static const char *const limits[] = {"none", "min", "max", "both"};
+        cn_jw_kint(w, "uas", t->uas);
+        cn_jw_kstr(w, "limits", limits[real & 3]);
+        cn_jw_kbool(w, "close", near);
         cn_jw_end_obj(w);
     }
     cn_jw_end_arr(w);

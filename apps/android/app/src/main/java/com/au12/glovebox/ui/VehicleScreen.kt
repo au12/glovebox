@@ -290,7 +290,9 @@ fun VehicleScreen(vehicleId: Int, nav: Navigator) {
 private fun fillUpPrefill(f: GFillUp, v: GVehicle): JSONObject = JSONObject().apply {
     if (Due.parseDate(f.date) != null) put("date", f.date)
     put("odometer", f.odometer ?: v.odometer)
-    put("notes", "Fill-up noticed by CANary (${f.from} % to ${f.to} %)")
+    f.estFuel?.let { put("fuelConsumed", it) }
+    put("notes", "Fill-up noticed by CANary (${f.from} % to ${f.to} %)" +
+        (f.estFuel?.let { "; about $it ${f.estFuelUnit} by the engine's count since the last fill-up" } ?: ""))
 }
 
 @Composable
@@ -427,7 +429,8 @@ private fun FillUpCard(f: GFillUp, v: GVehicle, onAdd: () -> Unit) {
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text("Filled up on ${Due.shortDate(f.date)}?", style = MaterialTheme.typography.titleSmall)
-                Text("CANary saw the tank go from ${f.from} % to ${f.to} %${f.odometer?.let { " at ${Due.distance(it, v.unit)}" } ?: ""}. No fuel record yet.",
+                Text("CANary saw the tank go from ${f.from} % to ${f.to} %${f.odometer?.let { " at ${Due.distance(it, v.unit)}" } ?: ""}" +
+                    (f.estFuel?.let { ", about $it ${f.estFuelUnit}" } ?: "") + ". No fuel record yet.",
                     style = MaterialTheme.typography.bodySmall, color = gb.text2)
             }
             TextButton(onClick = onAdd) { Text("Add") }

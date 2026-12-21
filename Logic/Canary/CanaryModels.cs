@@ -153,6 +153,11 @@ namespace CarCareTracker.Canary
         public int Dec { get; set; } = 1;
         /// <summary>One of the readings imported by the hundred ("tier": "extended"): recorded, used by no check.</summary>
         public bool Extended { get; set; }
+        /// <summary>
+        /// "moves": a live measurement that cannot sit on one exact figure for a whole drive. A check measuring
+        /// it waits until it has changed, so a dead sensor or an identifier that answers a constant gives no verdict.
+        /// </summary>
+        public bool Moves { get; set; }
     }
 
     /// <summary>The parts of a vehicle profile the server needs: signal names and the health checks.</summary>
@@ -217,7 +222,8 @@ namespace CarCareTracker.Canary
                         Group = Str(s, "group") ?? string.Empty,
                         Rate = Str(s, "rate") ?? "medium",
                         Dec = Decimals(Num(s, "dec", 1)),
-                        Extended = Str(s, "tier") == "extended"
+                        Extended = Str(s, "tier") == "extended",
+                        Moves = s.TryGetProperty("moves", out var mv) && mv.ValueKind == JsonValueKind.True && !(s.TryGetProperty("log", out var lg) && lg.ValueKind == JsonValueKind.False)
                     });
                 }
             }
@@ -331,6 +337,11 @@ namespace CarCareTracker.Canary
         public double SeenS { get; set; }
         /// <summary>Why the check is unavailable, when it is.</summary>
         public string? Missing { get; set; }
+        /// <summary>
+        /// Not judged because a reading it measures (named here) never changed during the drive: a dead sensor
+        /// or an identifier that answers a constant. Set only when that held it back for its whole needed time.
+        /// </summary>
+        public string? Stuck { get; set; }
         public CanaryCheckState? State { get; set; }
     }
 
@@ -372,8 +383,147 @@ namespace CarCareTracker.Canary
         public double Max { get; set; }
         public string Unit { get; set; } = string.Empty;
         public bool Passed { get; set; } = true;
-        /// <summary>Passing, but within a tenth of the allowed range from a limit: often the first sign of wear.</summary>
-        public bool Close => Passed && Max > Min && Math.Min(Value - Min, Max - Value) / (Max - Min) < 0.1;
+        /// <summary>The result's unit and scaling id (SAE J1979), sent by firmware 0.5 and later.</summary>
+        public int? Uas { get; set; }
+        /// <summary>Which limits mean anything: "both", "min", "max" or "none". Sent by firmware 0.5 and later, worked out here for older results.</summary>
+        public string? Limits { get; set; }
+        /// <summary>Passing near a real limit, as the device judged it (firmware 0.5 and later), or as worked out here for older results.</summary>
+        public bool? Near { get; set; }
+        /// <summary>
+        /// Passing, but near a limit that means something: often the first sign of wear. A limit at the end of
+        /// what the result's scaling can hold ("allowed 0 to 65535") limits nothing and is never "near".
+        /// </summary>
+        public bool Close => Passed && (Near ?? CanarySelfTestLimits.Judge(new List<CanarySelfTest> { this }, 0).Close);
+        /// <summary>"both", "min", "max" or "none": which limits are real.</summary>
+        public string RealLimits => Limits ?? CanarySelfTestLimits.Judge(new List<CanarySelfTest> { this }, 0).Limits;
+    }
+
+    /// <summary>
+    /// Which of a self-test's limits are real, and whether a result is near one: the device's rule
+    /// (cn_selftest_limits in canary_core/src/extras.c). A limit sitting at the end of what the result's unit and
+    /// scaling can hold is no limit; one figure checked against an upper and a lower limit in two results is
+    /// judged against the window the two make. Results from firmware before 0.5 carry no scaling id, and their
+    /// figures were sent rounded to four decimals: any scaling with the same unit is tried, a little more loosely.
+    /// </summary>
+    public static class CanarySelfTestLimits
+    {
+        /// <summary>Unit and scaling ids 0x01 to 0x41: multiplier, offset and unit. 0x81 to 0xC1 are the same, signed.</summary>
+        private static readonly (double Mul, double Add, string Unit)?[] Scalings = Build();
+
+        private static (double, double, string)?[] Build()
+        {
+            var t = new (double, double, string)?[0x42];
+            void S(int id, double mul, double add, string unit) => t[id] = (mul, add, unit);
+            S(0x01, 1, 0, ""); S(0x02, 0.1, 0, ""); S(0x03, 0.01, 0, ""); S(0x04, 0.001, 0, ""); S(0x05, 0.0000305, 0, ""); S(0x06, 0.000305, 0, "");
+            S(0x07, 0.25, 0, "rpm"); S(0x08, 0.01, 0, "km/h"); S(0x09, 1, 0, "km/h"); S(0x0A, 0.000122, 0, "V"); S(0x0B, 0.001, 0, "V"); S(0x0C, 0.01, 0, "V");
+            S(0x0D, 0.00390625, 0, "mA"); S(0x0E, 0.001, 0, "A"); S(0x0F, 0.01, 0, "A"); S(0x10, 1, 0, "ms"); S(0x11, 100, 0, "ms"); S(0x12, 1, 0, "s");
+            S(0x13, 0.001, 0, "Ω"); S(0x14, 1, 0, "Ω"); S(0x15, 1000, 0, "Ω"); S(0x16, 0.1, -40, "°C"); S(0x17, 0.01, 0, "kPa"); S(0x18, 0.0117, 0, "kPa");
+            S(0x19, 0.079, 0, "kPa"); S(0x1A, 1, 0, "kPa"); S(0x1B, 10, 0, "kPa"); S(0x1C, 0.01, 0, "°"); S(0x1D, 0.5, 0, "°"); S(0x1E, 0.0000305, 0, "");
+            S(0x1F, 0.05, 0, ""); S(0x20, 0.00390625, 0, ""); S(0x21, 0.001, 0, "Hz"); S(0x22, 1, 0, "Hz"); S(0x23, 1000, 0, "Hz"); S(0x24, 1, 0, "");
+            S(0x25, 1, 0, "km"); S(0x26, 0.1, 0, "mV/ms"); S(0x27, 0.01, 0, "g/s"); S(0x28, 1, 0, "g/s"); S(0x29, 0.25, 0, "Pa/s"); S(0x2A, 0.001, 0, "kg/h");
+            S(0x2B, 1, 0, ""); S(0x2C, 0.01, 0, "g/cyl"); S(0x2D, 0.01, 0, "mg"); S(0x2E, 1, 0, ""); S(0x2F, 0.01, 0, "%"); S(0x30, 0.001526, 0, "%");
+            S(0x31, 0.001, 0, "L"); S(0x32, 0.0000305, 0, "in"); S(0x33, 0.00024414, 0, ""); S(0x34, 1, 0, "min"); S(0x35, 10, 0, "ms"); S(0x36, 0.01, 0, "g");
+            S(0x37, 0.1, 0, "g"); S(0x38, 1, 0, "g"); S(0x39, 0.01, -327.68, "%"); S(0x3A, 0.001, 0, "g"); S(0x3B, 0.0001, 0, "g"); S(0x3C, 0.1, 0, "µs");
+            S(0x3D, 0.01, 0, "mA"); S(0x3E, 0.00006103516, 0, "mm²"); S(0x3F, 0.01, 0, "L"); S(0x40, 1, 0, "ppm"); S(0x41, 0.01, 0, "µA");
+            return t;
+        }
+
+        private static bool AtEnd(double limit, double mul, double end) => Math.Abs(limit - end) <= Math.Max(Math.Abs(mul) / 2, 0.00005);
+
+        /// <summary>Works out Limits and Near for results that did not come with them (firmware before 0.5).</summary>
+        public static void Fill(List<CanarySelfTest> tests)
+        {
+            for (int i = 0; i < tests.Count; i++)
+            {
+                if (tests[i].Limits != null && tests[i].Near != null)
+                {
+                    continue;
+                }
+                var (limits, close) = Judge(tests, i);
+                tests[i].Limits ??= limits;
+                tests[i].Near ??= close;
+            }
+        }
+
+        private static (bool Min, bool Max) Real(CanarySelfTest t)
+        {
+            bool minReal = true, maxReal = true;
+            void Try(int id)
+            {
+                bool signed = id >= 0x81;
+                int b = signed ? id - 0x80 : id;
+                if (b < 1 || b >= Scalings.Length || Scalings[b] is not { } s)
+                {
+                    return;
+                }
+                double lo = (signed ? -32768.0 : 0.0) * s.Mul + s.Add, hi = (signed ? 32767.0 : 65535.0) * s.Mul + s.Add;
+                if (AtEnd(t.Min, s.Mul, lo)) minReal = false;
+                if (AtEnd(t.Max, s.Mul, hi)) maxReal = false;
+            }
+            if (t.Uas is int uas)
+            {
+                Try(uas);
+            }
+            else
+            {
+                for (int id = 1; id < Scalings.Length; id++)
+                {
+                    if (Scalings[id] is { } s && s.Unit == t.Unit)
+                    {
+                        Try(id);
+                        Try(id + 0x80);
+                    }
+                }
+            }
+            return (minReal, maxReal);
+        }
+
+        /// <summary>Result <paramref name="i"/> of <paramref name="all"/>: which limits are real, and whether it passes near one.</summary>
+        public static (string Limits, bool Close) Judge(IReadOnlyList<CanarySelfTest> all, int i)
+        {
+            var t = all[i];
+            var (minReal, maxReal) = Real(t);
+            double lo = t.Min, hi = t.Max;
+            bool window = minReal && maxReal;
+            if (minReal != maxReal)
+            {
+                /* the same figure, same monitor and unit, checked against the other side: one window in two results */
+                for (int j = 0; j < all.Count; j++)
+                {
+                    var o = all[j];
+                    if (j == i || o.Mid != t.Mid || o.Unit != t.Unit || o.Value != t.Value)
+                    {
+                        continue;
+                    }
+                    var (oMin, oMax) = Real(o);
+                    if (oMin == minReal || oMax == maxReal || oMin == oMax)
+                    {
+                        continue;
+                    }
+                    if (minReal) hi = o.Max; else lo = o.Min;
+                    if (lo < hi) window = true; else { lo = t.Min; hi = t.Max; }
+                    break;
+                }
+            }
+            bool close = false;
+            if (t.Value >= t.Min && t.Value <= t.Max)
+            {
+                if (window)
+                {
+                    double span = hi - lo;
+                    close = span > 0 && ((minReal && t.Value - lo < span * 0.1) || (maxReal && hi - t.Value < span * 0.1));
+                }
+                else if (minReal)
+                {
+                    close = t.Value - t.Min < Math.Abs(t.Min) * 0.1;
+                }
+                else if (maxReal)
+                {
+                    close = t.Max - t.Value < Math.Abs(t.Max) * 0.1;
+                }
+            }
+            return (minReal && maxReal ? "both" : minReal ? "min" : maxReal ? "max" : "none", close);
+        }
     }
 
     /// <summary>A service counter the car keeps itself (BMW's oil and spark plug countdowns).</summary>
@@ -388,7 +538,8 @@ namespace CarCareTracker.Canary
     /// <summary>One drive, as analysed by the server from its raw log.</summary>
     public sealed class CanaryTrip
     {
-        public const int CurrentVersion = 1;
+        /// <summary>2: readings marked "moves", filler codes and impossible start times (CANary 0.5).</summary>
+        public const int CurrentVersion = 2;
         /// <summary>Version of the analysis that produced this summary; older ones are redone.</summary>
         public int V { get; set; } = CurrentVersion;
         public string Id { get; set; } = string.Empty;

@@ -73,6 +73,8 @@ namespace CarCareTracker.Canary
         /// <summary>Of those, the drives where the check tripped.</summary>
         public int DrivesFlagged { get; set; }
         public string? Missing { get; set; }
+        /// <summary>No verdict because a reading it measures never changed on any drive: names that reading.</summary>
+        public string? Stuck { get; set; }
         public bool Muted { get; set; }
         /// <summary>new, worse, better, cleared, same or empty when there is nothing to compare with.</summary>
         public string Change { get; set; } = string.Empty;
@@ -324,6 +326,8 @@ namespace CarCareTracker.Canary
             }
             if (withData.Count == 0)
             {
+                /* nothing counted: say so if a frozen reading is why, rather than "needs more driving" */
+                result.Stuck = mine.LastOrDefault(x => x.Stuck != null)?.Stuck;
                 return result;
             }
             var pooled = CanaryCheckEngine.Evaluate(check, CanaryCheckEngine.Merge(check.Id, withData.Select(x => x.State!)), 0);

@@ -274,9 +274,10 @@ namespace CarCareTracker.Controllers
 
         /// <summary>
         /// Fill-ups CANary noticed in the last three weeks that have no fuel record within a day of them:
-        /// the app offers to add each one, with the odometer filled in.
+        /// the app offers to add each one, with the odometer filled in, and the amount when the engine
+        /// computer counted the fuel used on every drive since the fill-up before (in the person's volume unit).
         /// </summary>
-        private List<object> FillUps(int vehicleId, string unit)
+        private List<object> FillUps(int vehicleId, string unit, UserConfig userConfig)
         {
             var result = new List<object>();
             if (!_canary.Enabled || _canary.GetDevice(vehicleId) == null)
@@ -285,7 +286,26 @@ namespace CarCareTracker.Controllers
             }
             var clock = _reports.ClockFor(vehicleId);
             List<GasRecord>? gas = null;
-            foreach (var t in _canary.TripsSnapshot(vehicleId).Where(t => t.FillUp != null && t.Start > 0).OrderByDescending(t => t.Start).Take(10))
+            var dated = _canary.TripsSnapshot(vehicleId).Where(t => t.Start > 0).OrderBy(t => t.Start).ToList();
+            double? Burnt(CanaryTrip fill)
+            {
+                /* the fuel used since the previous fill-up CANary saw, if every drive in between counted it */
+                int at = dated.IndexOf(fill), before = dated.FindLastIndex(at - 1 < 0 ? 0 : at - 1, t => t.FillUp != null && t != fill);
+                if (at <= 0 || before < 0 || before >= at)
+                {
+                    return null;
+                }
+                var between = dated.Skip(before).Take(at - before).ToList();
+                if (between.Any(t => t.FuelL <= 0 && t.DistanceKm > 0.5))
+                {
+                    return null;
+                }
+                double litres = between.Sum(t => t.FuelL);
+                return litres >= 3 ? litres : null;
+            }
+            string volumeUnit = userConfig.UseUKMPG ? "gal (UK)" : userConfig.UseMPG ? "gal" : "L";
+            double perLitre = userConfig.UseUKMPG ? 1 / 4.54609 : userConfig.UseMPG ? 1 / 3.785411784 : 1;
+            foreach (var t in dated.Where(t => t.FillUp != null).OrderByDescending(t => t.Start).Take(10))
             {
                 var when = clock.Local(t.Start);
                 if (when < DateTime.Now.AddDays(-21))
@@ -298,7 +318,9 @@ namespace CarCareTracker.Controllers
                     continue;
                 }
                 int? odometer = t.FillUp!.OdoKm is > 0 ? (int)Math.Round(unit == "km" ? t.FillUp.OdoKm.Value : t.FillUp.OdoKm.Value / 1.609344) : null;
-                result.Add(new { tripId = t.Id, date = D(when), odometer, from = Math.Round(t.FillUp.From), to = Math.Round(t.FillUp.To) });
+                double? estimate = Burnt(t) is double l ? Math.Round(l * perLitre, 1) : null;
+                result.Add(new { tripId = t.Id, date = D(when), odometer, from = Math.Round(t.FillUp.From), to = Math.Round(t.FillUp.To),
+                    estFuel = estimate, estFuelUnit = estimate != null ? volumeUnit : null });
             }
             return result;
         }
@@ -504,7 +526,7 @@ namespace CarCareTracker.Controllers
                         costTotal = hideCosts ? (decimal?)null : total,
                         costPerDistance = hideCosts || distance <= 0 ? (decimal?)null : Math.Round(total / distance, 4)
                     },
-                    fillUps = canEdit ? FillUps(v.Id, unit) : new List<object>(),
+                    fillUps = canEdit ? FillUps(v.Id, unit, userConfig) : new List<object>(),
                     /* safety recalls from the last monthly check (CANary cars only) */
                     recalls = (_canary.Enabled ? _recalls.Get(v.Id)?.Recalls : null)?.Select(r => new { campaign = r.Campaign, component = r.Component, summary = r.Summary, remedy = r.Remedy, date = r.Date, parkIt = r.ParkIt }).ToList()
                 });
@@ -614,7 +636,7 @@ namespace CarCareTracker.Controllers
                         frame = c.Code.Frame
                     };
                 }).ToList(),
-                selfTests = w.SelfTests.Select(t => new { name = t.Name, value = t.Value, min = t.Min, max = t.Max, unit = t.Unit, passed = t.Passed, close = t.Close }).ToList(),
+                selfTests = w.SelfTests.Select(t => new { name = t.Name, value = t.Value, min = t.Min, max = t.Max, unit = t.Unit, passed = t.Passed, close = t.Close, limits = t.RealLimits }).ToList(),
                 device = device == null ? null : new
                 {
                     name = device.Name,
