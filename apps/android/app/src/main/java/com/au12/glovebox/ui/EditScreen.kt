@@ -168,7 +168,7 @@ fun EditScreen(screen: Screen.Edit, nav: Navigator) {
     val fuel = fuelUnit(v, meta)
     // Logging a service goal's job (0.9): its lines, ticked when they're due with it, move on with it.
     val job: GDue? = remember(data, screen) { if (!editing && screen.reminderId > 0) v.today().rows.firstOrNull { it.id == screen.reminderId && it.isGoalParent } else null }
-    var ticked by rememberSaveable(screen) { mutableStateOf(job?.goalLines?.filter { it.dueWith }?.map { it.due.id } ?: emptyList()) }
+    var ticked: List<Int> by rememberSaveable(screen) { mutableStateOf(job?.goalLines?.filter { it.dueWith }?.map { it.due.id } ?: emptyList<Int>()) }
 
     // ---- the form's state, kept across rotation
     val values = rememberSaveable(screen, saver = mapSaver()) {
