@@ -44,12 +44,12 @@ class TripNotifierTest {
     @Test fun summaryShowsStatsAndPendingUpload() {
         TripNotifier.show(app)
         val n = shown()!!
-        assertEquals("Trip complete · +12.4 mi", n.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        assertEquals("Drive complete · +12.4 mi", n.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
         val body = text(n)
         assertTrue(body, body.contains("25 min"))
         assertTrue(body, body.contains("avg 30 mph"))
         assertTrue(body, body.contains("odometer 61,236 mi"))
-        assertTrue(body, body.contains("Uploading to LubeLogger"))
+        assertTrue(body, body.contains("Sending to Glovebox"))
         // Dismissable, not ongoing.
         assertEquals(0, n.flags and Notification.FLAG_ONGOING_EVENT)
         assertTrue(n.flags and Notification.FLAG_AUTO_CANCEL != 0)
@@ -59,14 +59,14 @@ class TripNotifierTest {
         TripNotifier.show(app)
         assertTrue(store.setSummaryUpload(98_550, UploadOutcome.UPLOADED))
         TripNotifier.show(app, onlyIfShowing = true)
-        assertTrue(text(shown()!!).contains("✓ Uploaded 61,236 mi to LubeLogger"))
+        assertTrue(text(shown()!!).contains("✓ Sent 61,236 mi to Glovebox"))
     }
 
     @Test fun failureIsShownWithReason() {
         TripNotifier.show(app)
         store.setSummaryUpload(98_550, UploadOutcome.FAILED, "HTTP 401 (check the API key)")
         TripNotifier.show(app, onlyIfShowing = true)
-        assertTrue(text(shown()!!).contains("Upload failed: HTTP 401 (check the API key)"))
+        assertTrue(text(shown()!!).contains("Not sent: HTTP 401 (check the API key)"))
     }
 
     @Test fun dismissedSummaryIsNotResurrectedByTheUploadWorker() {
@@ -89,6 +89,6 @@ class TripNotifierTest {
     @Test fun kilometres() {
         Settings.get(app).update { putString("uploadUnit", "KILOMETERS") }
         TripNotifier.show(app)
-        assertEquals("Trip complete · +20 km", shown()!!.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        assertEquals("Drive complete · +20 km", shown()!!.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
     }
 }

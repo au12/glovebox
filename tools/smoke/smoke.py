@@ -577,6 +577,12 @@ def main():
         status, view = srv.json("GET", f"/api/app/canary/status?vehicleId={car}", headers=oh)
         check("the phone sees that Glovebox heard from CANary, and the key it uses", status == 200 and view.get("enabled") and (view.get("device") or {}).get("seenAt", 0) >= setup.get("serverTime", 0) - 5
               and (view.get("key") or {}).get("inUse") is True and (view.get("device") or {}).get("linkCode") == "246810", f"{status} {view}")
+        odo = (view.get("device") or {}).get("odometer", 0)
+        check("the phone sees the odometer CANary wrote to the car, so it can say no dongle is needed", odo > 0 and (view.get("device") or {}).get("recordsOdometer") is True
+              and (view.get("device") or {}).get("odometerAt", 0) > 0, str(view.get("device")))
+        status, sync = srv.json("GET", "/api/app/sync", headers=oh)
+        dev = next((v.get("canaryDevice") for v in (sync or {}).get("vehicles", []) if v.get("id") == car), None) or {}
+        check("the sync carries it too, for the phone to show offline", dev.get("odometer") == odo and dev.get("recordsOdometer") is True, str(dev))
         status, setup2 = srv.json("POST", f"/api/app/canary/setup?vehicleId={car}", body=b"{}", headers=oh)
         key2 = (setup2 or {}).get("apiKey")
         status, reply = srv.json("POST", f"/api/canary/checkin?vehicleId={car}", body=json.dumps(checkin).encode(), headers={"x-api-key": key1 or "", **jh})

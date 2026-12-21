@@ -209,7 +209,7 @@ private fun Root(activity: MainActivity) {
         Box(Modifier.fillMaxSize().then(insets)) {
             when (tab) {
                 Tab.GARAGE -> GarageStack(nav, garage)
-                Tab.CAR -> if (canaryOpen) CanaryDeviceScreen { canaryOpen = false } else DashboardScreen(activity, onOpenSettings = { tab = Tab.SETTINGS })
+                Tab.CAR -> if (canaryOpen) CanaryDeviceScreen { canaryOpen = false } else DashboardScreen(activity, onOpenSettings = { tab = Tab.SETTINGS }, onOpenCanary = { canaryOpen = true })
                 Tab.ACTIVITY -> ActivityScreen()
                 Tab.SETTINGS -> SettingsScreen(activity, onOpenCanary = { canaryOpen = true; tab = Tab.CAR })
             }

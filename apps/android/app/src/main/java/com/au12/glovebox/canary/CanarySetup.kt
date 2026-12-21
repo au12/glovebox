@@ -54,6 +54,10 @@ object CanarySetup {
         val firmware: String,
         val keyInUse: Boolean,
         val keyless: Boolean,
+        /** The last odometer CANary wrote to the car (the car's unit) and when (unix seconds); 0 for none yet. */
+        val odometer: Int = 0,
+        val odometerAt: Long = 0,
+        val recordsOdometer: Boolean = true,
     )
 
     /** How giving CANary this server's details went. */
@@ -116,6 +120,9 @@ object CanarySetup {
             firmware = device?.optString("firmware").orEmpty(),
             keyInUse = key?.optBoolean("inUse") ?: false,
             keyless = o.optBoolean("keyless"),
+            odometer = device?.optInt("odometer", 0)?.coerceAtLeast(0) ?: 0,
+            odometerAt = device?.optLong("odometerAt", 0)?.coerceAtLeast(0) ?: 0,
+            recordsOdometer = device?.optBoolean("recordsOdometer", true) ?: true,
         )
     }
 

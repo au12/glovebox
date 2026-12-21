@@ -39,10 +39,18 @@ On top of that it has the **Garage** tab described above, and opens any other pa
 signed in. Records added offline wait on the phone, with their attachments, and go at the next sync.
 
 **Settings** is one short list: the account (tap for sync, sign-out and anything waiting to send),
-**This phone's car**, **CANary**, **OBD dongle**, **Trip detection**, **Odometer records**, keeping
-documents on the phone, **Permissions** and **Advanced**. Each row says where it stands and opens a
+**This phone's car**, **CANary**, **OBD dongle**, **In the car** (how the phone knows you're driving),
+**Odometer records**, keeping documents on the phone, **Permissions** and **Advanced**. Each row says where it stands and opens a
 page with the details. Anything that needs doing (a missing permission, records the server refused)
 shows at the top.
+
+**The odometer comes from one device, never two.** A car with CANary needs no OBD dongle: CANary
+reads the dash odometer and Glovebox writes one odometer record a day from its check-ins. The apps
+say so: the **Drive** tab shows CANary's last reading with when it was written, **OBD dongle** reads
+"Not needed: CANary reads the odometer", and Settings > CANary has an **Odometer** row (or says the
+car's odometer records are switched off on the web). A car without CANary uses an OBD dongle, and
+the Drive tab shows the dongle's reading and what was sent to Glovebox. The Drive tab's setup list
+asks for one or the other, never both.
 
 **CANary on the phone.** With **Run CANary's checks on the phone** switched on (Settings > OBD dongle;
 shown when CANary is on in Glovebox), the app runs CANary's own engine, the same C
@@ -182,7 +190,7 @@ All routes take the token in the `x-api-key` header.
 | `GET /api/app/sync?version=` | Everything kept offline, in one reply: who is signed in and what the token may do (`account`), the server's language and currency, and the vehicles you can see (not sold), each with its photo, plate, odometer and the day of that reading, its usual pace, what's due in the web garage's order (soonest first, with the same status, gauge and heads-up as the web), notes, the documents on every kind of record, recent history, how many records of each kind, and the figures at a glance (fuel economy, costs). `version` changes whenever any of it does; pass the last one and an unchanged reply is just `{"version", "unchanged": true}`. |
 | `GET /api/app/canary?vehicleId=&week=` | A vehicle's CANary week as data: findings with their sentence, causes and what to check first; trouble codes with their meaning and stored conditions; the car's own tests; the device's last check-in, battery and service counters. 404 while CANary is off. |
 | `POST /api/app/canary/setup?vehicleId=` | What a CANary device needs to send this car's check-ins and drives here: `{"ok", "vehicleId", "vehicleName", "odometerUnit", "apiKey", "serverTime", "serverUrl"}`. `apiKey` is a new key (View + Edit, named "CANary · the car", owned by whoever sets it up, the owner account included) on a server with a login, `null` without one; the device's older keys are deleted once it checks in with this one. The app passes it to CANary over Bluetooth. Needs Edit on the car. While CANary is off: 409 `{"code": "canary_off", "canEnable"}`. From 0.7.1; 0.7.1 refused the owner account and answered 404 while off. |
-| `GET /api/app/canary/status?vehicleId=` | The server's side of a car's CANary: `enabled`, `canEnable` (the owner account may switch it on), `auth`, `serverTime`, `serverUrl`, the device (`seenAt` in unix seconds, `checkins`, `drives`, `pendingTrips`, `firmware`, `vin`, `linkCode` for editors), the key it uses (`name`, `owner`, `via`, `inUse`) and `keyless` (it checks in without a key). From 0.8. |
+| `GET /api/app/canary/status?vehicleId=` | The server's side of a car's CANary: `enabled`, `canEnable` (the owner account may switch it on), `auth`, `serverTime`, `serverUrl`, the device (`seenAt` in unix seconds, `checkins`, `drives`, `pendingTrips`, `firmware`, `vin`, `linkCode` for editors, `odometer` and `odometerAt` for the last odometer CANary wrote to the car, `recordsOdometer`), the key it uses (`name`, `owner`, `via`, `inUse`) and `keyless` (it checks in without a key). From 0.8. |
 | `POST /api/app/canary/enable` | Switches CANary on for the server. The owner account only (403 otherwise). From 0.8. |
 | `GET /api/app/canary/vehicle?vin=` | Which of your cars a VIN belongs to: the one whose CANary reported it, or one with it in the plate or an extra field. `{"vehicleId", "vehicleName"}`, or `vehicleId: null`. From 0.8. |
 | `GET /api/app/guide` | The "What does this mean?" guide, with an ETag so an unchanged copy isn't downloaded again. |

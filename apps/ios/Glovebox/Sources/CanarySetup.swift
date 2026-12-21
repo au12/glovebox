@@ -39,6 +39,10 @@ enum CanarySetup {
         let firmware: String
         let keyInUse: Bool
         let keyless: Bool
+        /// The last odometer CANary wrote to the car (the car's unit) and when (unix seconds); 0 for none yet.
+        var odometer = 0
+        var odometerAt: Int64 = 0
+        var recordsOdometer = true
     }
 
     /// How giving CANary this server's details went.
@@ -91,7 +95,17 @@ enum CanarySetup {
                           serverTime: int64(o["serverTime"]), hasDevice: device != nil, seenAt: int64(device?["seenAt"]),
                           drives: (device?["drives"] as? NSNumber)?.intValue ?? 0, pending: (device?["pendingTrips"] as? NSNumber)?.intValue ?? 0,
                           firmware: device?["firmware"] as? String ?? "", keyInUse: key?["inUse"] as? Bool ?? false,
-                          keyless: o["keyless"] as? Bool ?? false)
+                          keyless: o["keyless"] as? Bool ?? false,
+                          odometer: max(0, (device?["odometer"] as? NSNumber)?.intValue ?? 0),
+                          odometerAt: max(0, int64(device?["odometerAt"])),
+                          recordsOdometer: device?["recordsOdometer"] as? Bool ?? true)
+    }
+
+    /// "61,234 mi · 2 hours ago": the odometer CANary last wrote to the car; nil before the first one.
+    static func odometerText(_ value: Int, at: Int64, unit: String?) -> String? {
+        guard value > 0 else { return nil }
+        let when = Date(timeIntervalSince1970: TimeInterval(at)).formatted(.relative(presentation: .named))
+        return "\(value.formatted()) \(unit == "km" ? "km" : "mi") · \(when)"
     }
 
     /// The car a VIN belongs to among this account's cars, by Glovebox's records; nil when none or the server can't say.

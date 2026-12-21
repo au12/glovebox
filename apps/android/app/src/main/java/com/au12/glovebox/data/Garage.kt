@@ -142,7 +142,11 @@ data class GRecall(val campaign: String, val component: String, val summary: Str
 data class GFillUp(val tripId: String, val date: String, val odometer: Int?, val from: Int, val to: Int)
 
 /** The car's CANary device as Glovebox knows it. [seenAt]: unix seconds of its last check-in (0 from a server before 0.8). */
-data class GCanaryDevice(val id: String, val name: String, val linkCode: String?, val firmware: String, val seenAt: Long = 0, val vin: String = "")
+/** [odometer] is the last reading CANary wrote to the car (the car's unit), at [odometerAt] (unix seconds); 0 for none yet. */
+data class GCanaryDevice(
+    val id: String, val name: String, val linkCode: String?, val firmware: String, val seenAt: Long = 0, val vin: String = "",
+    val odometer: Int = 0, val odometerAt: Long = 0, val recordsOdometer: Boolean = true,
+)
 
 data class GNote(val id: Int, val title: String, val text: String, val pinned: Boolean, val files: List<GFile>, val tags: List<String> = emptyList())
 
@@ -205,7 +209,8 @@ object GarageParser {
             canary = o.bool("canary"),
             canaryDevice = o.optJSONObject("canaryDevice")?.let { d ->
                 GCanaryDevice(d.str("id"), d.str("name"), d.str("linkCode").takeIf { it.length == 6 && it.all(Char::isDigit) }, d.str("firmware"),
-                    d.optLong("seenAt", 0).coerceAtLeast(0), d.str("vin"))
+                    d.optLong("seenAt", 0).coerceAtLeast(0), d.str("vin"),
+                    d.optInt("odometer", 0).coerceAtLeast(0), d.optLong("odometerAt", 0).coerceAtLeast(0), d.optBoolean("recordsOdometer", true))
             },
             due = o.objects("due").map(::due).distinctBy { it.id },
             notes = o.objects("notes").map { n ->

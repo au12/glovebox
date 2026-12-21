@@ -47,7 +47,7 @@ fun ActivityScreen() {
                 Icon(Icons.Outlined.History, null, tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(40.dp))
                 Spacer(Modifier.size(8.dp))
                 Text("No activity yet", style = MaterialTheme.typography.titleMedium)
-                Hint("Connections, trips and uploads will show up here.")
+                Hint("Connections, drives and what was sent to Glovebox show up here.")
             }
         }
         return

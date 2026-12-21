@@ -125,17 +125,17 @@ fun SignInScreen(scannedLink: String? = null, onScan: (() -> Unit)? = null) {
                 OutlinedTextField(password, { password = it }, label = { Text("Password") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done))
-                Hint("On a server without sign-in, leave these empty.")
+                Hint("The same name and password you use on the web. On a server without sign-in, leave these empty.")
             }
             1 -> {
-                OutlinedTextField(code, { code = it }, label = { Text("Link code") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                OutlinedTextField(code, { code = it }, label = { Text("Sign-in link") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                     placeholder = { Text("glovebox://link?…") })
-                Hint("In Glovebox on the web: Admin › Phones & keys › Link a phone (or Phones & keys in your account menu). Scan the code, or paste the link here.")
+                Hint("A sign-in code comes from Glovebox on the web: Phones & keys › Link a phone (under Admin, or in your account menu). Whoever runs your Glovebox can also make one for you. Scan it, or paste the link here.")
             }
             else -> {
                 OutlinedTextField(code, { code = it }, label = { Text("API key") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                     visualTransformation = PasswordVisualTransformation())
-                Hint("An Editor key from Admin › Phones & keys › Make a key. This also works with a LubeLogger server, for the odometer only.")
+                Hint("A key that can edit, from Phones & keys › Make a key on the web. A plain LubeLogger server works too, for odometer records only.")
             }
         }
         if (error != null) Text(error!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
@@ -146,8 +146,8 @@ fun SignInScreen(scannedLink: String? = null, onScan: (() -> Unit)? = null) {
         }
         Spacer(Modifier.size(8.dp))
         if (mode != 0) TextButton(onClick = { mode = 0; error = null }) { IconText(Icons.Outlined.Login, "Sign in with a password") }
-        if (onScan != null) TextButton(onClick = { error = null; onScan() }) { IconText(Icons.Outlined.QrCode2, "Scan a code from Link a phone") }
-        if (mode != 1) TextButton(onClick = { mode = 1; error = null }) { IconText(Icons.Outlined.QrCode2, "Paste a link code") }
+        if (onScan != null) TextButton(onClick = { error = null; onScan() }) { IconText(Icons.Outlined.QrCode2, "Scan a sign-in code") }
+        if (mode != 1) TextButton(onClick = { mode = 1; error = null }) { IconText(Icons.Outlined.QrCode2, "Paste a sign-in link") }
         if (mode != 2) TextButton(onClick = { mode = 2; error = null }) { IconText(Icons.Outlined.Key, "Use an API key") }
     }
 }

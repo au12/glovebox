@@ -89,16 +89,21 @@ final class GarageTests: XCTestCase {
     func testReadsWhatA08ServerAddsForCanary() throws {
         let text = String(decoding: sample, as: UTF8.self)
             .replacingOccurrences(of: "\"vehicles\":[", with: "\"account\":{\"name\":\"root\",\"permissions\":[\"View\",\"Edit\"],\"owner\":true,\"admin\":true},\"vehicles\":[")
-            .replacingOccurrences(of: "\"firmware\":\"0.3.0\"}", with: "\"firmware\":\"0.4.0\",\"seenAt\":1766246400,\"vin\":\"WBA4B3C55GG123456\"}")
+            .replacingOccurrences(of: "\"firmware\":\"0.3.0\"}", with: "\"firmware\":\"0.4.0\",\"seenAt\":1766246400,\"vin\":\"WBA4B3C55GG123456\",\"odometer\":61234,\"odometerAt\":1766246000,\"recordsOdometer\":false}")
         let g = try GarageParser.parse(Data(text.utf8))
         XCTAssertTrue(g.account.owner)
         XCTAssertTrue(g.account.admin)
         XCTAssertEqual(g.vehicles[0].canaryDevice?.seenAt, 1766246400)
         XCTAssertEqual(g.vehicles[0].canaryDevice?.vin, "WBA4B3C55GG123456")
+        XCTAssertEqual(g.vehicles[0].canaryDevice?.odometer, 61234)
+        XCTAssertEqual(g.vehicles[0].canaryDevice?.odometerAt, 1766246000)
+        XCTAssertEqual(g.vehicles[0].canaryDevice?.recordsOdometer, false)
         let older = try GarageParser.parse(sample)
         XCTAssertFalse(older.account.owner)
         XCTAssertEqual(older.vehicles[0].canaryDevice?.seenAt, 0)
         XCTAssertEqual(older.vehicles[0].canaryDevice?.vin, "")
+        XCTAssertEqual(older.vehicles[0].canaryDevice?.odometer, 0)
+        XCTAssertEqual(older.vehicles[0].canaryDevice?.recordsOdometer, true)
     }
 
     func testReadsTheLinkCode() {

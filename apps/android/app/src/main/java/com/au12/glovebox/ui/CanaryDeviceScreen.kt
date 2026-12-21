@@ -63,7 +63,7 @@ fun CanaryDeviceScreen(onExit: () -> Unit) {
     if (settings.canaryMac == null) {
         val running = remember { PhoneCanary.start(ctx) }
         if (!running) {
-            Hint("CANary isn't running on this phone. Pair the car's CANary in Settings, or switch on \"Run CANary's checks on the phone\".", Modifier.padding(16.dp))
+            Hint("No CANary on this phone yet. Set up the car's CANary in Settings › CANary. A car with only an OBD dongle can run CANary's checks on the phone instead: Settings › OBD dongle.", Modifier.padding(16.dp))
             return
         }
         CanaryPages(onExit) { m, p, q, b -> PhoneCanary.api(m, p, q, b).let { (s, t) -> Triple(s, "application/json", t.toByteArray()) } }

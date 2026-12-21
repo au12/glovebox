@@ -40,7 +40,7 @@ class UploadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         }
         val km = state.pendingKm
         if (!settings.lubeLoggerConfigured) {
-            store.setUploadError("LubeLogger not configured")
+            store.setUploadError("No car chosen for this phone")
             report(km, UploadOutcome.NOT_CONFIGURED)
             return@withContext Result.success()
         }
@@ -56,24 +56,24 @@ class UploadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
             // fill-up by hand with a higher reading).
             val latest = runCatching { client.latestOdometer(settings.vehicleId) }.getOrNull()
             if (latest != null && latest >= value) {
-                EventLog.log("Upload skipped: LubeLogger already at $latest ≥ $value")
+                EventLog.log("Not sent: Glovebox already has $latest ≥ $value")
                 store.markUploaded(km, latest)
                 report(km, UploadOutcome.ALREADY_THERE)
                 return@withContext Result.success()
             }
             val msg = client.addOdometer(settings.vehicleId, value)
-            EventLog.log("Uploaded odometer $value ${settings.uploadUnit.label} to LubeLogger ($msg)")
+            EventLog.log("Sent odometer $value ${settings.uploadUnit.label} to Glovebox ($msg)")
             store.markUploaded(km, value)
             report(km, UploadOutcome.UPLOADED)
             Result.success()
         } catch (e: LubeLoggerClient.HttpError) {
-            EventLog.log("Upload failed: ${e.message}")
+            EventLog.log("Not sent: ${e.message}")
             store.setUploadError(e.message ?: "HTTP ${e.code}")
             val permanent = e.code in 400..499 && e.code != 408 && e.code != 429
             report(km, if (permanent) UploadOutcome.FAILED else UploadOutcome.RETRYING, shortReason(e))
             if (permanent) Result.failure() else Result.retry()
         } catch (e: Exception) {
-            EventLog.log("Upload failed: ${e.javaClass.simpleName}: ${e.message}")
+            EventLog.log("Not sent: ${e.javaClass.simpleName}: ${e.message}")
             store.setUploadError(e.message ?: e.javaClass.simpleName)
             report(km, UploadOutcome.RETRYING, shortReason(e))
             Result.retry()
@@ -112,7 +112,7 @@ class UploadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                 .setConstraints(constraints)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
                 .build()
-            EventLog.log("Upload queued ($reason)")
+            EventLog.log("Sending queued ($reason)")
             WorkManager.getInstance(context).enqueueUniqueWork(UNIQUE, ExistingWorkPolicy.REPLACE, req)
         }
 

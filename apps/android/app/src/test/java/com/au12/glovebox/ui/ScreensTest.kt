@@ -128,9 +128,9 @@ class ScreensTest {
             "Android Auto connected",
             "Trip started (Android Auto) at 98531 km = 61225 mi",
             "Trip ended (car Bluetooth/Android Auto disconnected): 98502 km = 61207 mi, +18 km",
-            "Upload queued (trip end)",
-            "Uploaded odometer 61207 mi to LubeLogger (Odometer Record Added)",
-            "Upload failed: HTTP 401 (check the API key / credentials and that the key has Editor rights)",
+            "Sending queued (trip end)",
+            "Sent odometer 61207 mi to Glovebox (Odometer Record Added)",
+            "Not sent: HTTP 401 (check the API key / credentials and that the key has Editor rights)",
         ).forEach(EventLog::log)
     }
 

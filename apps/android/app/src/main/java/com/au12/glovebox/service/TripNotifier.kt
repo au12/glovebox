@@ -41,7 +41,7 @@ object TripNotifier {
         val s = Settings.get(context).current
         val open = PendingIntent.getActivity(context, 1, Intent(context, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val title = "Trip complete · +${distance(sum.distanceKm, s.uploadUnit)}"
+        val title = "Drive complete · +${distance(sum.distanceKm, s.uploadUnit)}"
         val stats = stats(sum, s)
         val upload = uploadLine(sum, s)
         val n = NotificationCompat.Builder(context, GloveboxApp.CHANNEL_TRIPS)
@@ -49,7 +49,7 @@ object TripNotifier {
             .setContentTitle(title)
             .setContentText(upload)
             .setStyle(NotificationCompat.BigTextStyle().bigText("$stats\n$upload"))
-            .setSubText(if (sum.upload in failed) "Upload problem" else null)
+            .setSubText(if (sum.upload in failed) "Not sent to Glovebox" else null)
             .setContentIntent(open)
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
@@ -85,14 +85,14 @@ object TripNotifier {
     private fun uploadLine(sum: TripSummary, s: SettingsSnapshot): String {
         val value = NumberFormat.getIntegerInstance().format(s.toUploadValue(sum.endKm)) + " " + s.uploadUnit.label
         return when (sum.upload) {
-            UploadOutcome.QUEUED -> "Uploading to LubeLogger…"
-            UploadOutcome.WAITING_WIFI -> "Will upload to LubeLogger on Wi-Fi"
-            UploadOutcome.UPLOADED -> "✓ Uploaded $value to LubeLogger"
-            UploadOutcome.ALREADY_THERE -> "✓ LubeLogger already up to date"
-            UploadOutcome.BELOW_MIN -> "Not uploaded - under the minimum change"
-            UploadOutcome.NOT_CONFIGURED -> "Not uploaded - LubeLogger isn't set up"
-            UploadOutcome.RETRYING -> "Upload failed, will retry: ${sum.uploadMessage}".trimEnd(':', ' ')
-            UploadOutcome.FAILED -> "Upload failed: ${sum.uploadMessage}".trimEnd(':', ' ')
+            UploadOutcome.QUEUED -> "Sending to Glovebox…"
+            UploadOutcome.WAITING_WIFI -> "Goes to Glovebox on Wi-Fi"
+            UploadOutcome.UPLOADED -> "✓ Sent $value to Glovebox"
+            UploadOutcome.ALREADY_THERE -> "✓ Glovebox already has it"
+            UploadOutcome.BELOW_MIN -> "Not sent: shorter than the smallest change in Settings › Odometer records"
+            UploadOutcome.NOT_CONFIGURED -> "Not sent: choose this phone's car in Settings"
+            UploadOutcome.RETRYING -> "Not sent yet, will try again: ${sum.uploadMessage}".trimEnd(':', ' ')
+            UploadOutcome.FAILED -> "Not sent: ${sum.uploadMessage}".trimEnd(':', ' ')
         }
     }
 }

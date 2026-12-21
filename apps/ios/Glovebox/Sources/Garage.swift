@@ -160,7 +160,11 @@ struct GStats {
 }
 
 /// The car's CANary device as Glovebox knows it. `seenAt`: unix seconds of its last check-in (0 from a server before 0.8).
-struct GCanaryDevice { let id: String; let name: String; let linkCode: String?; let firmware: String; var seenAt: Int64 = 0; var vin = "" }
+/// `odometer` is the last reading CANary wrote to the car (the car's unit), at `odometerAt` (unix seconds); 0 for none yet.
+struct GCanaryDevice {
+    let id: String; let name: String; let linkCode: String?; let firmware: String; var seenAt: Int64 = 0; var vin = ""
+    var odometer = 0; var odometerAt: Int64 = 0; var recordsOdometer = true
+}
 
 /// A safety recall for the model and year (NHTSA), from Glovebox's last check.
 struct GRecall: Identifiable { let campaign: String; let component: String; let summary: String; let remedy: String; let date: String; let parkIt: Bool; var id: String { campaign } }
@@ -245,7 +249,10 @@ enum GarageParser {
             let code = str(d["linkCode"])
             device = GCanaryDevice(id: str(d["id"]), name: str(d["name"]),
                                    linkCode: code.count == 6 && code.allSatisfy { $0.isASCII && $0.isNumber } ? code : nil, firmware: str(d["firmware"]),
-                                   seenAt: max(0, (d["seenAt"] as? NSNumber)?.int64Value ?? 0), vin: str(d["vin"]))
+                                   seenAt: max(0, (d["seenAt"] as? NSNumber)?.int64Value ?? 0), vin: str(d["vin"]),
+                                   odometer: max(0, (d["odometer"] as? NSNumber)?.intValue ?? 0),
+                                   odometerAt: max(0, (d["odometerAt"] as? NSNumber)?.int64Value ?? 0),
+                                   recordsOdometer: (d["recordsOdometer"] as? Bool) ?? true)
         }
         let image = str(o["image"])
         let stats = o["stats"] as? [String: Any] ?? [:]

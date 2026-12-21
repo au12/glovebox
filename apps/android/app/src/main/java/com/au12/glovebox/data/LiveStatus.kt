@@ -18,7 +18,7 @@ enum class DongleState(val label: String) {
 enum class TripPhase(val label: String) {
     IDLE("Idle"),
     WATCHING("Watching for ignition"),
-    ACTIVE("Trip in progress"),
+    ACTIVE("Drive in progress"),
 }
 
 /** In-memory, process-wide status the service publishes and the UI renders. */

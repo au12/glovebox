@@ -34,11 +34,11 @@ struct SignInView: View {
                     .listRowBackground(Color.clear)
                 }
                 Section {
-                    Button { scanning = true } label: { Label("Scan the code from Link a phone", systemImage: "qrcode.viewfinder") }
+                    Button { scanning = true } label: { Label("Scan a sign-in code", systemImage: "qrcode.viewfinder") }
                 } footer: {
-                    Text("In Glovebox on the web: Admin › Phones & keys › Link a phone (or Phones & keys in your account menu). Works with any sign-in, OpenID included.")
+                    Text("A sign-in code comes from Glovebox on the web: Phones & keys › Link a phone (under Admin, or in your account menu). Whoever runs your Glovebox can also make one for you. Works with any sign-in, OpenID included.")
                 }
-                Section("Or sign in") {
+                Section {
                     TextField("Server, like glovebox.example.com", text: $server)
                         .textContentType(.URL).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                     Picker("With", selection: $mode) {
@@ -56,6 +56,11 @@ struct SignInView: View {
                         HStack { Text("Sign in"); if busy { Spacer(); ProgressView() } }
                     }
                     .disabled(busy || server.isEmpty || (mode == 1 && key.isEmpty))
+                } header: {
+                    Text("Or sign in")
+                } footer: {
+                    Text(mode == 0 ? "The same name and password you use on the web. On a server without sign-in, leave them empty."
+                         : "A key that can edit, from Phones & keys › Make a key on the web.")
                 }
                 if let error {
                     Section { Text(error).foregroundStyle(.red) }

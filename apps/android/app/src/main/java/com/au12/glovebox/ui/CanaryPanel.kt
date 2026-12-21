@@ -60,7 +60,7 @@ fun CanaryPanel(v: GVehicle) {
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (loading && report == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         if (offline != null && report != null) item { Hint("Offline copy. $offline") }
-        val r = report ?: run { if (!loading) item { Hint(offline ?: "No report yet.") }; return@LazyColumn }
+        val r = report ?: run { if (!loading) item { Hint(offline ?: "No report yet. The first one appears once a drive from CANary reaches Glovebox.") }; return@LazyColumn }
         item { Headline(r) }
         val findings = r.optJSONArray("findings").objects()
         if (findings.isNotEmpty()) {

@@ -52,6 +52,7 @@ import com.au12.glovebox.canary.CanarySetup
 import com.au12.glovebox.canary.LinkState
 import com.au12.glovebox.data.DueStatus
 import com.au12.glovebox.data.Garage
+import com.au12.glovebox.data.GCanaryDevice
 import com.au12.glovebox.data.Settings
 import com.au12.glovebox.service.CanaryLinkService
 import kotlinx.coroutines.launch
@@ -163,8 +164,9 @@ fun CanarySetupFlow(activity: MainActivity, onOpenCanary: () -> Unit, onDone: ()
         if (u != null && CanarySetup.isOurs(ctx, u)) checkAndVerify(ctx, set) else connectAndVerify(ctx, set)
     }
 
-    Hint("CANary is a WiCAN Pro running CANary firmware. Once it's set up, the phone connects by itself whenever you're in the car: " +
-        "its live readings, checks and codes in the app, and its drives sent to Glovebox even without Wi-Fi.")
+    Hint("CANary is a small device that plugs into the car's OBD port (a WiCAN Pro running CANary firmware). It records the odometer and every drive, " +
+        "and watches for problems, so the car needs no OBD dongle as well. Once it's set up, the phone connects to it by itself whenever you're in the car, " +
+        "shows its live readings, checks and codes, and carries its drives to Glovebox when there's no Wi-Fi.")
 
     // 1. find it
     Step(1, "Find CANary", done = found, current = !found, summary = s.canaryName) {
@@ -245,8 +247,8 @@ fun CanarySetupFlow(activity: MainActivity, onOpenCanary: () -> Unit, onDone: ()
     if (found && signedIn && carSettled && (heard || finishedAnyway)) {
         SetupCard(Icons.Outlined.Check, "CANary is set up",
             (if (heard) "Glovebox heard from CANary just now. " else "CANary has this server's details and sends its drives as soon as it can. ") +
-                "From now on the phone connects in the car by itself and lets go after you leave, and CANary's drives reach Glovebox through it. " +
-                "Add your home Wi-Fi too, so drives go straight to Glovebox when you're home.") {
+                "From now on the phone connects in the car by itself and lets go after you leave, and CANary's drives and odometer reach Glovebox through it. " +
+                "There's nothing else to set up for the odometer. Add your home Wi-Fi too, so drives go straight to Glovebox when you're home.") {
             InkButton("Open CANary", Modifier.fillMaxWidth(), icon = Icons.Outlined.MonitorHeart, onClick = onOpenCanary)
             QuietButton("Add home Wi-Fi", Modifier.fillMaxWidth(), icon = Icons.Outlined.Wifi, onClick = onDone)
         }
@@ -292,6 +294,7 @@ private fun GloveboxStepBody(state: GbState, onEnable: () -> Unit, onRetry: () -
 fun CanaryPage(onOpenCanary: () -> Unit, onSetUp: () -> Unit, onForgotten: () -> Unit) {
     val ctx = LocalContext.current
     val s by Settings.get(ctx).flow.collectAsStateWithLifecycle()
+    val data by Garage.get(ctx).flow.collectAsStateWithLifecycle()
     val link by CanaryLinkService.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val now = rememberNow()
@@ -345,7 +348,7 @@ fun CanaryPage(onOpenCanary: () -> Unit, onSetUp: () -> Unit, onForgotten: () ->
                 }
             }
             Text(when (link) {
-                is LinkState.Ready -> "Live readings, checks and codes are in the app. When CANary has no Wi-Fi, its drives go to Glovebox through this phone."
+                is LinkState.Ready -> "Live readings, checks and codes: tap Open CANary. When CANary has no Wi-Fi, its drives and odometer go to Glovebox through this phone."
                 is LinkState.Refused -> "CANary turned this phone away. Pair it again with its code below."
                 else -> "The phone connects by itself when the car is on, and lets go after you leave. Nothing runs at home."
             }, style = MaterialTheme.typography.bodyMedium, color = gb.text2)
@@ -408,6 +411,14 @@ fun CanaryPage(onOpenCanary: () -> Unit, onSetUp: () -> Unit, onForgotten: () ->
                 now / 1000 - seen > 14 * 86_400 -> Tone.BUSY
                 else -> Tone.GOOD
             })
+        if (sv != null && sv.enabled && sv.hasDevice) {
+            RowLine()
+            val unit = data.vehicle(s.vehicleId)?.odometerUnit
+            val odo = canaryOdometerText(GCanaryDevice("", "", null, "", odometer = sv.odometer, odometerAt = sv.odometerAt), unit, now)
+            InfoRow("Odometer",
+                when { !sv.recordsOdometer -> "Not recorded (switched off for this car)"; odo != null -> odo; else -> "Comes with its next check-in" },
+                when { !sv.recordsOdometer -> Tone.BUSY; odo != null -> Tone.GOOD; else -> Tone.IDLE })
+        }
         val pending = device?.pending ?: sv?.pending ?: 0
         if (pending > 0) {
             RowLine()

@@ -63,10 +63,19 @@ struct SettingsView: View {
                             }
                         }
                     }
+                    if let car = model.garage.vehicle(settings.vehicleId), let dev = car.canaryDevice {
+                        LabeledContent {
+                            Text(!dev.recordsOdometer ? "Switched off on the web"
+                                 : CanarySetup.odometerText(dev.odometer, at: dev.odometerAt, unit: car.odometerUnit) ?? "After CANary's next check-in")
+                                .foregroundStyle(GB.text2)
+                        } label: {
+                            Label("Odometer, by CANary", systemImage: "gauge.with.dots.needle.33percent")
+                        }
+                    }
                 } header: {
                     Text("This phone")
                 } footer: {
-                    Text("The car you drive: CANary pairs with its device, and cleared codes are noted in its history.")
+                    Text("Choose the car you drive. Its CANary writes the odometer and drives to Glovebox by itself; trouble codes you clear from the phone are noted in the car's history.")
                 }
 
                 Section {
@@ -385,6 +394,16 @@ struct CanarySettingsView: View {
             Section {
                 LabeledContent("Sends to") { StatusLabel(uploadText.0, uploadText.1) }
                 LabeledContent("Last heard from it") { StatusLabel(seenText.0, seenText.1) }
+                if let server, server.enabled, server.hasDevice {
+                    let unit = AppModel.shared.garage.vehicle(settings.vehicleId)?.odometerUnit
+                    if !server.recordsOdometer {
+                        LabeledContent("Odometer") { StatusLabel("Switched off for this car", GB.amber) }
+                    } else if let odo = CanarySetup.odometerText(server.odometer, at: server.odometerAt, unit: unit) {
+                        LabeledContent("Odometer") { StatusLabel(odo, GB.green) }
+                    } else {
+                        LabeledContent("Odometer") { StatusLabel("Comes with its next check-in", GB.text3) }
+                    }
+                }
                 let pending = device?.pending ?? server?.pending ?? 0
                 if pending > 0 { LabeledContent("Drives waiting to send") { StatusLabel("\(pending)", GB.amber) } }
                 if let drives = server?.drives, drives > 0 { LabeledContent("Drives in Glovebox", value: "\(drives)") }
@@ -404,7 +423,7 @@ struct CanarySettingsView: View {
             } header: {
                 Text("Glovebox")
             } footer: {
-                Text("Fix it gives CANary this server's address and a new key, then waits until Glovebox hears from it.")
+                Text("CANary writes the car's odometer to Glovebox each time it checks in, so this car needs no other odometer device. Fix it gives CANary this server's address and a new key, then waits until Glovebox hears from it.")
             }
             Section {
                 if let networks {
@@ -517,7 +536,7 @@ struct CanarySetupView: View {
     var body: some View {
         Form {
             Section {
-                Text("CANary is a WiCAN Pro running CANary firmware. Once it's set up, the phone connects by itself whenever you're in the car: its live readings, checks and codes in the app, and its drives sent to Glovebox even without Wi-Fi.")
+                Text("CANary is a small device that plugs into the car's OBD port (a WiCAN Pro running CANary firmware). It records the odometer and every drive, and watches for problems. Once it's set up, the phone connects to it by itself whenever you're in the car, shows its live readings, checks and codes, and carries its drives to Glovebox when there's no Wi-Fi.")
                     .font(.gbFootnote).foregroundStyle(GB.text2)
             }
 
@@ -596,7 +615,7 @@ struct CanarySetupView: View {
                 Section {
                     Label("CANary is set up", systemImage: "checkmark.circle.fill").foregroundStyle(GB.greenText).font(.gbHeadline)
                     Text((heard ? "Glovebox heard from CANary just now. " : "CANary has this server's details and sends its drives as soon as it can. ") +
-                         "From now on the phone connects in the car by itself and lets go after you leave, and CANary's drives reach Glovebox through it. Its pages are in the CANary tab. Add your home Wi-Fi too, so drives go straight to Glovebox when you're home.")
+                         "From now on the phone connects in the car by itself and lets go after you leave, and CANary's drives and odometer reach Glovebox through it. There's nothing else to set up for the odometer. Its pages are in the CANary tab. Add your home Wi-Fi too, so drives go straight to Glovebox when you're home.")
                         .font(.gbFootnote).foregroundStyle(GB.text2)
                     Button("Add home Wi-Fi") { onFinished() }
                 }

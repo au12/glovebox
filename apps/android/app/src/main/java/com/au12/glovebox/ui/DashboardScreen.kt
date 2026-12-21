@@ -23,6 +23,7 @@ import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.MonitorHeart
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Sensors
@@ -48,7 +49,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.au12.glovebox.canary.LinkState
 import com.au12.glovebox.data.DongleState
+import com.au12.glovebox.data.Garage
+import com.au12.glovebox.service.CanaryLinkService
 import com.au12.glovebox.data.LiveStatus
 import com.au12.glovebox.data.Settings
 import com.au12.glovebox.data.SettingsSnapshot
@@ -60,15 +64,25 @@ import com.au12.glovebox.service.TripService
 import com.au12.glovebox.upload.UploadWorker
 import java.text.NumberFormat
 
+/**
+ * The Drive tab: the car's odometer and what is connecting to the car. It reads the same for a car with
+ * CANary (which records the odometer itself) and one with a plain OBD dongle, and never asks for both.
+ */
 @Composable
-fun DashboardScreen(activity: MainActivity, onOpenSettings: () -> Unit) {
+fun DashboardScreen(activity: MainActivity, onOpenSettings: () -> Unit, onOpenCanary: () -> Unit) {
     val ctx = LocalContext.current
     val s by Settings.get(ctx).flow.collectAsStateWithLifecycle()
     val trip by TripStore.get(ctx).flow.collectAsStateWithLifecycle()
     val live by LiveStatus.flow.collectAsStateWithLifecycle()
+    val data by Garage.get(ctx).flow.collectAsStateWithLifecycle()
+    val link by CanaryLinkService.state.collectAsStateWithLifecycle()
     val perms by activity.permissionsGranted
     val now = rememberNow()
     val nf = remember { NumberFormat.getIntegerInstance() }
+    val carCanary = phoneCarCanary(s, data)
+    val hasDongle = s.dongleMac != null
+    val hasCanary = s.canaryMac != null || carCanary != null
+    val carUnit = if (data.vehicle(s.vehicleId)?.odometerUnit == "km") "km" else "mi"
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(PaddingValues(16.dp, 8.dp, 16.dp, 24.dp)),
@@ -87,40 +101,68 @@ fun DashboardScreen(activity: MainActivity, onOpenSettings: () -> Unit) {
                     Icon(Icons.Outlined.Speed, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text("ODOMETER", style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
-                    TripPill(live.phase, live.serviceRunning, live.tripStartKm, trip.lastKm, s.uploadUnit)
+                    if (hasDongle) TripPill(live.phase, live.serviceRunning, live.tripStartKm, trip.lastKm, s.uploadUnit)
+                    else if (s.canaryMac != null) {
+                        val (text, tone) = canaryStatus(s, link)
+                        StatusPill("CANary · $text", tone, MaterialTheme.colorScheme.surface.copy(alpha = 0.55f))
+                    }
                 }
                 Spacer(Modifier.size(14.dp))
+                // The dongle's own reading when it has one, else what CANary last wrote to Glovebox
+                val fromDongle = hasDongle && trip.lastKm > 0
+                val fromCanary = !fromDongle && (carCanary?.odometer ?: 0) > 0
                 Row(verticalAlignment = Alignment.Bottom) {
-                    Text(if (trip.lastKm > 0) nf.format(s.toUploadValue(trip.lastKm)) else "—", style = OdometerStyle)
+                    Text(when {
+                        fromDongle -> nf.format(s.toUploadValue(trip.lastKm))
+                        fromCanary -> nf.format(carCanary!!.odometer)
+                        else -> "—"
+                    }, style = OdometerStyle)
                     Spacer(Modifier.width(8.dp))
-                    Text(s.uploadUnit.label, style = MaterialTheme.typography.titleLarge,
+                    Text(if (fromDongle) s.uploadUnit.label else carUnit, style = MaterialTheme.typography.titleLarge,
                         modifier = Modifier.padding(bottom = 8.dp))
                 }
                 Text(
-                    if (trip.lastKm > 0) "${nf.format(trip.lastKm)} km · ${sourceName(trip.lastSource)} · ${relativeTime(trip.lastKmAt, now)}"
-                    else "Appears after your first drive",
+                    when {
+                        fromDongle -> "Read by the OBD dongle · ${relativeTime(trip.lastKmAt, now)}"
+                        fromCanary -> "Written to Glovebox by CANary · ${relativeTime(carCanary!!.odometerAt * 1000, now)}"
+                        hasCanary -> "CANary sends it with its first check-in after a drive"
+                        hasDongle -> "Appears after your first drive"
+                        else -> "Set up CANary or an OBD dongle and it fills in by itself"
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f),
                 )
-                Spacer(Modifier.size(16.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        enabled = s.dongleMac != null && perms,
-                        onClick = { TripService.send(ctx, TripService.ACTION_READ_NOW) },
-                        contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
-                    ) {
-                        Icon(Icons.Outlined.Refresh, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Read now")
-                    }
-                    OutlinedButton(
-                        enabled = trip.pendingKm > 0 && s.lubeLoggerConfigured,
-                        onClick = { UploadWorker.enqueue(ctx, "manual") },
-                        contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
-                    ) {
-                        Icon(Icons.Outlined.CloudUpload, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Upload")
+                if (hasDongle || s.canaryMac != null) {
+                    Spacer(Modifier.size(16.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (hasDongle) {
+                            Button(
+                                enabled = perms,
+                                onClick = { TripService.send(ctx, TripService.ACTION_READ_NOW) },
+                                contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+                            ) {
+                                Icon(Icons.Outlined.Refresh, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Read now")
+                            }
+                            if (trip.pendingKm > 0 && s.lubeLoggerConfigured) OutlinedButton(
+                                onClick = { UploadWorker.enqueue(ctx, "manual") },
+                                contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+                            ) {
+                                Icon(Icons.Outlined.CloudUpload, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Send now")
+                            }
+                        }
+                        if (s.canaryMac != null) {
+                            val open: @Composable () -> Unit = {
+                                Icon(Icons.Outlined.MonitorHeart, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Open CANary")
+                            }
+                            if (hasDongle) OutlinedButton(onClick = onOpenCanary, contentPadding = ButtonDefaults.ButtonWithIconContentPadding) { open() }
+                            else Button(onClick = onOpenCanary, contentPadding = ButtonDefaults.ButtonWithIconContentPadding) { open() }
+                        }
                     }
                 }
             }
@@ -128,13 +170,12 @@ fun DashboardScreen(activity: MainActivity, onOpenSettings: () -> Unit) {
 
         // ---------------------------------------------------------------- setup checklist
         val steps = listOf(
-            "Allow Nearby devices" to perms,
-            "Connect LubeLogger and pick the car" to s.lubeLoggerConfigured,
-            "Pair the OBD dongle" to (s.dongleMac != null),
-            "Choose the car's Bluetooth" to s.carBtMacs.isNotEmpty(),
+            "Choose this phone's car" to (s.vehicleId > 0),
+            "Set up CANary or pair an OBD dongle" to (hasCanary || hasDongle),
+            "Allow Nearby devices, so the phone can reach it" to perms,
         )
         if (steps.any { !it.second }) {
-            Section("Finish setup", subtitle = "${steps.count { it.second }} of ${steps.size} done") {
+            Section("Finish setting up", subtitle = "${steps.count { it.second }} of ${steps.size} done") {
                 steps.forEach { (label, done) ->
                     Row(
                         Modifier.fillMaxWidth().clickable(enabled = !done) {
@@ -157,25 +198,31 @@ fun DashboardScreen(activity: MainActivity, onOpenSettings: () -> Unit) {
             }
         }
 
-        // ---------------------------------------------------------------- car link
-        Section("Car link", icon = Icons.Outlined.Link) {
-            val (dongleText, dongleTone) = when {
-                s.dongleMac == null -> "Not paired" to Tone.IDLE
-                live.dongle == DongleState.CONNECTED -> "Connected" to Tone.GOOD
-                live.dongle == DongleState.ERROR -> "Problem" to Tone.BAD
-                live.dongle in listOf(DongleState.CONNECTING, DongleState.WAITING, DongleState.INITIALISING) ->
-                    live.dongle.label.removeSuffix("…") to Tone.BUSY
-                else -> "Sleeping" to Tone.IDLE
+        // ---------------------------------------------------------------- in the car
+        Section("In the car", icon = Icons.Outlined.Link) {
+            if (s.canaryMac != null) {
+                val (text, tone) = canaryStatus(s, link)
+                StatusRow(Icons.Outlined.MonitorHeart, "CANary", text, tone)
             }
-            StatusRow(Icons.Outlined.Sensors, "OBD dongle", dongleText, dongleTone)
-            StatusRow(Icons.Outlined.DirectionsCar, "Android Auto",
-                when { !s.useAndroidAuto -> "Ignored"; live.androidAuto -> "Projecting"; else -> "Off" },
-                if (live.androidAuto && s.useAndroidAuto) Tone.GOOD else Tone.IDLE)
+            if (hasDongle || s.canaryMac == null) {
+                val (dongleText, dongleTone) = when {
+                    s.dongleMac == null -> (if (hasCanary) "Not needed" else "Not paired") to Tone.IDLE
+                    live.dongle == DongleState.CONNECTED -> "Connected" to Tone.GOOD
+                    live.dongle == DongleState.ERROR -> "Problem" to Tone.BAD
+                    live.dongle in listOf(DongleState.CONNECTING, DongleState.WAITING, DongleState.INITIALISING) ->
+                        live.dongle.label.removeSuffix("…") to Tone.BUSY
+                    else -> "Asleep until the next drive" to Tone.IDLE
+                }
+                StatusRow(Icons.Outlined.Sensors, "OBD dongle", dongleText, dongleTone)
+            }
             StatusRow(Icons.Outlined.Bluetooth, "Car Bluetooth",
-                when { live.carBluetooth -> "Connected"; s.carBtMacs.isEmpty() -> "Auto-detect"; else -> "Off" },
+                when { live.carBluetooth -> "Connected"; s.carBtMacs.isEmpty() -> "Any car audio counts"; else -> "Not connected" },
                 if (live.carBluetooth) Tone.GOOD else Tone.IDLE)
-            StatusRow(Icons.Outlined.BatteryChargingFull, "Battery",
-                live.voltage?.let { "%.1f V".format(it) } ?: "—")
+            if (s.useAndroidAuto) StatusRow(Icons.Outlined.DirectionsCar, "Android Auto",
+                if (live.androidAuto) "Projecting" else "Not projecting",
+                if (live.androidAuto) Tone.GOOD else Tone.IDLE)
+            if (hasDongle) StatusRow(Icons.Outlined.BatteryChargingFull, "Car battery",
+                live.voltage?.let { "%.1f V".format(it) } ?: "Read during a drive")
             if (live.phase == TripPhase.ACTIVE && live.engineRpm != null) {
                 StatusRow(Icons.Outlined.Autorenew, "Engine", "${live.engineRpm} rpm")
             }
@@ -186,31 +233,39 @@ fun DashboardScreen(activity: MainActivity, onOpenSettings: () -> Unit) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Hint(
-                    if (live.serviceRunning) "Connected while you're in the car - released when you leave"
-                    else "Connects when your phone joins the car's Bluetooth",
+                    when {
+                        hasDongle && live.serviceRunning -> "Connected while you're in the car; lets go when you leave"
+                        hasDongle || s.canaryMac != null -> "Connects by itself when your phone joins the car's Bluetooth, and lets go when you leave. Nothing runs at home."
+                        else -> "Nothing to connect to yet"
+                    },
                     Modifier.weight(1f),
                 )
-                if (live.serviceRunning) {
-                    TextButton(onClick = { TripService.send(ctx, TripService.ACTION_STOP) }) { Text("Release") }
-                } else {
-                    TextButton(enabled = s.dongleMac != null && perms,
-                        onClick = { TripService.start(ctx, "manual connect") }) { Text("Connect") }
+                if (hasDongle) {
+                    if (live.serviceRunning) {
+                        TextButton(onClick = { TripService.send(ctx, TripService.ACTION_STOP) }) { Text("Let go") }
+                    } else {
+                        TextButton(enabled = perms, onClick = { TripService.start(ctx, "manual connect") }) { Text("Connect now") }
+                    }
+                } else if (s.canaryMac != null && link !is LinkState.Ready) {
+                    TextButton(enabled = perms, onClick = { CanaryPairing.retry(ctx, null) }) { Text("Connect now") }
                 }
             }
         }
 
-        // ---------------------------------------------------------------- LubeLogger
-        Section("LubeLogger", icon = Icons.Outlined.CloudUpload,
-            subtitle = s.vehicleName.ifBlank { "No vehicle selected" }) {
-            StatusRow(Icons.Outlined.CheckCircle, "Last upload",
-                if (trip.lastUploadedValue >= 0) "${nf.format(trip.lastUploadedValue)} ${s.uploadUnit.label} · ${relativeTime(trip.lastUploadedAt, now)}"
-                else "Not yet")
-            StatusRow(Icons.Outlined.CloudUpload, "Waiting to upload",
-                if (trip.pendingKm > 0) "${nf.format(s.toUploadValue(trip.pendingKm))} ${s.uploadUnit.label}" else "Nothing",
-                if (trip.pendingKm > 0) Tone.BUSY else null)
-            if (trip.lastUploadError.isNotBlank()) ProblemBanner(trip.lastUploadError)
-            if (!s.lubeLoggerConfigured) {
-                FilledTonalButton(onClick = onOpenSettings) { Text("Set up LubeLogger") }
+        // ---------------------------------------------------------------- the dongle's odometer records
+        if (hasDongle) {
+            Section("Sent to Glovebox", icon = Icons.Outlined.CloudUpload,
+                subtitle = s.vehicleName.ifBlank { "No car chosen for this phone" }) {
+                StatusRow(Icons.Outlined.CheckCircle, "Last sent",
+                    if (trip.lastUploadedValue >= 0) "${nf.format(trip.lastUploadedValue)} ${s.uploadUnit.label} · ${relativeTime(trip.lastUploadedAt, now)}"
+                    else "Nothing yet")
+                StatusRow(Icons.Outlined.CloudUpload, "Waiting to send",
+                    if (trip.pendingKm > 0) "${nf.format(s.toUploadValue(trip.pendingKm))} ${s.uploadUnit.label}" else "Nothing",
+                    if (trip.pendingKm > 0) Tone.BUSY else null)
+                if (trip.lastUploadError.isNotBlank()) ProblemBanner(trip.lastUploadError)
+                if (!s.lubeLoggerConfigured) {
+                    FilledTonalButton(onClick = onOpenSettings) { Text("Choose this phone's car") }
+                }
             }
         }
     }

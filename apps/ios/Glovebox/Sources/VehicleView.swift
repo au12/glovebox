@@ -203,7 +203,7 @@ struct VehicleView: View {
         if v.dailyDistance > 0 { rows.append(("Usual pace", "\(Due.distance(Int((v.dailyDistance * 7).rounded()), v.unit)) a week")) }
         let year = data.money(s.costThisYear), total = data.money(s.costTotal)
         if !year.isEmpty { rows.append(("Spent this year", year)) }
-        if !total.isEmpty { rows.append(("Spent in all", total)) }
+        if !total.isEmpty { rows.append(("Spent in total", total)) }
         if let per = s.costPerDistance, per > 0, !data.account.hideCosts { rows.append(("Cost per \(v.unit)", data.money(per, decimals: 2))) }
         if s.openPlans > 0 { rows.append(("Open plans", String(s.openPlans))) }
         return Group {

@@ -39,6 +39,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.outlined.Bluetooth
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.DirectionsCar
@@ -92,6 +93,7 @@ import com.au12.glovebox.data.DueStatus
 import com.au12.glovebox.data.EventLog
 import com.au12.glovebox.data.Garage
 import com.au12.glovebox.data.GarageData
+import com.au12.glovebox.data.GCanaryDevice
 import com.au12.glovebox.data.Outbox
 import com.au12.glovebox.data.Settings
 import com.au12.glovebox.data.SettingsSnapshot
@@ -109,7 +111,7 @@ import kotlinx.coroutines.withContext
  */
 enum class SettingsPage(val title: String) {
     HOME("Settings"), ACCOUNT("Glovebox account"), CANARY("CANary"), CANARY_SETUP("Set up CANary"),
-    DONGLE("OBD dongle"), DRIVING("Trip detection"), ODOMETER("Odometer records"), PERMISSIONS("Permissions"),
+    DONGLE("OBD dongle"), DRIVING("Knowing you're in the car"), ODOMETER("Odometer records"), PERMISSIONS("Permissions"),
     ADVANCED("Advanced"),
 }
 
@@ -198,6 +200,8 @@ private fun HomePage(activity: MainActivity, open: (SettingsPage) -> Unit) {
         }
     }
 
+    val carCanary = phoneCarCanary(s, data)
+    val canaryReads = s.canaryMac != null || carCanary != null
     SettingsGroup("This phone") {
         VehicleRow(s, data)
         // The owner account sees CANary even while it is off on the server: setting it up switches it on.
@@ -209,19 +213,22 @@ private fun HomePage(activity: MainActivity, open: (SettingsPage) -> Unit) {
             }
         }
         RowLine()
-        NavRow(Icons.Outlined.Sensors, "OBD dongle", s.dongleName?.let { n -> n + (s.odoSource?.let { " · ${sourceName(it)}" } ?: "") } ?: "Not paired",
+        NavRow(Icons.Outlined.Sensors, "OBD dongle",
+            s.dongleName?.let { n -> n + (s.odoSource?.let { " · ${sourceName(it)}" } ?: "") }
+                ?: if (canaryReads) "Not needed: CANary reads the odometer" else "Not paired",
             if (s.dongleMac != null) Tone.GOOD else Tone.IDLE) { open(SettingsPage.DONGLE) }
     }
 
     SettingsGroup("Driving") {
         val cars = s.carBtMacs.size
-        NavRow(Icons.Outlined.Route, "Trip detection",
+        NavRow(Icons.Outlined.Route, "In the car",
             (if (cars == 0) "Any car audio" else "$cars car Bluetooth device${if (cars == 1) "" else "s"}") + if (s.useAndroidAuto) " · Android Auto" else "") {
             open(SettingsPage.DRIVING)
         }
         RowLine()
         NavRow(Icons.Outlined.Speed, "Odometer records",
-            (if (s.uploadUnit == UploadUnit.MILES) "Miles" else "Kilometres") + (if (s.offset != 0) " · offset ${if (s.offset > 0) "+" else ""}${s.offset}" else "") +
+            if (s.dongleMac == null && canaryReads) "Written by CANary" + (canaryOdometerText(carCanary, data.vehicle(s.vehicleId)?.odometerUnit, now)?.let { " · $it" } ?: "")
+            else (if (s.uploadUnit == UploadUnit.MILES) "Miles" else "Kilometres") + (if (s.offset != 0) " · offset ${if (s.offset > 0) "+" else ""}${s.offset}" else "") +
                 if (s.wifiOnly) " · Wi-Fi only" else "") { open(SettingsPage.ODOMETER) }
     }
 
@@ -236,7 +243,7 @@ private fun HomePage(activity: MainActivity, open: (SettingsPage) -> Unit) {
             open(SettingsPage.PERMISSIONS)
         }
         RowLine()
-        NavRow(Icons.Outlined.Tune, "Advanced", "Ignition voltage, dongle name filter") { open(SettingsPage.ADVANCED) }
+        NavRow(Icons.Outlined.Tune, "Advanced", "For an OBD dongle: ignition voltage, which names count") { open(SettingsPage.ADVANCED) }
     }
 
     Column(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -278,6 +285,16 @@ fun chooseVehicle(ctx: android.content.Context, id: Int, name: String, unit: Str
     }
     PhoneCanary.configure(ctx)
 }
+
+/** This phone's car's CANary as Glovebox last synced it (the server sends it to people who can edit the car). */
+fun phoneCarCanary(s: SettingsSnapshot, data: GarageData): GCanaryDevice? =
+    if (s.vehicleId > 0) data.vehicle(s.vehicleId)?.canaryDevice else null
+
+/** "61,234 mi · 2 h ago": the odometer CANary last wrote to the car; null before the first one. */
+fun canaryOdometerText(dev: GCanaryDevice?, unit: String?, now: Long): String? =
+    dev?.takeIf { it.odometer > 0 }?.let {
+        "${java.text.NumberFormat.getIntegerInstance().format(it.odometer)} ${if (unit == "km") "km" else "mi"} · ${relativeTime(it.odometerAt * 1000, now)}"
+    }
 
 fun canaryStatus(s: SettingsSnapshot, link: LinkState): Pair<String, Tone> = when {
     s.canaryMac == null -> "Set up" to Tone.IDLE
@@ -372,9 +389,17 @@ private fun DonglePage(activity: MainActivity) {
     val s by store.flow.collectAsStateWithLifecycle()
     val data by Garage.get(ctx).flow.collectAsStateWithLifecycle()
     val perms by activity.permissionsGranted
+    val now = rememberNow()
+    val carCanary = phoneCarCanary(s, data)
+    if (s.dongleMac == null && (s.canaryMac != null || carCanary != null)) {
+        Notice("You don't need a dongle for the ${s.vehicleName.ifBlank { "this car" }}. Its CANary reads the odometer and writes it to Glovebox " +
+            "whenever it checks in" + (canaryOdometerText(carCanary, data.vehicle(s.vehicleId)?.odometerUnit, now)?.let { " (last: $it)." } ?: "."),
+            icon = Icons.Outlined.CheckCircle, tone = DueStatus.OK)
+    }
     if (s.dongleMac == null) {
         SetupCard(Icons.Outlined.Sensors, "Pair an OBD dongle",
-            "A Bluetooth LE OBD dongle (like the Veepeak OBDCheck BLE) reads the odometer on every drive. Plug it in, switch the ignition on, then pair. " +
+            "For a car without CANary. A Bluetooth LE OBD dongle (like the Veepeak OBDCheck BLE) reads the odometer on every drive, " +
+                "and Glovebox writes it to the car. Plug it in, switch the ignition on, then tap Pair. " +
                 "Don't pair it in Android's Bluetooth settings: Glovebox talks to it directly.") {
             InkButton("Pair dongle", Modifier.fillMaxWidth(), icon = Icons.Outlined.Bluetooth, enabled = perms) { activity.pairing.start() }
             if (!perms) PermissionHint(activity)
@@ -395,7 +420,8 @@ private fun DonglePage(activity: MainActivity) {
             QuietButton("Unpair", Modifier.weight(0.6f)) { DonglePairing.unpair(ctx) }
         }
     }
-    if (data.canaryOnServer) {
+    // A WiCAN with CANary does all of this itself; the phone's own checks are for a car with only a dongle.
+    if (data.canaryOnServer && s.canaryMac == null && carCanary == null) {
         SettingsGroup("CANary with this dongle") {
             SwitchSettingRow(Icons.Outlined.MonitorHeart, "Run CANary's checks on the phone",
                 "Untested in a car so far", s.phoneCanary, enabled = s.vehicleId > 0) { v ->
@@ -403,8 +429,8 @@ private fun DonglePage(activity: MainActivity) {
                 PhoneCanary.configure(ctx)
             }
         }
-        Hint("Without a WiCAN Pro, the dongle can also read the engine during a drive for CANary's checks, record the drive and send it to " +
-            "Glovebox afterwards. It only reads from the car, and it is much slower than a WiCAN Pro, so it covers fewer readings, less often.")
+        Hint("Without a CANary device in the car, the dongle can also read the engine during a drive for CANary's checks, record the drive and send it to " +
+            "Glovebox afterwards. It only reads from the car, and it is much slower than a CANary device, so it covers fewer readings, less often.")
     }
 }
 
@@ -469,7 +495,25 @@ private fun OdometerPage() {
     val store = Settings.get(ctx)
     val trips = TripStore.get(ctx)
     val s by store.flow.collectAsStateWithLifecycle()
-    Hint("After each drive the dongle's odometer reading is written to the car in Glovebox as an odometer record.")
+    val data by Garage.get(ctx).flow.collectAsStateWithLifecycle()
+    val now = rememberNow()
+    val carCanary = phoneCarCanary(s, data)
+    if (s.canaryMac != null || carCanary != null) {
+        val car = s.vehicleName.ifBlank { "this car" }
+        val last = canaryOdometerText(carCanary, data.vehicle(s.vehicleId)?.odometerUnit, now)
+        if (carCanary?.recordsOdometer == false) {
+            Notice("CANary's odometer records are switched off for the $car. To switch them on: on the web, open the car's CANary tab, then its settings.",
+                icon = Icons.Outlined.ReportProblem, tone = DueStatus.SOON)
+        } else {
+            Notice("CANary writes the $car's odometer to Glovebox each time it checks in: one record a day, only ever going up." +
+                (last?.let { " Last: $it." } ?: " The first one comes with its first check-in after a drive."),
+                icon = Icons.Outlined.CheckCircle, tone = DueStatus.OK)
+        }
+        if (s.dongleMac == null) {
+            Hint("The settings below are only for an OBD dongle, which this car doesn't need.")
+        }
+    }
+    Hint("With an OBD dongle, its reading is written to the car in Glovebox after each drive, as an odometer record.")
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
         UploadUnit.entries.forEachIndexed { i, u ->
             SegmentedButton(

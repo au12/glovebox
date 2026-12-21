@@ -461,7 +461,7 @@ class TripService : LifecycleService() {
     }
 
     private fun notificationTitle(): String =
-        if (LiveStatus.current.phase == TripPhase.ACTIVE) "Trip in progress" else "Glovebox"
+        if (LiveStatus.current.phase == TripPhase.ACTIVE) "Drive in progress" else "Glovebox"
 
     private fun buildNotification(text: String): Notification {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),

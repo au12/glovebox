@@ -466,7 +466,13 @@ namespace CarCareTracker.Controllers
                     /* the car's CANary device, so the phone can pair with it over Bluetooth without typing its code;
                        only for people who can edit the vehicle */
                     canaryDevice = _canary.Enabled && canEdit && _canary.GetDevice(v.Id) is { } dev
-                        ? new { id = dev.Device, name = dev.Name, linkCode = dev.LinkCode, firmware = dev.Fw, seenAt = dev.SeenAt, vin = dev.HomeVin.Length == 17 ? dev.HomeVin : dev.Vin }
+                        ? new
+                        {
+                            id = dev.Device, name = dev.Name, linkCode = dev.LinkCode, firmware = dev.Fw, seenAt = dev.SeenAt, vin = dev.HomeVin.Length == 17 ? dev.HomeVin : dev.Vin,
+                            /* the odometer CANary last wrote to this car, so the apps can say a dongle isn't needed (0.8.1) */
+                            odometer = dev.LastOdometerRecorded, odometerAt = dev.LastOdometerRecordedAt,
+                            recordsOdometer = _canary.GetSettings(v.Id).RecordOdometer
+                        }
                         : null,
                     due,
                     notes,
@@ -718,7 +724,10 @@ namespace CarCareTracker.Controllers
                     pendingTrips = device.PendingTrips,
                     drives = trips.Count,
                     lastDrive = trips.Where(t => t.Start > 0).Select(t => (long?)t.Start).DefaultIfEmpty(null).Max(),
-                    linkCode = canEdit ? device.LinkCode : null
+                    linkCode = canEdit ? device.LinkCode : null,
+                    odometer = device.LastOdometerRecorded,
+                    odometerAt = device.LastOdometerRecordedAt,
+                    recordsOdometer = _canary.GetSettings(vehicle.Id).RecordOdometer
                 },
                 key = current == null ? null : new
                 {

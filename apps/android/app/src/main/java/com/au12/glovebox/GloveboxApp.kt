@@ -20,7 +20,7 @@ class GloveboxApp : Application(), Configuration.Provider {
         val nm = getSystemService(NotificationManager::class.java)
         // MIN importance: no sound, no heads-up, no status-bar icon, never mirrored to Android Auto.
         nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_SERVICE, "Trip monitor", NotificationManager.IMPORTANCE_MIN).apply {
+            NotificationChannel(CHANNEL_SERVICE, "While driving", NotificationManager.IMPORTANCE_MIN).apply {
                 description = "Shown while Glovebox is talking to the OBD dongle"
                 setShowBadge(false)
                 setSound(null, null)
@@ -29,15 +29,15 @@ class GloveboxApp : Application(), Configuration.Provider {
         )
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL_ALERTS, "Problems", NotificationManager.IMPORTANCE_LOW).apply {
-                description = "Upload or pairing problems that need attention"
+                description = "Problems sending to Glovebox or reaching the car that need attention"
                 setShowBadge(false)
                 setSound(null, null)
                 enableVibration(false)
             }
         )
         nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_TRIPS, "Trip summaries", NotificationManager.IMPORTANCE_LOW).apply {
-                description = "Distance, time and LubeLogger upload result after each drive"
+            NotificationChannel(CHANNEL_TRIPS, "Drive summaries", NotificationManager.IMPORTANCE_LOW).apply {
+                description = "Distance, time and the odometer sent to Glovebox after each drive"
                 setShowBadge(false)
                 setSound(null, null)
                 enableVibration(false)

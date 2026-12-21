@@ -55,13 +55,13 @@ class LubeLoggerClient(private val s: SettingsSnapshot) {
         val resp = request("POST", "/api/vehicle/odometerrecords/add?vehicleId=$vehicleId", body.toString())
         val json = runCatching { JSONObject(resp) }.getOrNull()
         if (json != null && json.has("success") && !json.optBoolean("success")) {
-            throw IOException("LubeLogger refused: ${json.optString("message")}")
+            throw IOException("Glovebox refused it: ${json.optString("message")}")
         }
         return json?.optString("message").orEmpty().ifBlank { "OK" }
     }
 
     private fun request(method: String, path: String, jsonBody: String? = null): String {
-        require(base.startsWith("http")) { "LubeLogger URL must start with http:// or https://" }
+        require(base.startsWith("http")) { "The server address must start with http:// or https://" }
         val conn = URL(base + path).openConnection() as HttpURLConnection
         try {
             conn.requestMethod = method
