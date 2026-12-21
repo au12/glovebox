@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.11.1 — 2026-12-21
+
+A fix for the Android app's own CANary engine, the one that runs with an OBD dongle.
+
+### Fixed
+- **Ask a control unit could answer "Choose a control unit"** when one was chosen, in the Android
+  app with an OBD dongle: CANary's engine read the unit's name after it had been freed. The app now
+  carries CANary 0.7.0 as released, with the fix.
+
 ## v0.11.0 — 2026-12-21
 
 For CANary 0.7: its new Settings in both apps, CANary updates carried by the phone, and the files

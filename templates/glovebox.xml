@@ -24,6 +24,8 @@
   <Screenshot>https://raw.githubusercontent.com/au12/glovebox/main/docs/screenshots/report-summary.png</Screenshot>
   <Date>2026-12-21</Date>
   <Changes>
+### 0.11.1 (2026-12-21)
+- Android app with an OBD dongle: Ask a control unit no longer answers "Choose a control unit" when one was chosen
 ### 0.11.0 (2026-12-21)
 - For CANary 0.7: its new Settings in the apps, CANary updates carried from GitHub by the phone, and support files, drive recordings and the vehicle report saved on the phone
 ### 0.10.0 (2026-12-21)
