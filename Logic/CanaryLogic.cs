@@ -87,6 +87,12 @@ namespace CarCareTracker.Logic
             device.SeenAt = takenAt > now - 31 * 86400 && takenAt < now ? takenAt : now;
             device.SeenThrough = through;
             bool older = previous != null && previous.SeenAt > device.SeenAt + 30;
+            /* A phone with a dongle in a car that has a device of its own (the dongle was left in, or it's a guest's phone): the
+               odometer is as good, but the car's device stays the car's device. */
+            if (previous is { OnPhone: false } && device.OnPhone && now - previous.SeenAt < 30 * 86400)
+            {
+                older = true;
+            }
             device.FirstSeenAt = previous?.FirstSeenAt > 0 ? previous.FirstSeenAt : now;
             device.Checkins = (previous?.Checkins ?? 0) + 1;
             device.LastOdometerRecorded = previous?.LastOdometerRecorded ?? 0;
@@ -332,6 +338,11 @@ namespace CarCareTracker.Logic
                 device.ProfileId = Text(profile, "id");
                 device.ProfileName = Text(profile, "name");
                 device.ProfileHash = Text(profile, "hash");
+            }
+            if (p.TryGetProperty("dongle", out var dongle))
+            {
+                device.DongleId = AppTokens.Clean(Text(dongle, "id"), string.Empty, 40);
+                device.DongleMs = Number(dongle, "ms") is { } ms ? (int)Math.Clamp(ms, 0, 60_000) : null;
             }
             if (p.TryGetProperty("storage", out var storage))
             {

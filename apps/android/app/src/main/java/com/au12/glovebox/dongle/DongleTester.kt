@@ -98,7 +98,7 @@ object DongleTester {
                 _state.value = State.Running(what.label, 0, if (attempt == 1) "Connecting" else "Trying another way in")
                 if (!l.connect(autoConnect = false, timeoutMs = 20_000)) {
                     if (attempt < 2) { delay(1_500); continue }
-                    return State.Failed(what.label, "The phone couldn't connect to it. Is it lit, and not connected to another app or phone?")
+                    return nothing(context, what, l.describe())
                 }
                 l.busy(true)
                 val facts = l.describe().put("advertised", JSONArray(what.services)).put("maker", what.maker ?: JSONObject.NULL).put("rssi", what.rssi ?: JSONObject.NULL).put("tried", JSONArray(tried.toString()))
@@ -120,9 +120,23 @@ object DongleTester {
         }
     }
 
+    /** What there is to say about one that can't be talked to: how it presents itself is what's needed to find out how. */
+    private fun nothing(context: Context, what: Nearby, seen: JSONObject): State {
+        val empty = (seen.optJSONArray("services")?.length() ?: 0) == 0
+        val summary = if (empty) "The phone couldn't connect to it. Is it lit, and not connected to another app or phone?"
+            else "The phone connects to it, but found nothing in it that this app knows how to talk through. The file says what it has."
+        val o = JSONObject().put("format", "canary-dongle").put("version", 1).put("summary", summary).put("verdict", if (empty) "no_connection" else "no_channel")
+            .put("app", me()).put("connection", seen.put("advertised", JSONArray(what.services)).put("maker", what.maker ?: JSONObject.NULL).put("rssi", what.rssi ?: JSONObject.NULL))
+            .put("dongle", JSONObject.NULL).put("car", JSONObject.NULL).put("limits", JSONArray()).put("talk", JSONArray())
+        Trace.log("dongle") { "tested ${what.label}: ${o.optString("verdict")}" }
+        return State.Done(what.label, o.optString("verdict"), summary, write(context, what, o.toString()), true)
+    }
+
+    private fun me() = "Glovebox ${BuildConfig.VERSION_NAME}, ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}"
+
     private suspend fun question(link: SerialLink, facts: JSONObject, name: String, withCar: Boolean): String? {
         val pipe = DonglePipe().also { it.link = link }
-        val t = CanaryNative.testNew(pipe, facts.toString(), "Glovebox ${BuildConfig.VERSION_NAME}, ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}", withCar)
+        val t = CanaryNative.testNew(pipe, facts.toString(), me(), withCar)
         if (t == 0L) return null
         try {
             while (coroutineContext.isActive && CanaryNative.testStep(t)) {

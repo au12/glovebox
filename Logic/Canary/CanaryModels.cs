@@ -643,6 +643,12 @@ namespace CarCareTracker.Canary
     public sealed class CanaryDevice
     {
         public string Device { get; set; } = string.Empty;
+        /// <summary>CANary's engine in a phone app, reading the car through an OBD dongle, rather than a device in the car (0.13).</summary>
+        public bool OnPhone => IsPhone(Device);
+        public static bool IsPhone(string? device) => device != null && (device.StartsWith("phone-", StringComparison.Ordinal) || device.StartsWith("iphone-", StringComparison.Ordinal));
+        /// <summary>What the dongle says it is ("ELM327 v1.5"), and what one request takes through it, in milliseconds.</summary>
+        public string DongleId { get; set; } = string.Empty;
+        public int? DongleMs { get; set; }
         public string Name { get; set; } = string.Empty;
         public string Fw { get; set; } = string.Empty;
         public string Board { get; set; } = string.Empty;

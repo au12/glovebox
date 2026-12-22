@@ -14,10 +14,15 @@ vehicle then has a **CANary** section under **Diagnostics**.
 
 ## Setting a device up
 
-With the Glovebox app, in the car with the ignition on: **Settings > CANary > Look for CANary**, then tap
+With the Glovebox app, in the car with the ignition on: **Settings > Car device > Add a device**, then tap
 it. The app works out which car it is in, brings CANary's first check-in to Glovebox and says "It works" once
 that has arrived. See [Phone apps](apps.md). From CANary 0.8 that is all: the phone collects the drives and
 delivers them with its own sign-in, so the device needs no address, key or car of its own.
+
+**An OBD dongle instead.** The apps can also read a car through an ordinary Bluetooth OBD dongle, with CANary's engine running on the
+phone ([The car's device](apps.md#the-cars-device)). It checks in and uploads as a device does, with the phone's own token, an id that
+begins with `phone-` and the dongle's name; **Admin > CANary** says so and shows the dongle's speed. In a car that has a CANary device
+its odometer still counts, but it doesn't take the device's place. Recordings from a dongle carry a `#hold` line, and are judged by it.
 
 **CANary's own way to Glovebox**, over Wi-Fi, does need them. The app sets it up by itself when you add a Wi-Fi
 network to CANary from the phone, and for a CANary from before 0.8, which always sends its drives itself. Without

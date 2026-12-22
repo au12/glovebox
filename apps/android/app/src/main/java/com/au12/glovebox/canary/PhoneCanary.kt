@@ -134,7 +134,7 @@ object PhoneCanary {
         if (handle == 0L) return
         val s = Settings.get(context).current
         val cfg = JSONObject()
-            .put("device_name", "Glovebox app")
+            .put("device_name", s.dongleName?.take(32) ?: "OBD dongle")
             .put("glovebox", JSONObject().put("url", s.baseUrl).put("api_key", s.apiKey).put("vehicle_id", s.vehicleId).put("upload_logs", true)
                 .put("odometer_unit", if (s.uploadUnit.name == "MILES") "mi" else "km"))
             .put("send_odometer", false) // the trip service records the odometer itself

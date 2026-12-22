@@ -61,6 +61,15 @@ also catches most compile errors before CI does; the screens themselves are only
 
 **The apps' tests without an emulator or a Mac:** `apps/android/tools/plain-tests.sh` and `apps/ios/tools/plain-tests.sh`.
 
+**With an OBD dongle** in place of a CANary device, against CANary's simulated one (`canary-elm`):
+
+```
+apps/android/tools/dongle-rig.sh ../CANary                                 # the Android app's pipe, native bridge and engine
+tools/link-rig/dongle.sh /tmp/ios-app ../CANary out                        # the iPhone app, from finding it to the drive on this server
+```
+
+They found that no drive recorded through a dongle had ever left a phone: the engine was never told the server's address.
+
 ## Screenshots
 
 `tools/screens/screens.py` fills an empty Glovebox with made-up vehicles and records, turns CANary on, uploads the recorded test drive and takes the screenshots at desktop and phone sizes:

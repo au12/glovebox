@@ -21,6 +21,8 @@ final class DongleRadio: NSObject, @unchecked Sendable {
     private var scanning = false
     private var restored: [CBPeripheral] = []
     private var number = 0
+    /// What the last one that couldn't be used looked like, for a dongle report. Read on `queue`.
+    private(set) var seen: [String: Any]?
 
     /// `restore`: the name iOS brings the app back under when the dongle shows up. Creating one makes iOS ask for the
     /// Bluetooth permission the first time.
@@ -78,6 +80,7 @@ final class DongleRadio: NSObject, @unchecked Sendable {
         l.useless = { [weak self, weak l] why in
             guard let self, let l, self.link === l else { return }
             self.link = nil
+            self.seen = l.describe()
             self.central.cancelPeripheralConnection(l.peripheral)
             self.onEnd(why)
         }

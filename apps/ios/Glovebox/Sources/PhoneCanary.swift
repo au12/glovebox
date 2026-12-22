@@ -268,7 +268,7 @@ final class PhoneCanary: ObservableObject {
         guard let engine else { return }
         let car = AppModel.shared.garage.vehicle(settings.vehicleId)
         let c: [String: Any] = [
-            "device_name": "Glovebox app", "send_odometer": true, "units_imperial": car?.odometerUnit != "km",
+            "device_name": String((settings.dongle?.name ?? "OBD dongle").prefix(32)), "send_odometer": true, "units_imperial": car?.odometerUnit != "km",
             "glovebox": ["url": settings.server, "api_key": settings.token, "vehicle_id": settings.vehicleId, "upload_logs": true, "odometer_unit": car?.odometerUnit == "km" ? "km" : "mi"] as [String: Any],
             "vehicle": ["profile": "auto"], "log": ["enabled": true, "retention_days": 30] as [String: Any], "power": ["sleep_enabled": false],
             "tz_offset_min": TimeZone.current.secondsFromGMT() / 60, "debug": ["on": Trace.on, "until": Int(settings.debugUntil)] as [String: Any],

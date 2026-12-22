@@ -264,6 +264,8 @@ jobs:
           grep -q "BUILD SUCCEEDED" build.log
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/Glovebox.app Payload/
+          # What the engine needs, and what Shortcuts finds the app's actions by: missing, the app builds and does nothing.
+          for f in web/index.html profiles/generic-obd2.json dongles.json Metadata.appintents; do [ -e "Payload/Glovebox.app/$f" ] || { echo "::error::$f is not in the app"; exit 1; }; done
           zip -qr "Glovebox-$V-unsigned.ipa" Payload
       - name: Show errors
         if: failure()

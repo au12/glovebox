@@ -41,6 +41,7 @@ how it came to that.
 | `timeline.log` | The phone's record, CANary's and the server's in one order, a line per event: UTC time, whose line it is, a category, what happened |
 | `checks.json` | The steps as data |
 | `phone/` | State of the app and the phone, the activity list, the system's own log of the app, how the app ended lately, and the last crash and the last time it hung |
+| `dongle/` | With an OBD dongle: the support bundle of CANary's engine on the phone. With debug mode on, every command to the dongle and its answer is in the timeline (`canary` lines), without the VIN |
 | `canary/` | What CANary had to hand over, its connections, its support bundle with its last two crashes |
 | `server/` | The server's own report |
 

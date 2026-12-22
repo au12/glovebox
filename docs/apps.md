@@ -22,19 +22,72 @@ photo and the drum odometer) and cover the same records:
 - **Documents** open in the app: PDFs page by page, photos you can zoom, text and markdown. Share hands
   the file on under its real name; Save keeps a copy (Downloads on Android, Files on iPhone). Every
   car's documents are on one page, and the ones already on the phone say so.
-- **CANary** in the car over Bluetooth, the CANary report, and any other page of the web app, signed in.
+- **The car itself:** through a CANary device or an ordinary OBD dongle, over Bluetooth, the CANary report, and any other page of the web app, signed in.
 
 The apps work with an older server too, with what it sends: a 0.6 server gives no photos, history or
 figures, and a note at the top of the garage says so.
 
 Nothing here changes a server that no phone uses.
 
+## The car's device
+
+What's in the car's OBD port reads the odometer, records drives and watches for problems. Two kinds work, and both are under
+**Settings > Car device** on both phones (from 0.13):
+
+| | A CANary device (WiCAN Pro) | An OBD dongle (a Bluetooth adapter like the Veepeak) |
+| --- | --- | --- |
+| Works | by itself, any phone or none | while this phone is in the car |
+| Reads | as fast as the car answers | a few to a few dozen readings a second |
+| Cars | since about 2008 | those, and with a dongle older ones too (standard readings) |
+| iPhone | yes | Bluetooth LE dongles only |
+
+**Add a device** looks for both and lists what it finds, the likeliest first; tap yours. One car needs one device: with both
+in a car, the CANary device does the work and the dongle is left alone. A phone can know a device for each car.
+
+<table>
+  <tr>
+    <td width="33%"><img src="screenshots/android-car-device.png" alt="A dongle on the Car device page"></td>
+    <td width="33%"><img src="screenshots/android-add-device.png" alt="Adding a device"></td>
+    <td width="33%"><img src="screenshots/android-dongle-test-done.png" alt="A dongle tested"></td>
+  </tr>
+</table>
+
+### With an OBD dongle
+
+The app runs CANary's own engine (the same code as the device's firmware) and lets it talk to the car through the dongle. Each
+drive is recorded on the phone, checked while you drive, and sent to Glovebox afterwards; the weekly report is the same one. It
+only reads: the engine's read-only check runs before any request reaches the dongle. **Live data** opens CANary's pages for it.
+**Health checks and drive reports** needs CANary switched on in Glovebox (**Admin > CANary**; the owner account can do it from this
+page). Without it an Android phone still keeps the odometer.
+
+**One request takes** on the page is the dongle's speed. Under 90 ms is quick; above 220 ms short changes are missed. What a dongle
+can't do, and how the engine makes the most of a slow one, is in CANary's
+[docs/dongles.md](https://github.com/au12/CANary/blob/main/docs/dongles.md).
+
+**Knowing you're in the car.** A dongle has power day and night, so being near it says nothing.
+
+- **Android** knows when the phone joins the car's Bluetooth or Android Auto starts, connects then, and lets go when you leave.
+- **The iPhone** doesn't tell apps that. Three things start it: CarPlay while the app runs, an automation in Apple's Shortcuts
+  ("I got in the car", **Start it from Shortcuts** has the steps), and **Look for the car by itself**: every few minutes while the
+  dongle is near, the app asks it for the battery voltage, which doesn't wake the car, and starts when the battery is being
+  charged. The last needs no setup and can miss the first minutes of a drive, up to ten where the phone is always near the
+  parked car.
+
+**Test an OBD dongle** (**Settings > Help and support**, and on the sign-in page, so it needs no account) finds dongles nearby, says
+in plain words what one can do, and makes one file to share or to
+[send in](https://github.com/au12/CANary/issues/new?template=dongle.yml). That file is what's needed to support a dongle nobody here
+has. On Android it tests Bluetooth LE, classic Bluetooth and Wi-Fi dongles; for a Wi-Fi one join its network first. It leaves out
+Bluetooth addresses and the end of the VIN.
+
+Not tried on a real car yet: whole drives through a dongle on either phone. They are tested with both apps' own code against a
+simulated dongle, slow, with the habits of cheap clones, and dropping out in the middle.
+
 ## CANary and the phone
 
 With a WiCAN Pro running CANary, a phone that rides along brings everything it records to Glovebox. The two only have
 to be near each other for the copying and the phone only has to be online for the delivery; it doesn't matter when.
 
-**Setting it up**, in the car with the ignition on: **Settings > CANary > Look for CANary**, and tap the one it finds.
+**Setting it up**, in the car with the ignition on: **Settings > Car device > Add a device**, and tap the one it finds.
 The rest happens by itself, and a step only asks when it can't know:
 
 1. **Connect.** The first phone needs no code. A later one does; Glovebox hands it to the app once CANary has checked
@@ -44,13 +97,13 @@ The rest happens by itself, and a step only asks when it can't know:
 3. **Glovebox hears from it.** The phone brings CANary's first check-in and the step goes green once it has arrived.
    If CANary is switched off on the server and you're the owner, **Switch CANary on** does it from the phone.
 
-![The CANary page in Settings](screenshots/android-canary-connection.png)
+![A CANary on the Car device page](screenshots/android-canary-connection.png)
 
 **From then on** the phone connects by itself in the car, with the app closed and the phone in a pocket, and lets go when
 CANary goes to sleep. A connection that drops is made again at once, and copying goes on where it was.
 
 - **Drives** are copied while they are recorded, so most of one is on the phone when the engine stops. They go to
-  Glovebox with the phone's own token whenever it is online. **Settings > CANary** shows where they are: how many
+  Glovebox with the phone's own token whenever it is online. **Settings > Car device** shows where they are: how many
   are still on CANary, on the phone and in Glovebox, and the one that is moving.
 - **CANary's own pages**: live readings, checks, codes, the car's tests, settings. They stay up when the connection
   drops for a moment. Files they offer are saved on the phone, and **Update CANary** works without internet in the
@@ -63,7 +116,7 @@ CANary goes to sleep. A connection that drops is made again at once, and copying
   Nothing else the app or CANary does ever changes the car. A note with the codes goes into the car's history.
 
 **Several cars, several phones.** A phone can be paired with a CANary in each car, and up to three phones can be
-connected to one CANary at a time; two in one car copy different drives. **Add another CANary** is on the same page.
+connected to one CANary at a time; two in one car copy different drives. **Add another device** is on the same page.
 
 **CANary's own Wi-Fi is optional.** Add your home network on the same page and drives also reach Glovebox with no phone
 around. The app then gives CANary this server's address, the car and a key of its own
@@ -84,33 +137,24 @@ background, and that no simulation shows; a [report](debug.md) from a real one i
 ## The Android app
 
 `apps/android` started as a copy of OdoSync (its `main` branch, 0.1.2), renamed to `com.au12.glovebox`,
-so everything OdoSync does carries over unchanged: the dash odometer over Bluetooth LE from a Veepeak
-or other ELM327 dongle, connecting only once the phone joins the car's Bluetooth, letting go of the
+so everything OdoSync does carries over: the dash odometer over Bluetooth from a Veepeak
+or other ELM327 dongle, on any make since 0.13, connecting only once the phone joins the car's Bluetooth, letting go of the
 dongle when you leave, no Wi-Fi or sound in the car, the trip notifications and the activity log.
 On top of that it has the **Garage** tab described above, and opens any other page of the web app,
 signed in. Records added offline wait on the phone, with their attachments, and go at the next sync.
 
 **Settings** is one short list: the account (tap for sync, sign-out and anything waiting to send),
-**This phone's car**, **CANary**, **OBD dongle**, **In the car** (how the phone knows you're driving),
-**Odometer records**, keeping documents on the phone, **Permissions**, **Advanced** and **Help and support**. Each row says where it stands and opens a
+**This phone's car**, **Car device**, keeping documents on the phone, **Permissions** and **Help and support**. Each row says where it stands and opens a
 page with the details. Anything that needs doing (a missing permission, records the server refused)
 shows at the top.
 
 **The odometer comes from one device, never two.** A car with CANary needs no OBD dongle: CANary
-reads the dash odometer and Glovebox writes one odometer record a day from its check-ins. The apps
-say so: the **Drive** tab shows CANary's last reading with when it was written, **OBD dongle** reads
-"Not needed: CANary reads the odometer", and Settings > CANary has an **Odometer** row (or says the
-car's odometer records are switched off on the web). A car without CANary uses an OBD dongle, and
-the Drive tab shows the dongle's reading and what was sent to Glovebox. The Drive tab's setup list
-asks for one or the other, never both.
+reads the dash odometer and Glovebox writes one odometer record a day from its check-ins. The
+**Drive** tab shows CANary's last reading with when it was written, or the dongle's reading and what was sent to Glovebox.
 
-**CANary on the phone.** With **Run CANary's checks on the phone** switched on (Settings > OBD dongle;
-shown when CANary is on in Glovebox), the app runs CANary's own engine, the same C
-code as the WiCAN Pro firmware, with the Bluetooth OBD dongle doing the talking. During a drive the
-dongle reads the engine between the odometer reads; the drive is recorded on the phone and sent to
-Glovebox afterwards like a WiCAN Pro's. It only reads from the car: the engine's read-only check runs
-before any request reaches the dongle. An ELM327 over Bluetooth is far slower than a WiCAN Pro, so it
-covers fewer readings, less often, and 29-bit addressed cars aren't supported this way.
+**The engine and the odometer** share the dongle. Until a drive begins the app asks for the dash odometer the way OdoSync did
+(BMW, Volkswagen, then the standard reading); during a drive CANary's engine has the dongle to itself and hands the odometer over.
+Without CANary on the server only the odometer is read, about once a minute.
 
 The engine is copied in from au12/CANary by `apps/android/tools/sync-canary.sh` (sources in
 `app/src/main/cpp/canary_core`, profiles and device pages in `app/src/main/assets/canary`). CANary is
@@ -154,16 +198,15 @@ an XcodeGen `project.yml`. It has the same native core as the Android app:
   swiped away in the app switcher, it has to be opened once before it connects by itself again.
 - **Help and support**, with the same checks, report and debug mode.
 
-Not on the iPhone: the odometer and CANary's checks through an ELM327 dongle (the Android app's
-OdoSync side). The iPhone is meant for a car with a WiCAN Pro on CANary, which reads the odometer
-itself.
+- **An OBD dongle** in place of a CANary device ([The car's device](#the-cars-device)), with CANary's engine built from the
+  same copy as the Android app's (`phone_engine.c`). While it talks to the dongle, iOS keeps the app running with the phone locked.
 
 CI builds it on every release and every run started by hand: the unit tests run on a simulator, an
 unsigned `Glovebox-X.Y.Z-unsigned.ipa` goes on the release, and a signed build goes to TestFlight when
 the `APPLE_*` secrets are set (the same as Tidepool's). On a computer without a Mac,
 `apps/ios/tools/plain-tests.sh` runs the tests that need no iPhone, and `apps/ios/tools/check-app.sh` compiles everything
-but the screens against stand-ins for Apple's frameworks and makes a program of it for the link rig. The link to CANary
-has not been tried on a real iPhone yet.
+but the screens against stand-ins for Apple's frameworks and makes a program of it for the link rig. Neither the
+link to CANary nor a dongle has been tried on a real iPhone yet.
 
 ## Signing a phone in
 

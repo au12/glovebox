@@ -338,8 +338,8 @@
                     <div class="gb-admin-steps">
                         <h3>@T("Set up a device")</h3>
                         <ol>
-                            <li>@T("Plug CANary into the car's OBD port and switch the ignition on.")</li>
-                            <li>@T("In the Glovebox app on your phone, open Settings, then CANary, tap Look for CANary, then the one it finds.")</li>
+                            <li>@T("Plug CANary, or an OBD dongle, into the car's OBD port and switch the ignition on.")</li>
+                            <li>@T("In the Glovebox app on your phone, open Settings, then Car device, tap Add a device, then the one it finds.")</li>
                             <li>@T("The app works out which car it is in. From then on the phone collects the drives in the car and brings them here by itself. Nothing to type.")</li>
                         </ol>
                         <p class="gb-admin-help">@T("Without the app: open the car in Glovebox, choose CANary, then Settings, for the address, car number and a key to enter on CANary's own page.") @T("Phones and CANary reach this server at") <code>@Model.ServerAddress</code>.</p>
@@ -356,7 +356,7 @@
                                 <span class="gb-admin-key-icon"><i class="bi bi-activity"></i></span>
                                 <div class="gb-admin-device-title">
                                     <a href="/Vehicle/Index?vehicleId=@d.VehicleId&tab=canary"><strong>@d.VehicleName</strong></a>
-                                    <small>@(string.IsNullOrWhiteSpace(d.DeviceName) ? "CANary" : d.DeviceName)@(string.IsNullOrWhiteSpace(d.Firmware) ? "" : $" · {d.Firmware}")</small>
+                                    <small>@(string.IsNullOrWhiteSpace(d.DeviceName) ? "CANary" : d.DeviceName)@(d.OnPhone ? $" · {T("OBD dongle, read by a phone")}" : string.IsNullOrWhiteSpace(d.Firmware) ? "" : $" · {d.Firmware}")</small>
                                 </div>
                                 <span class="gb-pill gb-pill--@(d.Problem != null && d.Keyless ? "overdue" : Fresh(d.SeenAt, 14))" title="@Exact(d.SeenAt)@(d.SeenThrough.Length > 0 ? $", through {d.SeenThrough}" : "")">@(d.SeenAt > 0 ? $"Heard from {Ago(d.SeenAt)}" : "Never heard from")</span>
                             </div>
@@ -366,7 +366,11 @@
                             }
                             <dl class="gb-admin-facts">
                                 <div><dt>@T("Drives on file")</dt><dd>@d.Drives</dd></div>
-                                <div><dt>@T("Waiting on the device")</dt><dd>@d.PendingTrips</dd></div>
+                                <div><dt>@(d.OnPhone ? T("Waiting on the phone") : T("Waiting on the device"))</dt><dd>@d.PendingTrips</dd></div>
+                                @if (d.DongleId.Length > 0)
+                                {
+                                    <div><dt>@T("Dongle")</dt><dd>@d.DongleId@(d.DongleMs.HasValue ? $", {d.DongleMs} ms a request" : "")</dd></div>
+                                }
                                 @if (d.LastDriveArrived > 0)
                                 {
                                     <div><dt>@T("Last drive arrived")</dt><dd title="@Exact(d.LastDriveArrived)">@Ago(d.LastDriveArrived)</dd></div>
@@ -385,11 +389,14 @@
                                 {
                                     <div><dt>VIN</dt><dd><code>@d.Vin</code></dd></div>
                                 }
+                                @if (!d.OnPhone)
+                                {
                                 <div class="gb-admin-facts-wide"><dt>@T("Key")</dt><dd>@(d.KeyName == null ? (Model.AuthEnabled ? T("None") : T("Not needed without sign-in")) : $"{d.KeyOwner}{(string.IsNullOrWhiteSpace(d.KeyVia) || d.KeyVia == "found in use" ? "" : $", made on {d.KeyVia}")} · {(d.KeyInUse ? $"in use, {Ago(d.KeyUsedAt)}" : "waiting for the device's first check-in with it")}")</dd></div>
+                                }
                             </dl>
                             <div class="gb-admin-device-actions">
                                 <a class="btn btn-sm btn-secondary" href="/Vehicle/Index?vehicleId=@d.VehicleId&tab=canary"><i class="bi bi-clipboard2-pulse"></i>@T("Open the report")</a>
-                                @if (d.KeyId.HasValue)
+                                @if (d.KeyId.HasValue && !d.OnPhone)
                                 {
                                     <button type="button" class="btn btn-sm btn-ghost gb-admin-danger" data-name="@d.VehicleName" onclick="adminRevokeCanaryKey(@d.VehicleId, @d.KeyId, this.dataset.name)"><i class="bi bi-x-circle"></i>@T("Remove its key")</button>
                                 }

@@ -217,6 +217,9 @@ namespace CarCareTracker.Controllers
                         VehicleId = v.Id,
                         VehicleName = VehicleName(v),
                         DeviceName = device.Name,
+                        OnPhone = device.OnPhone,
+                        DongleId = device.DongleId,
+                        DongleMs = device.DongleMs,
                         Firmware = device.Fw,
                         Vin = device.HomeVin.Length == 17 ? device.HomeVin : device.Vin,
                         SeenAt = device.SeenAt,
@@ -238,11 +241,11 @@ namespace CarCareTracker.Controllers
                     };
                     if (m.AuthEnabled && row.Keyless)
                     {
-                        row.Problem = "It checks in without a key, which stopped working when sign-in was turned on. Set it up again from the Glovebox app (Settings > CANary).";
+                        row.Problem = "It checks in without a key, which stopped working when sign-in was turned on. Set it up again from the Glovebox app (Settings > Car device).";
                     }
                     else if (device.SeenAt > 0 && now - device.SeenAt > 14 * 86400)
                     {
-                        row.Problem = $"Glovebox hasn't heard from it in {(now - device.SeenAt) / 86400} days. It checks in when the car is driven and it has Wi-Fi or a phone with the Glovebox app.";
+                        row.Problem = $"Glovebox hasn't heard from it in {(now - device.SeenAt) / 86400} days. {(device.OnPhone ? "It checks in when the car is driven with the phone in it." : "It checks in when the car is driven and it has Wi-Fi or a phone with the Glovebox app.")}";
                     }
                     if (row.Problem == null && Diagnostics.DebugReport.DrivesNotArriving(device, row.LastDriveArrived) is { } stuck)
                     {

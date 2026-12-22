@@ -4,6 +4,7 @@ Where Glovebox is headed. Nothing here has a date. The device side has its own r
 
 ## Shipped
 
+- **0.13.0** With CANary 0.9: any car through an ordinary OBD dongle, on Android and iPhone; one **Car device** page for a CANary device or a dongle; "Test an OBD dongle" with a file to send in, without an account; drives on Android start on any make; dongle drives actually reach Glovebox.
 - **0.12.1** With CANary 0.8.1: the apps notice a CANary that keeps restarting and say what helps, "All is well" only when it is, and debug mode no longer sets off 0.8.0's restarts.
 - **0.12.0** With CANary 0.8: the phone collects a CANary's drives over Bluetooth and delivers them itself, whatever drops in between, and the car's profile no longer stops them; setup in one tap with the car found by VIN; "Check everything"; one-file reports, debug mode (off by default) and crash reports across both apps, CANary and the server.
 - **0.11.1** The Android dongle engine's "Ask a control unit" fixed (CANary 0.7.0 as released).
@@ -28,6 +29,7 @@ Where Glovebox is headed. Nothing here has a date. The device side has its own r
 - A used-car report to share (the Check a car page as a document), and the mileage stored in different control units compared, where a car exposes them.
 - Start and end places in the mileage log, from the phone.
 - Screenshots of the apps and the new pages in the README.
+- Whole drives through real OBD dongles on both phones, and more dongles in the list from the reports people send.
 - Trying the 0.12 apps with a CANary in a real car, and the fixes that brings.
 - Native screens in the apps for what still opens a web page: reports, the vehicle's own settings, adding a vehicle, inspections' forms.
 - Writing inspections through the API, and deleting from the apps (a phone's token can view and edit only).

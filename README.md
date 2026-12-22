@@ -134,7 +134,7 @@ Every account sets up its own notifications. Tokens and passwords are stored on 
 
 > CANary is optional and **off by default**. Until the owner account turns it on under **Admin > CANary**, Glovebox shows no trace of it: no tab, no extra scripts, nothing in the data folder. If you ran the earlier `ghcr.io/au12/glovebox:canary` image, switch the container to `latest`; your data is picked up and the switch is already on.
 
-[CANary](https://github.com/au12/CANary) is open firmware for the MeatPi WiCAN Pro, a small device that stays plugged into the car's OBD-II port. It watches the engine on every drive, and your phone (or your Wi-Fi) brings what it records to Glovebox. Every vehicle gets a **CANary** section under **Diagnostics**:
+[CANary](https://github.com/au12/CANary) is open firmware for the MeatPi WiCAN Pro, a small device that stays plugged into the car's OBD-II port; its engine also runs in the Glovebox app, with an ordinary OBD dongle. It watches the engine on every drive, and your phone (or your Wi-Fi) brings what it records to Glovebox. Every vehicle gets a **CANary** section under **Diagnostics**:
 
 ![Weekly report](docs/screenshots/canary-desktop-light.png)
 
@@ -168,7 +168,9 @@ Every account sets up its own notifications. Tokens and passwords are stored on 
 
 ### Connecting a device
 
-The easy way is the [Glovebox app](docs/apps.md#canary-and-the-phone): in the car with the ignition on, open **Settings > CANary > Look for CANary** and tap the one it finds. The app works out which car it is in and shows "It works" once Glovebox has heard from it (switching CANary on first if you're the owner account). From then on the phone connects by itself in the car, collects every drive and delivers it, now or when it's next online. Nothing has to be set on the device.
+The easy way is the [Glovebox app](docs/apps.md#canary-and-the-phone): in the car with the ignition on, open **Settings > Car device > Add a device** and tap the one it finds. The app works out which car it is in and shows "It works" once Glovebox has heard from it (switching CANary on first if you're the owner account). From then on the phone connects by itself in the car, collects every drive and delivers it, now or when it's next online. Nothing has to be set on the device.
+
+No CANary device? An ordinary **OBD dongle** with Bluetooth works too: the app reads the car through it while you drive, more slowly and only with the phone in the car. See [The car's device](docs/apps.md#the-cars-device). For a dongle nobody has tried, **Test an OBD dongle** in the app makes the file that gets it supported.
 
 Without the app:
 

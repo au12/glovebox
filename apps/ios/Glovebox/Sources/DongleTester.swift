@@ -101,7 +101,7 @@ final class DongleTester: ObservableObject {
             let (link, why) = await Self.connect(radio, what)
             guard let link else {
                 if attempt < 2 { try? await Task.sleep(nanoseconds: 1_500_000_000); continue }
-                return .failed(what.label, "The phone couldn't use it\(why.map { ": \($0)" } ?? ""). Is it lit, and not connected to another app or phone?")
+                return Self.nothing(what, radio.queue.sync { radio.seen }, why, app)
             }
             var facts = link.describe()
             facts["advertised"] = what.services
@@ -125,6 +125,22 @@ final class DongleTester: ObservableObject {
             return .done(what.label, verdict: verdict, summary: Json.str(o["summary"]), file: file, sawCar: o["car"] is [String: Any])
         }
         return .failed(what.label, "It connects but nothing in it answers.")
+    }
+
+    /// What there is to say about one that can't be talked to: how it presents itself is what's needed to find out how.
+    private static func nothing(_ what: Nearby, _ seen: [String: Any]?, _ why: String?, _ app: String) -> State {
+        let empty = (seen?["services"] as? [Any])?.isEmpty ?? true
+        let summary = empty ? "The phone couldn't connect to it\(why.map { " (\($0))" } ?? ""). Is it lit, and not connected to another app or phone?"
+            : "The phone connects to it, but found nothing in it that this app knows how to talk through. The file says what it has."
+        var c = seen ?? ["kind": "ble", "name": what.name, "services": [Any](), "used": NSNull()]
+        c["advertised"] = what.services
+        c["maker"] = what.maker as Any? ?? NSNull()
+        c["rssi"] = what.rssi
+        let verdict = empty ? "no_connection" : "no_channel"
+        let o: [String: Any] = ["format": "canary-dongle", "version": 1, "summary": summary, "verdict": verdict, "app": app, "connection": c, "dongle": NSNull(), "car": NSNull(), "limits": [Any](), "talk": [Any]()]
+        Trace.log("dongle", "tested \(what.label): \(verdict)")
+        guard let file = write(what, Json.text(o)) else { return .failed(what.label, summary) }
+        return .done(what.label, verdict: verdict, summary: summary, file: file, sawCar: true)
     }
 
     private static func connect(_ radio: DongleRadio, _ what: Nearby) async -> (DongleSerial?, String?) {

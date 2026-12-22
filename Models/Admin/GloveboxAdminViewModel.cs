@@ -89,6 +89,10 @@ namespace CarCareTracker.Models
         public int VehicleId { get; set; }
         public string VehicleName { get; set; } = string.Empty;
         public string DeviceName { get; set; } = string.Empty;
+        /// <summary>An OBD dongle read by a phone app, rather than a CANary device.</summary>
+        public bool OnPhone { get; set; }
+        public string DongleId { get; set; } = string.Empty;
+        public int? DongleMs { get; set; }
         public string Firmware { get; set; } = string.Empty;
         public string Vin { get; set; } = string.Empty;
         public long SeenAt { get; set; }

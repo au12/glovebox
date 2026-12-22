@@ -16,8 +16,8 @@
         <h3>Connection</h3>
         <dl>
             <dt>Last heard from</dt>
-            <dd>@(Model.Device.SeenAt > 0 ? Model.Clock.Local(Model.Device.SeenAt).ToString("f") : "never") <small>CANary checks in when the car is on and it has Wi-Fi, or a phone with the Glovebox app nearby.</small></dd>
-            @if (Model.AuthEnabled)
+            <dd>@(Model.Device.SeenAt > 0 ? Model.Clock.Local(Model.Device.SeenAt).ToString("f") : "never") <small>@(Model.Device.OnPhone ? "A phone with the Glovebox app reads this car through an OBD dongle, and checks in after each drive." : "CANary checks in when the car is on and it has Wi-Fi, or a phone with the Glovebox app nearby.")</small></dd>
+            @if (Model.AuthEnabled && !Model.Device.OnPhone)
             {
                 <dt>Its key</dt>
                 <dd>
@@ -41,8 +41,8 @@
     }
     <h3>@(Model.Device == null ? "Set it up with the Glovebox app" : "Set it up again")</h3>
     <ol class="cn-steps">
-        <li>Plug CANary into the car's OBD port and switch the ignition on.</li>
-        <li>In the Glovebox app, open Settings &rsaquo; CANary, tap Look for CANary, then the one it finds.</li>
+        <li>Plug CANary, or an OBD dongle with Bluetooth, into the car's OBD port and switch the ignition on.</li>
+        <li>In the Glovebox app, open Settings &rsaquo; Car device, tap Add a device, then the one it finds.</li>
         <li>The app works out which car it is in and says "It works" once Glovebox has heard from it. From then on the phone collects the drives in the car and brings them here by itself. Nothing to type.</li>
     </ol>
     <p class="cn-help">App not signed in yet? <em>Phones &amp; keys</em> in the account menu (Admin &rsaquo; Phones &amp; keys for admins) has <em>Link a phone</em>: it shows a code the app scans.</p>

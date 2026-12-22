@@ -160,7 +160,8 @@ namespace CarCareTracker.Controllers
                 var result = _logic.Checkin(vehicleId, doc.RootElement, User, GetUserID(), through, carried ? at : 0);
                 Middleware.RequestTrace.Note(HttpContext, $"device={CanaryJsonText(doc.RootElement, "device")} fw={CanaryJsonText(doc.RootElement, "fw")} through={(carried ? through : "itself")}"
                     + $" age={(carried && at > 0 ? DateTimeOffset.UtcNow.ToUnixTimeSeconds() - at : 0)}s profile={(result.HaveProfile ? "here" : "wanted")} odometer={(result.OdometerRecorded ? "recorded" : "kept")}{(result.Older ? " older than what is known" : "")}");
-                if (!carried)
+                /* an engine on a phone uses the phone's own token, which is no device key to keep track of, or to delete with the device */
+                if (!carried && !CanaryDevice.IsPhone(CanaryJsonText(doc.RootElement, "device")))
                 {
                     try
                     {

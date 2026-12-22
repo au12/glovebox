@@ -183,6 +183,13 @@ struct AppRig {
             check(["full", "good", "basic"].contains(verdict), "\(verdict), car \(car): \(summary)")
             check((try? Data(contentsOf: file)).map { $0.count > 1500 } ?? false, file.lastPathComponent)
         } else { check(false, "the test: \(DongleTester.shared.state)") }
+        DongleTester.shared.reset()
+        // one nobody knows how to talk to still gives a file that says what it is
+        let odd = UUID(uuidString: "6B1D3C5A-0000-4000-8000-0000000000CC")!
+        StandInRadio.devices.append(.init(id: odd, name: "Odd OBD", host: at[0], port: UInt16(at[1])!, services: ["ABCD": [("ABCE", .read)]]))
+        DongleTester.shared.start(Nearby(id: odd, name: "Odd OBD", label: "Odd OBD", score: 2, rssi: -50, services: [], maker: nil), withCar: true)
+        check(await until(60) { if case .running = DongleTester.shared.state { return false }; return true }, "one with nothing to talk through ends too")
+        if case let .done(_, verdict, summary, file, _) = DongleTester.shared.state { check(verdict == "no_channel" && (try? String(contentsOf: file, encoding: .utf8))?.contains("0000abce-") == true, "\(verdict): \(summary)") } else { check(false, "no file: \(DongleTester.shared.state)") }
         if let file = try? await DebugReport.make() { try? FileManager.default.removeItem(atPath: o["dir"]! + "/report.zip"); try? FileManager.default.copyItem(atPath: file.path, toPath: o["dir"]! + "/report.zip") } else { check(false, "the report") }
         p.stop()
         check(await until(20) { UIApplication.shared.open == 0 }, "no background task left open")

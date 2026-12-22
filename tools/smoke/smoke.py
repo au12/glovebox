@@ -335,6 +335,24 @@ def main():
         known = json.loads(device_path.read_text())
         check("one it took two hours ago and brings now doesn't undo what is newer", status == 200 and reply.get("ok") and known.get("fw") != "0.0.1" and known.get("seenAt", 0) >= fresh - 5, f"{status} {known.get('fw')} {known.get('seenAt')}")
         carried = "20261216T230406Z-smoke"
+        # a phone reading the car through an OBD dongle: its odometer counts, but it doesn't take the car's own device's place
+        before = json.loads(device_path.read_text())
+        dongle = {"device": "phone-smoke001", "name": "Veepeak", "fw": "0.9.0-app", "board": "Glovebox app (OBD dongle)", "vin": checkin2.get("vin"), "profile": checkin2.get("profile"),
+                  "odometer_km": round((checkin2.get("odometer_km") or 165800) + 40), "odometer_time": now, "time": now + 500, "tz_offset_min": -300, "worst": "ok", "dongle": {"id": "ELM327 v1.5", "ms": 71}}
+        status, reply = srv.json("POST", f"/api/canary/checkin?vehicleId={vehicle}", body=json.dumps(dongle).encode(), headers=aj)
+        after = json.loads(device_path.read_text())
+        check("a phone with a dongle checks in without becoming the car's device", status == 200 and reply.get("ok") and after["device"] == before["device"] and after["linkCode"] == before["linkCode"], f"{status} {reply} {after.get('Device')}")
+        srv.json("POST", "/api/vehicles/add", body=json.dumps({"year": "2012", "make": "Test", "model": "Dongle", "licensePlate": "OBD 1", "fuelType": "Gasoline"}).encode(), headers={"Content-Type": "application/json"})
+        cars = srv.json("GET", "/api/vehicles")[1]
+        other_car = max(c["id"] for c in cars)
+        status, reply = srv.json("POST", f"/api/canary/checkin?vehicleId={other_car}", body=json.dumps(dict(dongle, vin="", profile={"id": "generic-obd2", "name": "Generic OBD-II", "hash": "00000000"})).encode(), headers=aj)
+        kept = json.loads((data / "canary" / f"v{other_car}" / "device.json").read_text())
+        keys_file = data / "canary" / f"v{other_car}" / "keys.json"
+        check("in a car without one it is the device, with its dongle, and the phone's token is not taken for a device key",
+              status == 200 and kept["device"] == "phone-smoke001" and kept["dongleId"] == "ELM327 v1.5" and kept["dongleMs"] == 71 and not keys_file.exists(), f"{status} {reply} {kept.get('DongleId')} {keys_file.exists()}")
+        page = srv.get("/Admin")[1]
+        check("the admin page says what it is", "OBD dongle, read by a phone" in (page.decode() if isinstance(page, bytes) else page) and "71 ms a request" in (page.decode() if isinstance(page, bytes) else page))
+
         qc = f"vehicleId={vehicle}&enc=cnz&rawsize={len(raw3)}&rawcrc={zlib.crc32(raw3) & 0xFFFFFFFF:08x}&device=canary-smoke&start={start2 + 9000}"
 
         def bring(off, piece, total=len(packed)):
