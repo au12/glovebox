@@ -1,17 +1,18 @@
 package com.au12.glovebox.obd
 
-import com.au12.glovebox.ble.BleSerial
+import com.au12.glovebox.ble.SerialLink
 import com.au12.glovebox.data.EventLog
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Minimal ELM327 command layer. Two addressing modes are used:
+ * Minimal ELM327 command layer for the odometer, from OdoSync; proven daily on a 435i. CANary's engine has a driver of
+ * its own for everything else (canary_core/src/elm.c). Two addressing modes are used, and a plain one for other makes:
  *  - BMW: header 6F1, extended address = target ECU, custom flow control (needed because
  *    every odometer answer is a multi-frame ISO-TP message).
  *  - STD: plain OBD-II to the DME on 7E0/7E8 (engine RPM, PID A6 fallback).
  * ATRV (adapter voltage) never touches the CAN bus, so it is safe to call while the car sleeps.
  */
-class Elm327(private val serial: BleSerial) {
+class Elm327(private val serial: SerialLink) {
 
     var version: String = ""
         private set
@@ -20,7 +21,7 @@ class Elm327(private val serial: BleSerial) {
         data object Unknown : Mode
         data class Bmw(val ecu: Int) : Mode
         data object Std : Mode
-        /** Set up for one of CANary's requests: header, receive filter, extended address. */
+        /** Set up for one address: header, receive filter, extended address. */
         data class Raw(val key: String) : Mode
     }
 
@@ -111,10 +112,10 @@ class Elm327(private val serial: BleSerial) {
     }
 
     /**
-     * One request for CANary's engine on the phone: sets the adapter up for the address (only when it
+     * One request to any address: sets the adapter up for it (only when it
      * changed), sends the request and returns every complete reply as (responder id, payload). A
      * "response pending" (7F xx 78) is waited out once. Null when the adapter didn't answer at all.
-     * 29-bit addressing isn't supported here (the engine then sees no reply).
+     * 29-bit addressing isn't supported here.
      */
     suspend fun isotp(tx: Int, rx: Int, ext: Boolean, ea: Boolean, ta: Int, req: ByteArray, timeoutMs: Int): List<Pair<Int, IntArray>>? {
         if (ext || tx > 0x7FF) return emptyList()
@@ -133,7 +134,7 @@ class Elm327(private val serial: BleSerial) {
                 val r = send(c) ?: return null
                 if (!r.contains("OK")) {
                     mode = Mode.Unknown
-                    EventLog.log("ELM: '$c' rejected ('${r.clean()}') for a CANary request")
+                    EventLog.log("ELM: '$c' rejected ('${r.clean()}') ")
                     return emptyList()
                 }
             }
@@ -159,7 +160,7 @@ class Elm327(private val serial: BleSerial) {
         return emptyList()
     }
 
-    /** OdoSync's own requests set the adapter up again after CANary's. */
+    /** The engine used the dongle meanwhile: set it up again. */
     fun forgetSetup() { mode = Mode.Unknown }
 
     private fun String.clean() = replace("\r", " ").replace("\n", " ").trim()

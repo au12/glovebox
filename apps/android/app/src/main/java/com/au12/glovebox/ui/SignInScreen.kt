@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Login
 import androidx.compose.material.icons.outlined.QrCode2
+import androidx.compose.material.icons.outlined.Science
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -48,7 +49,7 @@ import kotlinx.coroutines.withContext
 
 /** First run, or after signing out: connect the phone to a Glovebox server. */
 @Composable
-fun SignInScreen(scannedLink: String? = null, onScan: (() -> Unit)? = null) {
+fun SignInScreen(scannedLink: String? = null, onScan: (() -> Unit)? = null, onTestDongle: (() -> Unit)? = null) {
     val ctx = LocalContext.current
     val store = Settings.get(ctx)
     val scope = rememberCoroutineScope()
@@ -149,6 +150,7 @@ fun SignInScreen(scannedLink: String? = null, onScan: (() -> Unit)? = null) {
         if (onScan != null) TextButton(onClick = { error = null; onScan() }) { IconText(Icons.Outlined.QrCode2, "Scan a sign-in code") }
         if (mode != 1) TextButton(onClick = { mode = 1; error = null }) { IconText(Icons.Outlined.QrCode2, "Paste a sign-in link") }
         if (mode != 2) TextButton(onClick = { mode = 2; error = null }) { IconText(Icons.Outlined.Key, "Use an API key") }
+        if (onTestDongle != null) TextButton(onClick = onTestDongle) { IconText(Icons.Outlined.Science, "Test an OBD dongle (no account needed)") }
     }
 }
 

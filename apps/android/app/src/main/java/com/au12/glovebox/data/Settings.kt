@@ -25,6 +25,8 @@ data class SettingsSnapshot(
     val vehicleName: String = "",
     val dongleMac: String? = null,
     val dongleName: String? = null,
+    /** "ble" or "classic": how the dongle is reached. */
+    val dongleKind: String = "ble",
     val dongleNamePattern: String = DEFAULT_NAME_PATTERN,
     val carBtMacs: Set<String> = emptySet(),
     val useAndroidAuto: Boolean = true,
@@ -42,7 +44,7 @@ data class SettingsSnapshot(
     /** Keep every document attached to records on the phone, not only the ones opened. */
     val offlineDocs: Boolean = true,
     /** Run CANary's checks on the phone during drives, with the OBD dongle (an ELM327). */
-    val phoneCanary: Boolean = false,
+    val phoneCanary: Boolean = true,
     /** The CANarys (WiCAN Pros) paired with this phone: one for each car that has one. */
     val canaries: List<PairedCanary> = emptyList(),
     /** The one in the car the phone was in last: what the screens show. */
@@ -99,6 +101,7 @@ class Settings private constructor(context: Context) {
         vehicleName = prefs.getString("vehicleName", "")!!,
         dongleMac = prefs.getString("dongleMac", null),
         dongleName = prefs.getString("dongleName", null),
+        dongleKind = prefs.getString("dongleKind", "ble")!!,
         dongleNamePattern = prefs.getString("dongleNamePattern", SettingsSnapshot.DEFAULT_NAME_PATTERN)!!,
         carBtMacs = prefs.getStringSet("carBtMacs", emptySet())!!.toSet(),
         useAndroidAuto = prefs.getBoolean("useAndroidAuto", true),
@@ -114,7 +117,7 @@ class Settings private constructor(context: Context) {
         bmwVariableDlc = prefs.getBoolean("bmwVariableDlc", false),
         accountName = prefs.getString("accountName", "")!!,
         offlineDocs = prefs.getBoolean("offlineDocs", true),
-        phoneCanary = prefs.getBoolean("phoneCanary", false),
+        phoneCanary = prefs.getBoolean("phoneCanary", true),
         canaries = readCanaries(),
         canaryMac = prefs.getString("canaryMac", null),
         canaryName = prefs.getString("canaryName", null),

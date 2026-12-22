@@ -1,5 +1,14 @@
 package com.au12.glovebox.ui
 
+import com.au12.glovebox.dongle.Nearby
+import com.au12.glovebox.dongle.DongleTester
+import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.Composable
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
+import androidx.activity.compose.setContent
 import android.Manifest
 import android.app.Application
 import android.bluetooth.BluetoothManager
@@ -181,6 +190,8 @@ class ScreensTest {
 
     /** A CANary that slept off with one drive on the phone (no internet yet) and one half copied. */
     private fun canaryPaired() {
+        Settings.get(app).update { remove("dongleMac"); remove("dongleName") }
+        LiveStatus.update { Status() }
         Settings.get(app).sawCanary("34:85:18:00:00:01", "CANary", "canary-demo01")
         app.getSystemService(CompanionDeviceManager::class.java).let { shadowOf(it).addAssociation("34:85:18:00:00:01") }
         val store = Carrier.store(app)
@@ -203,7 +214,33 @@ class ScreensTest {
         store.checkinDelivered("canary-demo01", now - 1800, true)
     }
 
-    @Test fun canaryConnection() { canaryPaired(); shoot("canary-connection", tab = "Settings", then = "CANary", waitFor = "The car it's in") }
+    @Test fun canaryConnection() { canaryPaired(); shoot("canary-connection", tab = "Settings", then = "Car device", waitFor = "The car it's in") }
+
+    @Test fun carDevice() = shoot("car-device", tab = "Settings", then = "Car device", waitFor = "Test this dongle")
+
+    @Test @Config(qualifiers = "+night") fun carDeviceDark() = shoot("car-device-dark", tab = "Settings", then = "Car device", waitFor = "Test this dongle")
+
+    @Test fun addDevice() {
+        show("add-device", { Heading("Add a device") }) { com.au12.glovebox.ui.AddDeviceBody(NEARBY, true, {}) {} }
+    }
+
+    @Test fun dongleTest() {
+        show("dongle-test", { Heading("Test an OBD dongle") }) { DongleTestBody(DongleTester.State.Idle, NEARBY, true, {}, true, {}, {}) }
+    }
+
+    @Test fun dongleTestDone() {
+        show("dongle-test-done", { Heading("Test an OBD dongle") }) {
+            DongleTestBody(DongleTester.State.Done("Vgate iCar Pro", "full", "It answers as ELM327 v2.3. It knows every command CANary uses, BMW's addressing included. The connection takes 38 ms for one command. " +
+                "The car is on CAN 500 kbit/s, 11-bit. One reading takes 46 ms, and six fit into one request.", File("glovebox-dongle-ios-vlink-20261222-1012.json"), true), NEARBY, true, {}, true, {}, {})
+        }
+    }
+
+    @Test fun dongleFromSignIn() {
+        Settings.get(app).update { remove("baseUrl"); remove("apiKey") }
+        shoot("sign-in", then = "Test an OBD dongle (no account needed)", waitFor = "Test it with the car")
+    }
+
+    @Test fun checkDongle() = shoot("check-dongle", tab = "Settings", scrollTo = "Help and support", then = "Help and support", then2 = "Check everything", waitFor = "Health checks")
 
     @Test fun check() { canaryPaired(); shoot("check", tab = "Settings", scrollTo = "Help and support", then = "Help and support", then2 = "Check everything", waitFor = "In the background") }
 
@@ -216,6 +253,27 @@ class ScreensTest {
 
     @Test @Config(qualifiers = "+night")
     fun settingsDark() = shoot("settings-dark", tab = "Settings", waitFor = "This phone's car")
+
+    @Composable private fun Heading(text: String) = androidx.compose.material3.Text(text, style = androidx.compose.material3.MaterialTheme.typography.titleLarge)
+
+    /** One page on its own, with made-up neighbours: what a scan finds can't be played here. */
+    private fun show(name: String, top: @Composable () -> Unit, body: @Composable () -> Unit) {
+        ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { act ->
+                act.setContent {
+                    GloveboxTheme {
+                        androidx.compose.material3.Surface(androidx.compose.ui.Modifier.fillMaxSize()) {
+                            Column(androidx.compose.ui.Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) { top(); body() }
+                        }
+                    }
+                }
+            }
+            compose.mainClock.autoAdvance = false // the search's spinner never comes to rest
+            compose.mainClock.advanceTimeBy(500)
+            compose.onRoot().assertExists()
+            draw(scenario, name)
+        }
+    }
 
     private fun shoot(name: String, tab: String? = null, waitFor: String? = null, open: String? = null, tile: String? = null, then: String? = null, scrollTo: String? = null, then2: String? = null) {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
@@ -246,22 +304,33 @@ class ScreensTest {
             }
             compose.waitForIdle()
             compose.onRoot().assertExists()
-            // Software-draw the window (PixelCopy-based captureToImage isn't available under Robolectric).
-            lateinit var bitmap: Bitmap
-            scenario.onActivity { act ->
-                val v = act.window.decorView
-                bitmap = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
-                v.draw(Canvas(bitmap))
-            }
-            if (System.getProperty("screenshots.record") == "true") {
-                val dir = File(System.getProperty("screenshots.dir") ?: "build/screenshots").apply { mkdirs() }
-                File(dir, "android-$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            }
+            draw(scenario, name)
+        }
+    }
+
+    private fun draw(scenario: ActivityScenario<out android.app.Activity>, name: String) {
+        // Software-draw the window (PixelCopy-based captureToImage isn't available under Robolectric).
+        lateinit var bitmap: Bitmap
+        scenario.onActivity { act ->
+            val v = act.window.decorView
+            bitmap = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
+            v.draw(Canvas(bitmap))
+        }
+        if (System.getProperty("screenshots.record") == "true") {
+            val dir = File(System.getProperty("screenshots.dir") ?: "build/screenshots").apply { mkdirs() }
+            File(dir, "android-$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
     }
 
     companion object {
         const val CAR = "BMW 435i xDrive Gran Coupe"
+
+        val NEARBY = listOf(
+            Nearby(Nearby.Kind.CANARY, "34:85:18:00:00:01", "CANary", "CANary", 4, -52),
+            Nearby(Nearby.Kind.BLE, "8C:DE:52:A1:07:3F", "VEEPEAK", "Veepeak OBDCheck BLE", 3, -58),
+            Nearby(Nearby.Kind.CLASSIC, "00:1D:A5:68:98:8A", "OBDII", "OBDII", 2, -71, bonded = false),
+            Nearby(Nearby.Kind.BLE, "11:22:33:44:55:66", "", "Unnamed", 0, -88),
+        )
 
         /** Glovebox 0.12's /api/app/canary/status. */
         val STATUS = """{"ok":true,"enabled":true,"canEnable":true,"serverTime":1797800000,"device":{"id":"canary-demo01","name":"CANary","drives":47,"seenAt":${System.currentTimeMillis() / 1000 - 1800},"driveIds":[]}}"""

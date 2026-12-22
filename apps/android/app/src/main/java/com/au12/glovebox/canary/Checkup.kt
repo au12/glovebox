@@ -1,12 +1,33 @@
 package com.au12.glovebox.canary
 
 /** What someone can tap to put a check right. */
-enum class Fix { NONE, PERMISSION, BLUETOOTH, PAIR, CODE, CONNECT, SET_UP, ENABLE, SIGN_IN, CHOOSE_CAR, BATTERY, UPDATE, RETRY }
+enum class Fix { NONE, PERMISSION, BLUETOOTH, PAIR, CODE, CONNECT, SET_UP, ENABLE, SIGN_IN, CHOOSE_CAR, BATTERY, UPDATE, RETRY, AUTOMATE }
 
 enum class Verdict { GOOD, BUSY, WARN, BAD, UNKNOWN }
 
 /** One step of a drive's way from the car to Glovebox: whether it works, in plain words, and what to do when it doesn't. */
 data class Check(val title: String, val verdict: Verdict, val text: String, val fix: Fix = Fix.NONE)
+
+/** How an OBD dongle stands, for a car that has one instead of a CANary device. */
+data class DongleFacts(
+    val name: String,
+    /** off, connecting, connected or error */
+    val state: String = "off",
+    val said: String = "",
+    val driving: Boolean = false,
+    /** Seconds since it last read the car. */
+    val seenAgoS: Long? = null,
+    /** What one request takes, once measured. */
+    val ms: Int? = null,
+    /** CANary's checks run through it on this phone. */
+    val checks: Boolean = false,
+    /** Drives on the phone that aren't in Glovebox yet, and what stopped the last one. */
+    val waiting: Int = 0,
+    val sendError: String = "",
+    val odometerError: String = "",
+    /** The phone starts by itself in the car: null when that isn't up to an automation (Android). */
+    val automated: Boolean? = null,
+)
 
 /** Everything the checks look at. Gathered by the app; null is "not known". */
 data class Facts(
@@ -50,6 +71,8 @@ data class Facts(
     val inGlovebox: Int? = null,
     val heardAgoS: Long? = null,
     val battery: Boolean = true,
+    /** The car's OBD dongle; looked at when no CANary device is paired. */
+    val dongle: DongleFacts? = null,
 )
 
 /**
@@ -76,7 +99,7 @@ object Checkup {
         return false
     }
 
-    fun run(f: Facts): List<Check> = listOfNotNull(phone(f), canary(f), firmware(f), clock(f), storage(f), copying(f), car(f), server(f), delivered(f), background(f))
+    fun run(f: Facts): List<Check> = if (!f.paired && f.dongle != null) throughDongle(f, f.dongle) else listOfNotNull(phone(f), canary(f), firmware(f), clock(f), storage(f), copying(f), car(f), server(f), delivered(f), background(f))
 
     /** The first thing in the way, or null when nothing is. */
     fun problem(f: Facts): Check? = run(f).let { all -> all.firstOrNull { it.verdict == Verdict.BAD } ?: all.firstOrNull { it.verdict == Verdict.WARN } }
@@ -84,6 +107,7 @@ object Checkup {
     /** The one line on top when nothing is in the way. */
     fun allWell(f: Facts): String = run(f).filter { it.verdict == Verdict.BUSY || it.verdict == Verdict.UNKNOWN }.let { open ->
         when {
+            !f.paired && f.dongle != null -> if (open.any { it.verdict == Verdict.BUSY }) "All is well. Something is on its way right now." else "All is well, from the dongle to Glovebox."
             f.paired && f.link !is LinkState.Ready && f.ended != "asleep" && f.onCanary > 0 -> "Nothing wrong on this phone or the server. ${n(f.onCanary, "drive")} still to copy once CANary is back."
             open.any { it.title == "CANary" } -> "Nothing wrong on this phone or the server. It's looking for CANary."
             open.any { it.verdict == Verdict.BUSY } -> "All is well. Something is on its way right now."
@@ -105,7 +129,7 @@ object Checkup {
         val link = f.link
         val seen = f.seenAgoS?.let { "Last connected ${ago(it)}." }.orEmpty()
         return when {
-            !f.paired -> Check(t, Verdict.BAD, "No CANary is paired with this phone.", Fix.PAIR)
+            !f.paired -> Check("The car's device", Verdict.BAD, "Nothing in the car yet. Add a CANary device or an OBD dongle.", Fix.PAIR)
             link is LinkState.Ready && f.restarts >= MANY -> Check(t, Verdict.WARN, "Connected, but it has just restarted ${f.restarts} times in a row. What was copied is kept and it goes on from there. Is its firmware the newest?", Fix.UPDATE)
             link is LinkState.Ready -> Check(t, Verdict.GOOD, "Connected" + when (f.car) { "running" -> ", the engine is running."; "ignition_on" -> ", the ignition is on."; "" -> "."; else -> ". The car is off" + (if (f.awake.isBlank()) " and CANary is about to sleep." else ".") })
             link is LinkState.Refused -> Check(t, Verdict.BAD, "${link.reason}.", Fix.CODE)
@@ -198,6 +222,54 @@ object Checkup {
     private fun background(f: Facts): Check? = when {
         !f.paired -> null
         !f.companion -> Check("In the background", Verdict.WARN, "Android has lost the link between the app and CANary, so it only connects while the app is open. Pair it again.", Fix.PAIR)
+        !f.battery -> Check("In the background", Verdict.WARN, "Android may stop Glovebox to save power, and then it doesn't connect by itself in the car. Allow it to run.", Fix.BATTERY)
+        else -> Check("In the background", Verdict.GOOD, "Connects by itself in the car, with the app closed.")
+    }
+
+    // ───────── a car with an OBD dongle ─────────
+
+    private fun throughDongle(f: Facts, d: DongleFacts): List<Check> = listOfNotNull(phone(f), dongle(d), pace(d), dongleCar(f), checks(f, d), server(f), sent(d), startsItself(f, d))
+
+    private fun dongle(d: DongleFacts): Check {
+        val seen = d.seenAgoS?.let { "Last read the car ${ago(it)}." }.orEmpty()
+        return when {
+            d.state == "error" -> Check(d.name, Verdict.BAD, d.said.ifBlank { "It connects but doesn't answer as an OBD dongle." }, Fix.CONNECT)
+            d.state == "connected" && d.driving -> Check(d.name, Verdict.GOOD, "Connected and reading the car.")
+            d.state == "connected" -> Check(d.name, Verdict.GOOD, "Connected. The car doesn't answer, as it should with the ignition off.")
+            d.state == "connecting" -> Check(d.name, Verdict.BUSY, "Looking for it. $seen".trim())
+            d.seenAgoS == null -> Check(d.name, Verdict.WARN, "It hasn't read the car yet. Sit in the car, switch the ignition on and connect.", Fix.CONNECT)
+            d.seenAgoS > 14 * 86_400 -> Check(d.name, Verdict.WARN, "Not used for a while. $seen Is it still plugged in?", Fix.CONNECT)
+            else -> Check(d.name, Verdict.GOOD, "Not connected, as it should be when you aren't driving. $seen".trim())
+        }
+    }
+
+    private fun pace(d: DongleFacts): Check? = when {
+        d.ms == null -> null
+        d.ms < 90 -> Check("Its speed", Verdict.GOOD, "${d.ms} ms for one request, quick for a dongle.")
+        d.ms < 220 -> Check("Its speed", Verdict.GOOD, "${d.ms} ms for one request, usual for a dongle.")
+        else -> Check("Its speed", Verdict.WARN, "${d.ms} ms for one request, which is slow: short changes can be missed. Another app on the same dongle, or a phone far from it, makes it slower.")
+    }
+
+    private fun dongleCar(f: Facts) = if (f.carName.isBlank()) Check("The car", Verdict.BAD, "Which car is this dongle in? Until you choose, nothing is recorded.", Fix.CHOOSE_CAR) else Check("The car", Verdict.GOOD, f.carName)
+
+    private fun checks(f: Facts, d: DongleFacts): Check? = when {
+        d.checks -> Check("Health checks", Verdict.GOOD, "On. Every drive is recorded and checked.")
+        f.canaryOn == false -> null // the server's own line says it
+        else -> Check("Health checks", Verdict.UNKNOWN, "Off for this dongle: only the odometer is read.")
+    }
+
+    private fun sent(d: DongleFacts): Check? = when {
+        d.odometerError.isNotBlank() -> Check("From the phone to Glovebox", Verdict.WARN, "The odometer reading isn't there yet: ${d.odometerError}", Fix.RETRY)
+        d.waiting > 0 && d.sendError.isNotBlank() -> Check("From the phone to Glovebox", Verdict.WARN, "${n(d.waiting, "drive")} on the phone. ${d.sendError}", Fix.RETRY)
+        d.waiting > 0 -> Check("From the phone to Glovebox", Verdict.BUSY, "${n(d.waiting, "drive")} on the phone, about to go.", Fix.RETRY)
+        d.seenAgoS == null -> null
+        else -> Check("From the phone to Glovebox", Verdict.GOOD, "Everything read is in Glovebox.")
+    }
+
+    private fun startsItself(f: Facts, d: DongleFacts): Check = when {
+        d.automated == false -> Check("In the background", Verdict.WARN, "It only reads the car while the app is open. An automation in Shortcuts starts it whenever you get in.", Fix.AUTOMATE)
+        d.automated == true -> Check("In the background", Verdict.GOOD, "Your automation starts it when you get in the car.")
+        !f.companion -> Check("In the background", Verdict.WARN, "Android has lost the link between the app and the dongle, so it only connects while the app is open. Add it again.", Fix.PAIR)
         !f.battery -> Check("In the background", Verdict.WARN, "Android may stop Glovebox to save power, and then it doesn't connect by itself in the car. Allow it to run.", Fix.BATTERY)
         else -> Check("In the background", Verdict.GOOD, "Connects by itself in the car, with the app closed.")
     }

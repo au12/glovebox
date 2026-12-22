@@ -3,9 +3,11 @@ package com.au12.glovebox.ui
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.bluetooth.BluetoothDevice
+import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.companion.AssociationInfo
 import android.companion.AssociationRequest
+import android.companion.BluetoothDeviceFilter
 import android.companion.BluetoothLeDeviceFilter
 import android.companion.CompanionDeviceManager
 import android.companion.ObservingDevicePresenceRequest
@@ -18,10 +20,13 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.RequiresApi
 import androidx.core.content.IntentCompat
+import androidx.lifecycle.lifecycleScope
 import com.au12.glovebox.data.EventLog
 import com.au12.glovebox.data.Settings
+import com.au12.glovebox.dongle.Nearby
 import com.au12.glovebox.service.TripService
-import java.util.regex.Pattern
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Companion-device pairing for the OBD dongle. This is not Bluetooth bonding (the dongle is
@@ -57,15 +62,31 @@ class DonglePairing(private val activity: ComponentActivity) {
         device?.let { saved(it.address, name ?: safeName(it), associationId = null) }
     }
 
-    fun start() {
+    private var picked: Nearby? = null
+    private var whenSaved: () -> Unit = {}
+
+    /** Makes the dongle someone tapped in the list this app's companion, which Android asks to confirm once. */
+    @SuppressLint("MissingPermission")
+    fun start(what: Nearby, onSaved: () -> Unit) {
         handled = null
-        val pattern = Settings.get(activity).current.dongleNamePattern
-        val filter = BluetoothLeDeviceFilter.Builder()
-            .setNamePattern(Pattern.compile(pattern))
-            .build()
+        picked = what
+        whenSaved = onSaved
+        val classic = what.kind == Nearby.Kind.CLASSIC
+        if (classic && !what.bonded) {
+            // Android pairs it (the code is usually 1234 or 0000); the companion link is made once that is done
+            val device = activity.getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter?.getRemoteDevice(what.address) ?: return
+            device.createBond()
+            activity.lifecycleScope.launch {
+                repeat(120) { if (device.bondState != BluetoothDevice.BOND_BONDED) delay(500) }
+                if (device.bondState == BluetoothDevice.BOND_BONDED) start(what.copy(bonded = true), onSaved)
+                else EventLog.log("The dongle wasn't paired")
+            }
+            return
+        }
         val request = AssociationRequest.Builder()
-            .addDeviceFilter(filter)
-            .setSingleDevice(false)
+            .addDeviceFilter(if (classic) BluetoothDeviceFilter.Builder().setAddress(what.address).build()
+                else BluetoothLeDeviceFilter.Builder().setScanFilter(ScanFilter.Builder().setDeviceAddress(what.address).build()).build())
+            .setSingleDevice(true)
             .build()
         val cb = object : CompanionDeviceManager.Callback() {
             @Deprecated("API < 33")
@@ -105,11 +126,15 @@ class DonglePairing(private val activity: ComponentActivity) {
         handled = mac
         Settings.get(activity).update {
             putString("dongleMac", mac)
-            putString("dongleName", name ?: "OBD dongle")
+            // a known product by its product name; anything else by what it calls itself
+            putString("dongleName", picked?.takeIf { it.address.equals(mac, true) }?.label ?: name ?: "OBD dongle")
+            putString("dongleKind", if (picked?.kind == Nearby.Kind.CLASSIC) "classic" else "ble")
+            remove("odoSource"); remove("bmwVariableDlc") // it may be in another car than the one before
         }
         EventLog.log("Dongle paired: ${name ?: "?"} ($mac)")
         // Connect once now (you're in the car with the ignition on while pairing).
         TripService.start(activity, "dongle paired")
+        whenSaved()
     }
 
     companion object {
@@ -153,7 +178,7 @@ class DonglePairing(private val activity: ComponentActivity) {
                     @Suppress("DEPRECATION") cdm.disassociate(mac)
                 }
             }
-            settings.update { remove("dongleMac"); remove("dongleName"); remove("odoSource"); remove("bmwVariableDlc") }
+            settings.update { remove("dongleMac"); remove("dongleName"); remove("dongleKind"); remove("odoSource"); remove("bmwVariableDlc") }
             TripService.send(context, TripService.ACTION_STOP)
             EventLog.log("Dongle unpaired")
         }

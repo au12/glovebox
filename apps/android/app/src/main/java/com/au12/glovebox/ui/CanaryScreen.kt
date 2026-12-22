@@ -69,15 +69,19 @@ import com.au12.glovebox.canary.Drive
 import com.au12.glovebox.canary.Facts
 import com.au12.glovebox.canary.Fix
 import com.au12.glovebox.canary.LinkState
+import com.au12.glovebox.canary.PhoneCanary
 import com.au12.glovebox.canary.Stage
 import com.au12.glovebox.canary.Verdict
 import com.au12.glovebox.data.DueStatus
 import com.au12.glovebox.data.GCanaryDevice
 import com.au12.glovebox.data.Garage
 import com.au12.glovebox.data.GarageData
+import com.au12.glovebox.data.LiveStatus
 import com.au12.glovebox.data.Settings
+import com.au12.glovebox.data.TripStore
 import com.au12.glovebox.debug.FactsNow
 import com.au12.glovebox.service.CanaryLinkService
+import com.au12.glovebox.service.TripService
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -93,12 +97,14 @@ fun rememberFacts(): Facts {
     val delivery by Carrier.delivery.collectAsStateWithLifecycle()
     val carried by Carrier.store(ctx).flow.collectAsStateWithLifecycle()
     val s by Settings.get(ctx).flow.collectAsStateWithLifecycle()
+    val live by LiveStatus.flow.collectAsStateWithLifecycle()
+    val trip by TripStore.get(ctx).flow.collectAsStateWithLifecycle()
     val now = rememberNow()
     var asked by remember(s.canaryMac, s.baseUrl) { mutableStateOf(FactsNow.Asked()) }
     LaunchedEffect(s.canaryMac, s.signedIn, link is LinkState.Ready, delivery.busy) {
         while (true) { asked = FactsNow.ask(ctx); delay(15_000) }
     }
-    return remember(link, collecting, delivery, carried, s, now, asked) { FactsNow.now(ctx, asked) }
+    return remember(link, collecting, delivery, carried, s, live, trip, now, asked) { FactsNow.now(ctx, asked) }
 }
 
 /** What a CANary's row says in one line, wherever it is listed. */
@@ -134,7 +140,7 @@ fun rememberFixer(activity: MainActivity?, onPair: () -> Unit, onOpenCanary: () 
             Fix.PERMISSION -> activity?.requestPermissions()
             Fix.BLUETOOTH -> switchBluetoothOn(ctx)
             Fix.PAIR, Fix.CODE, Fix.SET_UP -> onPair()
-            Fix.CONNECT -> CanaryPairing.retry(ctx, null)
+            Fix.CONNECT -> if (Settings.get(ctx).current.canaries.isEmpty()) TripService.start(ctx, "manual connect") else CanaryPairing.retry(ctx, null)
             Fix.ENABLE -> scope.launch { CanarySetup.enableOnServer(ctx); Carrier.retry(ctx) }
             Fix.SIGN_IN -> onAccount()
             Fix.CHOOSE_CAR -> onChooseCar()
@@ -144,7 +150,8 @@ fun rememberFixer(activity: MainActivity?, onPair: () -> Unit, onOpenCanary: () 
                 ctx.startActivity(i)
             }
             Fix.UPDATE -> onOpenCanary()
-            Fix.RETRY -> { Carrier.retry(ctx); CanaryLinkService.poke() }
+            Fix.RETRY -> { Carrier.retry(ctx); CanaryLinkService.poke(); com.au12.glovebox.upload.UploadWorker.enqueue(ctx, "check"); PhoneCanary.start(ctx) }
+            Fix.AUTOMATE -> Unit // iPhone only
             Fix.NONE -> Unit
         }
     }
@@ -153,7 +160,7 @@ fun rememberFixer(activity: MainActivity?, onPair: () -> Unit, onOpenCanary: () 
 fun fixLabel(fix: Fix): String? = when (fix) {
     Fix.PERMISSION -> "Allow"
     Fix.BLUETOOTH -> "Switch it on"
-    Fix.PAIR -> "Pair"
+    Fix.PAIR -> "Add it"
     Fix.CODE -> "Enter its code"
     Fix.CONNECT -> "Look for it now"
     Fix.SET_UP -> "Set it up again"
@@ -163,7 +170,7 @@ fun fixLabel(fix: Fix): String? = when (fix) {
     Fix.BATTERY -> "Allow"
     Fix.UPDATE -> "Open CANary"
     Fix.RETRY -> "Try now"
-    Fix.NONE -> null
+    Fix.AUTOMATE, Fix.NONE -> null
 }
 
 // ------------------------------------------------------------------- the CANary page
@@ -186,12 +193,10 @@ fun CanaryPage(activity: MainActivity?, onOpenCanary: () -> Unit, onSetUp: () ->
     val device = s.canaries.firstOrNull { it.mac == s.canaryMac }?.device.orEmpty()
     val fixer = rememberFixer(activity, onPair = onSetUp, onOpenCanary = onOpenCanary, onAccount = onAccount, onChooseCar = { choosing = true })
 
-    if (s.canaries.size > 1) CanaryPicker(s.canaries.map { it.mac to (carried.firstOrNull { c -> c.device == it.device }?.vehicleName?.ifBlank { null } ?: it.name) }, s.canaryMac!!) { Settings.get(ctx).showCanary(it) }
     CanaryBody(facts, s.canaryName ?: "CANary", carried.firstOrNull { it.device == device }, data, onOpenCanary, onConnect = { CanaryPairing.retry(ctx, null) }, onCheck, fixer, onChooseCar = { choosing = true })
 
     if (facts.link is LinkState.Refused) CodeCard(s.canaryName)
     WifiGroup(facts, carried.firstOrNull { it.device == device }?.vehicleId ?: s.vehicleId)
-    SettingsGroup(null) { NavRow(Icons.Outlined.MonitorHeart, "Add another CANary", "For a second car") { activity?.canaryPairing?.start(null) } }
 
     var confirmForget by remember { mutableStateOf(false) }
     TextButton(onClick = { confirmForget = true }) { Text("Forget this CANary", color = gb.redText) }
@@ -206,19 +211,6 @@ fun CanaryPage(activity: MainActivity?, onOpenCanary: () -> Unit, onSetUp: () ->
         choosing = false
         if (device.isNotBlank()) Carrier.choose(ctx, device, id, name)
         if (s.vehicleId <= 0) data.vehicle(id)?.let { chooseVehicle(ctx, it.id, it.name, it.odometerUnit) }
-    }
-}
-
-@Composable
-private fun CanaryPicker(items: List<Pair<String, String>>, chosen: String, onPick: (String) -> Unit) {
-    SettingsGroup("Your CANarys") {
-        items.forEachIndexed { i, (mac, name) ->
-            if (i > 0) RowLine()
-            Row(Modifier.fillMaxWidth().clickable { onPick(mac) }.heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                if (mac == chosen) Icon(Icons.Outlined.Check, "Shown", tint = gb.green)
-            }
-        }
     }
 }
 
@@ -479,7 +471,7 @@ fun CanarySetupFlow(activity: MainActivity, onOpenCanary: () -> Unit, onDone: ()
     }
 
     Hint("CANary is a small device in the car's OBD port (a WiCAN Pro with CANary's firmware). It records the odometer and every drive and watches for problems, " +
-        "so the car needs no OBD dongle as well. Once it's paired, this phone connects to it by itself in the car, collects its drives and brings them to Glovebox.")
+        "with any phone in the car or none. Once it's paired, this phone connects to it by itself in the car, collects its drives and brings them to Glovebox.")
 
     Step(1, "Find CANary", done = found, current = !found, summary = s.canaryName) {
         val btOn = remember(perms) { runCatching { ctx.getSystemService(BluetoothManager::class.java).adapter.isEnabled }.getOrDefault(true) }

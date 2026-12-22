@@ -110,6 +110,7 @@ static void status_json(cn_engine *e, cn_jw *wp, bool redact)
     cn_jw_kint(&w, "bus_err", e->bus_err);
     cn_jw_end_obj(&w);
 
+    cn_json_dongle(e, &w);
     cn_jw_knum(&w, "battery_v", e->vbat, 2);
     cn_jw_knum(&w, "odometer_km", e->last_odo_km > 0 ? e->last_odo_km : NAN, 1);
     cn_jw_kint(&w, "odometer_time", e->last_odo_wall);
@@ -237,7 +238,7 @@ static void api_signals(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
     for (int i = 0; i < p->nsignals; i++) {
         cn_signal *s = &p->signals[i];
         char src[48];
-        int stale = cn_rate_stale_ms[s->rate];
+        int stale = cn_hold_ms(e, s->rate);
         bool fresh = s->valid && (stale == 0 || now - s->t_ms <= stale);
         if (only_available && !cn_signal_available(e, i)) continue;
         cn_jw_obj(&w);
@@ -288,7 +289,7 @@ static void api_live(cn_engine *e, cn_api_resp *r)
     cn_jw_obj(&w);
     for (int i = 0; i < p->nsignals; i++) {
         cn_signal *s = &p->signals[i];
-        int stale = cn_rate_stale_ms[s->rate];
+        int stale = cn_hold_ms(e, s->rate);
         if (!s->valid || (stale && now - s->t_ms > stale)) continue;
         cn_jw_knum(&w, s->id, s->value, s->dec + 1);
     }
@@ -731,7 +732,7 @@ static void api_diag(cn_engine *e, const cn_api_req *req, cn_api_resp *r)
         return;
     }
     if (!a.addr.rx) {
-        if (e->pf.request) {
+        if (e->pf.request && !e->pf.elm) {
             fail(r, 400, "Type the address the unit answers from too (Reply from).");
             return;
         }
@@ -914,7 +915,7 @@ static void api_units(cn_engine *e, cn_api_resp *r)
         cn_jw_end_obj(&w);
     }
     cn_jw_end_arr(&w);
-    cn_jw_kbool(&w, "raw_can", !e->pf.request);
+    cn_jw_kbool(&w, "raw_can", !cn_adapter(e));
     cn_jw_end_obj(&w);
     unlock(e);
 }

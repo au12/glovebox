@@ -17,6 +17,7 @@ import com.au12.glovebox.api.GloveboxClient
 import com.au12.glovebox.canary.Carrier
 import com.au12.glovebox.canary.Checkup
 import com.au12.glovebox.canary.LinkState
+import com.au12.glovebox.canary.PhoneCanary
 import com.au12.glovebox.canary.Verdict
 import com.au12.glovebox.data.EventLog
 import com.au12.glovebox.data.Garage
@@ -62,6 +63,8 @@ object DebugReport {
             progress("Asking CANary for its side")
             canary(progress).forEach { (name, text) -> parts["canary/$name"] = text }
         }
+        PhoneCanary.trace()
+        PhoneCanary.api("GET", "/api/support/bundle", null, null).takeIf { it.first == 200 }?.let { parts["dongle/bundle.json"] = Trace.clean(it.second) }
         progress("Asking the server for its side")
         val (server, serverSaid) = server(app)
         server.forEach { (name, text) -> parts["server/$name"] = text }
@@ -271,7 +274,8 @@ object DebugReport {
             .put("signedIn", s.signedIn).put("phonesCar", s.vehicleId)
             .put("canaries", JSONArray(s.canaries.map { c -> JSONObject().put("address", "…:" + c.mac.takeLast(5)).put("name", c.name).put("device", c.device).put("link", (CanaryLinkService.states.value[c.mac] ?: LinkState.Off).toString()) }))
             .put("linkEnded", CanaryLinkService.ended(s.canaryMac))
-            .put("dongle", s.dongleMac != null).put("drivePhase", LiveStatus.current.phase.name).put("phoneCanary", s.phoneCanary)
+            .put("dongle", if (s.dongleMac == null) JSONObject.NULL else JSONObject().put("name", Trace.clean(s.dongleName ?: "")).put("kind", s.dongleKind).put("state", LiveStatus.current.dongle.name).put("said", Trace.clean(LiveStatus.current.message))
+                .put("answersAs", LiveStatus.current.elmVersion).put("volts", LiveStatus.current.voltage).put("msPerRequest", PhoneCanary.now()?.msPerRequest)).put("drivePhase", LiveStatus.current.phase.name).put("phoneCanary", s.phoneCanary)
             .put("delivery", Carrier.delivery.value.toString()).put("courierBytes", Carrier.store(context).bytes())
             .put("recordsWaiting", Outbox.get(context).items.value.size).put("lastSync", Garage.get(context).lastSync.value).put("lastSyncError", Trace.clean(Garage.get(context).lastError.value ?: ""))
             .put("processEnds", exits)

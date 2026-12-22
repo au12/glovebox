@@ -20,6 +20,7 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Science
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Summarize
 import androidx.compose.material.icons.outlined.TaskAlt
@@ -64,7 +65,7 @@ import java.util.Locale
 
 /** Help and support: check every step, send a report, and debug mode for when a report has to say more. */
 @Composable
-fun HelpPage(onCheck: () -> Unit) {
+fun HelpPage(onTest: () -> Unit, onCheck: () -> Unit) {
     val ctx = LocalContext.current
     val s by Settings.get(ctx).flow.collectAsStateWithLifecycle()
     val data by Garage.get(ctx).flow.collectAsStateWithLifecycle()
@@ -78,9 +79,11 @@ fun HelpPage(onCheck: () -> Unit) {
 
     Hint("Something doesn't work? Check every step first: it says what's in the way and has a button to put it right. A report is for when that isn't enough.")
     SettingsGroup(null) {
-        NavRow(Icons.Outlined.TaskAlt, "Check everything", "The phone, CANary, the server, step by step", onClick = onCheck)
+        NavRow(Icons.Outlined.TaskAlt, "Check everything", "The phone, the car's device, the server", onClick = onCheck)
         RowLine()
         NavRow(Icons.Outlined.Summarize, "Send a report", "One file with what's needed to find out why") { report = true }
+        RowLine()
+        NavRow(Icons.Outlined.Science, "Test an OBD dongle", "See what it can do, and send it in", onClick = onTest)
     }
 
     SettingsGroup("Debug mode") {

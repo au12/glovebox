@@ -64,6 +64,7 @@ object DebugMode {
         if (on) Settings.get(app).update { putLong("debugUntil", System.currentTimeMillis() / 1000 + AUTO_OFF_DAYS * 86_400L) } else Settings.get(app).update { remove("debugUntil") }
         Trace.set(on)
         EventLog.log("Debug mode ${if (on) "on" else "off"}")
+        com.au12.glovebox.canary.PhoneCanary.configure(app)
         scope.launch {
             val r = server(app, on)
             withContext(Dispatchers.Main) { said(r) }

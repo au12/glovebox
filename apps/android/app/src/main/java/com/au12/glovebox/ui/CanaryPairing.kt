@@ -50,12 +50,12 @@ class CanaryPairing(private val activity: ComponentActivity) {
         device?.let { saved(it.address, (p as? ScanResult)?.scanRecord?.deviceName) }
     }
 
-    /** Looks for CANary nearby; [typedCode] is used when Glovebox has no code for the car. */
-    fun start(typedCode: String?) {
+    /** Looks for CANary nearby, or for the one at [address]; [typedCode] is used when Glovebox has no code for the car. */
+    fun start(typedCode: String?, address: String? = null) {
         handled = null
         code = typedCode
         val filter = BluetoothLeDeviceFilter.Builder()
-            .setScanFilter(ScanFilter.Builder().setServiceUuid(ParcelUuid(BleConnection.SERVICE)).build())
+            .setScanFilter(ScanFilter.Builder().apply { if (address != null) setDeviceAddress(address) else setServiceUuid(ParcelUuid(BleConnection.SERVICE)) }.build())
             .build()
         val request = AssociationRequest.Builder().addDeviceFilter(filter).setSingleDevice(true).build()
         val cb = object : CompanionDeviceManager.Callback() {

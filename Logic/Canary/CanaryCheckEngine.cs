@@ -28,6 +28,9 @@ namespace CarCareTracker.Canary
             public CanaryCheckState State = new();
             public float[] Res = new float[CanaryCheckState.Reservoir];
             public long GateRun;
+            /// <summary>When its conditions began to hold, and the columns its value uses (for drives read through a dongle).</summary>
+            public long OpenMs;
+            public List<int> ValueColumns = new();
             public bool PrevTrue;
             public uint Rng;
         }
@@ -78,6 +81,10 @@ namespace CarCareTracker.Canary
                     int ValueResolve(string name)
                     {
                         int index = Resolve(name);
+                        if (index >= 0 && !running.ValueColumns.Contains(index) && running.ValueColumns.Count < 8)
+                        {
+                            running.ValueColumns.Add(index);
+                        }
                         if (index >= 0 && moves != null && moves(name) && !running.Moving.Contains(index) && running.Moving.Count < 4)
                         {
                             running.Moving.Add(index);
@@ -108,8 +115,23 @@ namespace CarCareTracker.Canary
             return h | 1u;
         }
 
+        private long[]? _sampleAt;
+        private HashSet<int> _quick = new();
+
+        /// <summary>
+        /// For a drive read through an OBD dongle, whose readings are held for seconds: a quick reading counts only
+        /// when it was taken after the check's conditions held. The boost from just before the pedal went down says
+        /// nothing about them. The device does the same (cn_monitors_tick, "slow"); change both together.
+        /// <paramref name="sampleAt"/> is the live list of when each column was last read.
+        /// </summary>
+        public void Slow(long[] sampleAt, HashSet<int> quick)
+        {
+            _sampleAt = sampleAt;
+            _quick = quick;
+        }
+
         /// <summary>One half-second step. <paramref name="values"/> holds the current reading of every signal, NaN when stale.</summary>
-        public void Tick(double[] values, double tripTimeS)
+        public void Tick(double[] values, double tripTimeS, long timeMs = 0)
         {
             foreach (int column in _moving.Keys.ToList())
             {
@@ -165,9 +187,29 @@ namespace CarCareTracker.Canary
                     }
                     r.StuckColumn = -1;
                 }
+                if (r.GateRun == 0)
+                {
+                    r.OpenMs = timeMs;
+                }
                 if (++r.GateRun * TickS <= r.Check.SettleS)
                 {
                     continue; /* still settling */
+                }
+                if (_sampleAt != null)
+                {
+                    bool fresh = true;
+                    foreach (int column in r.ValueColumns)
+                    {
+                        if (_quick.Contains(column) && column < _sampleAt.Length && _sampleAt[column] < r.OpenMs + (long)(r.Check.SettleS * 1000))
+                        {
+                            fresh = false;
+                            break;
+                        }
+                    }
+                    if (!fresh)
+                    {
+                        continue;
+                    }
                 }
                 double v = r.Value.Eval(values);
                 if (!(Math.Abs(v) <= 1e30))

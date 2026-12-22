@@ -14,11 +14,17 @@ import androidx.core.content.ContextCompat
 import com.au12.glovebox.api.GloveboxClient
 import com.au12.glovebox.canary.CanarySetup
 import com.au12.glovebox.canary.Carrier
+import com.au12.glovebox.canary.DongleFacts
 import com.au12.glovebox.canary.Facts
 import com.au12.glovebox.canary.LinkState
-import com.au12.glovebox.canary.Stage
+import com.au12.glovebox.canary.PhoneCanary
 import com.au12.glovebox.data.Garage
+import com.au12.glovebox.data.DongleState
+import com.au12.glovebox.data.LiveStatus
 import com.au12.glovebox.data.Settings
+import com.au12.glovebox.data.SettingsSnapshot
+import com.au12.glovebox.data.TripPhase
+import com.au12.glovebox.data.TripStore
 import com.au12.glovebox.service.CanaryLinkService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -28,7 +34,8 @@ import org.json.JSONObject
 object FactsNow {
     /** What the server and CANary say when asked; kept between looks, since asking takes a moment. */
     data class Asked(val at: Long = 0, val serverMs: Long? = null, val serverError: String = "", val serverVersion: String = "", val canaryOn: Boolean? = null, val canEnable: Boolean = false,
-        val inGlovebox: Int? = null, val heardAt: Long = 0, val clockOffS: Long? = null, val storage: Boolean? = null, val storageFreePct: Int? = null, val canaryError: String = "", val waiting: Int? = null)
+        val inGlovebox: Int? = null, val heardAt: Long = 0, val clockOffS: Long? = null, val storage: Boolean? = null, val storageFreePct: Int? = null, val canaryError: String = "", val waiting: Int? = null,
+        val dongleWaiting: Int = 0, val dongleError: String = "")
 
     fun permission(context: Context) = ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
 
@@ -52,7 +59,8 @@ object FactsNow {
         val s = Settings.get(context).current
         val device = s.canaries.firstOrNull { it.mac == s.canaryMac }?.device.orEmpty()
         val car = Carrier.store(context).get(device)?.vehicleId?.takeIf { it > 0 } ?: s.vehicleId
-        var a = Asked(System.currentTimeMillis())
+        val (waiting, error) = PhoneCanary.waiting()
+        var a = Asked(System.currentTimeMillis(), dongleWaiting = waiting, dongleError = error)
         if (s.signedIn) {
             val t0 = System.currentTimeMillis()
             val r = GloveboxClient(s).send("GET", "/api/app/canary/status?vehicleId=$car")
@@ -85,6 +93,23 @@ object FactsNow {
         a
     }
 
+    private fun dongle(context: Context, s: SettingsSnapshot, asked: Asked): DongleFacts {
+        val live = LiveStatus.current
+        val trip = TripStore.get(context).flow.value
+        val read = maxOf(trip.lastKmAt, trip.summary?.endAt ?: 0, if (live.phase == TripPhase.ACTIVE) live.lastPollAt else 0)
+        return DongleFacts(
+            name = s.dongleName ?: "OBD dongle",
+            state = when (live.dongle) {
+                DongleState.ERROR -> "error"
+                DongleState.CONNECTED -> "connected"
+                DongleState.CONNECTING, DongleState.WAITING, DongleState.INITIALISING -> "connecting"
+                else -> "off"
+            },
+            said = live.message, driving = live.phase == TripPhase.ACTIVE, seenAgoS = read.takeIf { it > 0 }?.let { (System.currentTimeMillis() - it).coerceAtLeast(0) / 1000 },
+            ms = PhoneCanary.now()?.msPerRequest?.toInt(), checks = PhoneCanary.enabled(context), waiting = asked.dongleWaiting, sendError = CanarySetup.friendly(asked.dongleError), odometerError = trip.lastUploadError,
+        )
+    }
+
     /** Everything there is to know without asking anyone, with the last answers put in. */
     fun now(context: Context, asked: Asked = Asked()): Facts {
         val s = Settings.get(context).current
@@ -96,7 +121,7 @@ object FactsNow {
         val ready = link as? LinkState.Ready
         return Facts(
             permission = permission(context), bluetooth = runCatching { context.getSystemService(BluetoothManager::class.java).adapter.isEnabled }.getOrDefault(true),
-            paired = paired != null, companion = companion(context, paired?.mac), link = link, ended = CanaryLinkService.ended(paired?.mac),
+            paired = paired != null, companion = companion(context, paired?.mac ?: s.dongleMac?.takeIf { s.dongleKind != "classic" }), link = link, ended = CanaryLinkService.ended(paired?.mac),
             restarts = c?.restarts(nowS * 1000, if (ready != null) 5 * 60_000L else 30 * 60_000L) ?: 0,
             seenAgoS = if (ready != null) 0 else c?.seenAt?.takeIf { it > 0 }?.let { nowS - it / 1000 },
             firmware = ready?.firmware?.ifBlank { null } ?: c?.firmware.orEmpty().ifBlank { if (ready != null && !ready.collects) "Before 0.8" else "" },
@@ -107,7 +132,8 @@ object FactsNow {
             lastDeliveredAgoS = c?.let { maxOf(it.checkinDeliveredAt, it.drives.maxOfOrNull { d -> d.deliveredAt } ?: 0) }?.takeIf { it > 0 }?.let { nowS - it / 1000 },
             online = online(context), signedIn = s.signedIn, serverMs = asked.serverMs, serverError = asked.serverError, serverVersion = asked.serverVersion, canaryOn = asked.canaryOn,
             canEnable = asked.canEnable, carName = c?.takeIf { it.vehicleId > 0 }?.let { car -> Garage.get(context).current.vehicle(car.vehicleId)?.name ?: car.vehicleName.ifBlank { "car ${car.vehicleId}" } }
-                ?: if (ready != null && !ready.collects) s.vehicleName else "",
+                ?: if (ready != null && !ready.collects || paired == null && s.dongleMac != null) s.vehicleName else "",
+            dongle = if (s.dongleMac == null || paired != null) null else dongle(context, s, asked),
             inGlovebox = asked.inGlovebox, heardAgoS = asked.heardAt.takeIf { it > 0 }?.let { nowS - it }, battery = battery(context),
         )
     }

@@ -176,7 +176,10 @@ data class GFillUp(val tripId: String, val date: String, val odometer: Int?, val
 data class GCanaryDevice(
     val id: String, val name: String, val linkCode: String?, val firmware: String, val seenAt: Long = 0, val vin: String = "",
     val odometer: Int = 0, val odometerAt: Long = 0, val recordsOdometer: Boolean = true,
-)
+) {
+    /** CANary's engine in a phone app, reading the car through an OBD dongle: not a device in the car. */
+    val onPhone: Boolean get() = id.startsWith("phone-") || id.startsWith("iphone-")
+}
 
 data class GNote(val id: Int, val title: String, val text: String, val pinned: Boolean, val files: List<GFile>, val tags: List<String> = emptyList())
 

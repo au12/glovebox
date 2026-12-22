@@ -37,11 +37,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.au12.glovebox.canary.LinkState
 import com.au12.glovebox.canary.PhoneCanary
+import com.au12.glovebox.data.LiveStatus
 import com.au12.glovebox.data.DueStatus
 import com.au12.glovebox.data.EventLog
 import com.au12.glovebox.data.Outbox
 import com.au12.glovebox.data.Settings
 import com.au12.glovebox.service.CanaryLinkService
+import com.au12.glovebox.service.TripService
 import com.au12.glovebox.sync.SyncWorker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -69,14 +71,20 @@ private fun interface CanaryApi {
  * the OBD dongle. Nothing else loads in this view.
  */
 @Composable
-fun CanaryDeviceScreen(onExit: () -> Unit) {
+fun CanaryDeviceScreen(onPhone: Boolean, onExit: () -> Unit) {
     val ctx = LocalContext.current
     val settings by Settings.get(ctx).flow.collectAsState()
-    if (settings.canaryMac == null) {
+    if (onPhone) {
         val running = remember { PhoneCanary.start(ctx) }
         if (!running) {
-            Hint("No CANary on this phone yet. Set up the car's CANary in Settings › CANary. A car with only an OBD dongle can run CANary's checks on the phone instead: Settings › OBD dongle.", Modifier.padding(16.dp))
+            Hint("CANary's checks aren't running on this phone. Settings › Car device says what's missing.", Modifier.padding(16.dp))
             return
+        }
+        // While the pages are open the engine reads the car, also when it is only parked with the ignition on.
+        DisposableEffect(Unit) {
+            PhoneCanary.viewing = true
+            if (!LiveStatus.current.serviceRunning) TripService.start(ctx, "CANary's pages opened")
+            onDispose { PhoneCanary.viewing = false }
         }
         CanaryPages(onExit, onPhone = true) { m, p, q, b -> PhoneCanary.api(m, p, q, b).let { (s, t) -> Triple(s, "application/json", t.toByteArray()) } }
         return

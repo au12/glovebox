@@ -170,6 +170,7 @@ fun clockTime(t: Long): String =
 fun sourceName(id: String): String = when (id) {
     "KOMBI" -> "instrument cluster"
     "DME" -> "engine ECU"
-    "OBD-A6" -> "OBD PID A6"
+    "OBD-A6" -> "standard reading"
+    "VW", "CANary" -> "the car's own"
     else -> id
 }

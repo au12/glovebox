@@ -54,6 +54,46 @@ string dir = Path.Combine(AppContext.BaseDirectory, "fixtures");
     Console.WriteLine($"expressions: {checks} checks");
 }
 
+// 1b. The same for a drive read through an OBD dongle (CANary 0.9): a reading every few seconds, held for longer ("#hold"),
+//     and a quick one counts only when it was taken under the check's conditions.
+{
+    int before = checks;
+    var profile = CanaryProfile.Parse(File.ReadAllText(Path.Combine(dir, "profile.json")), "fixture");
+    CanaryTrip trip;
+    using (var raw = new GZipStream(File.OpenRead(Path.Combine(dir, "dongle-trip.cnl.gz")), CompressionMode.Decompress))
+    {
+        trip = CanaryLog.Analyze(raw, _ => profile);
+    }
+    using var device = JsonDocument.Parse(File.ReadAllText(Path.Combine(dir, "dongle-summary.json")));
+    int found = 0;
+    foreach (var f in device.RootElement.GetProperty("findings").EnumerateArray())
+    {
+        string id = f.GetProperty("id").GetString()!;
+        var mine = trip.Checks.First(x => x.Id == id);
+        var check = profile.Checks.First(x => x.Id == id);
+        double theirs = f.GetProperty("value").GetDouble();
+        string theirStatus = f.GetProperty("status").GetString()!;
+        double tolerance = Math.Max(Math.Abs(theirs) * 0.12, check.Unit == "s" ? 5 : 1);
+        Check(mine.Value != null && Math.Abs(mine.Value.Value - theirs) <= tolerance, $"dongle {id}: value {mine.Value} vs device {theirs}");
+        bool nearThreshold = check.Levels.Any(l => Math.Abs(l.Value - theirs) <= tolerance);
+        Check(mine.Status.Name() == theirStatus || nearThreshold, $"dongle {id}: status {mine.Status.Name()} vs device {theirStatus}");
+        found += theirStatus is "advisory" or "warning" or "critical" ? 1 : 0;
+    }
+    Check(found >= 4 && device.RootElement.GetProperty("findings").GetArrayLength() >= 20, $"dongle: {found} findings on a worn car");
+    Check(Math.Abs(trip.DistanceKm - device.RootElement.GetProperty("distance_km").GetDouble()) <= 0.5, $"dongle: distance {trip.DistanceKm}");
+    // The boost just before the pedal went down is no evidence about the time after it.
+    string held = "#CNL 1\n#device d\n#fw 0.9.0\n#vin X\n#profile p 0\n#trip t\n#start 1790000000\n#hold fast=8000 medium=16000\n"
+        + "#sig 0 rpm rpm fast Engine speed\n#sig 1 accel_pedal % fast Pedal\n#sig 2 boost_actual kPa fast Boost\n#sig 3 boost_target kPa fast Wanted\n#sig 4 baro kPa slow Air pressure\n";
+    var line = new System.Text.StringBuilder(held).Append("0 4 100\n");
+    for (int t = 0; t < 240; t += 6)
+    {
+        line.Append($"{t * 1000} 2 110\n{t * 1000} 3 200\n{t * 1000 + 100} 0 3000\n{t * 1000 + 100} 1 90\n{t * 1000 + 5000} 1 10\n{t * 1000 + 5000} 0 1500\n");
+    }
+    var judged = CanaryLog.Analyze(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(line.ToString())), _ => profile);
+    Check(judged.Checks.First(x => x.Id == "boost_under_target").Value == null, "dongle: a reading from before the conditions held is not judged");
+    Console.WriteLine($"drive through a dongle: {checks - before} checks");
+}
+
 // 2. A recorded drive: the server must reach the verdicts the device reached on its own.
 {
     int before = checks;

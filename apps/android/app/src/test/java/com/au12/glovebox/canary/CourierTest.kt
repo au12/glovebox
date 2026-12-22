@@ -491,4 +491,22 @@ class CourierTest {
         assertEquals("another count: it was reset", 0, store.get("canary-1")!!.restarts(now, 1_800_000))
         root.deleteRecursively()
     }
+
+    @Test fun aDongleIsCheckedStepByStepToo() {
+        val d = DongleFacts("Veepeak", "connected", driving = true, seenAgoS = 0, ms = 70, checks = true)
+        val f = Facts(paired = false, dongle = d, carName = "2016 BMW 435i", serverMs = 40, canaryOn = true, seenAgoS = null)
+        assertNull(Checkup.problem(f))
+        assertTrue(Checkup.run(f).all { it.verdict == Verdict.GOOD })
+        assertEquals("All is well, from the dongle to Glovebox.", Checkup.allWell(f))
+        fun problem(x: DongleFacts, g: Facts = f) = Checkup.problem(g.copy(dongle = x))
+        assertEquals(Fix.CONNECT, problem(d.copy(state = "error", said = "No answer"))?.fix)
+        assertEquals("nothing read yet", Fix.CONNECT, problem(d.copy(state = "off", seenAgoS = null))?.fix)
+        assertNull("parked is fine", problem(d.copy(state = "off", driving = false, seenAgoS = 40_000)))
+        assertEquals("Its speed", problem(d.copy(ms = 400))?.title)
+        assertEquals(Fix.RETRY, problem(d.copy(waiting = 2, sendError = "The server can't be reached."))?.fix)
+        assertEquals(Fix.CHOOSE_CAR, problem(d, f.copy(carName = ""))?.fix)
+        assertEquals("the iPhone without its automation", Fix.AUTOMATE, problem(d.copy(automated = false))?.fix)
+        assertEquals("a CANary device goes first", "CANary", Checkup.run(f.copy(paired = true))[1].title)
+        assertEquals("nothing at all", Fix.PAIR, Checkup.problem(Facts(paired = false))?.fix)
+    }
 }

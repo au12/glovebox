@@ -24,13 +24,16 @@ sealed interface RpmResult {
 }
 
 /**
- * Reads the odometer from a BMW F-series car.
+ * Reads the odometer without CANary's engine: from a BMW F-series car, a Volkswagen group car (MQB) or any car with
+ * the standard reading.
  *
  * Sources (confirmed on F32/F36 4 Series captures from the OBDb project):
  *  - KOMBI (instrument cluster, ECU 0x60), UDS 22 D1 0D -> 2x uint32 km. This is the number
  *    on the dash, so it is tried first.
  *  - DME (engine, ECU 0x12), UDS 22 55 8E -> uint32 km.
- *  - Standard OBD-II PID A6 (only on later DME software, e.g. MY2018+).
+ *  - Standard OBD-II PID A6 (most cars from about 2019 on).
+ *  - VW/Audi/Seat/Skoda instrument cluster (714/77E), UDS 22 22 B8 -> uint32 metres, else 22 22 03 -> uint24 km
+ *    (both seen on a real 2018 Tiguan).
  * All reads are UDS ReadDataByIdentifier in the default session: read-only, no security
  * access, nothing written to the car.
  */
@@ -50,6 +53,7 @@ class CarReader(val elm: Elm327) {
         Source("KOMBI") { bmwKm(0x60, 0xD10D, Decoders::kombiOdometerKm) },
         Source("DME") { bmwKm(0x12, 0x558E, Decoders::dmeOdometerKm) },
         Source("OBD-A6") { stdA6() },
+        Source("VW") { vwKm() },
     )
 
     suspend fun readDid(ecu: Int, did: Int): DidResult {
@@ -78,6 +82,18 @@ class CarReader(val elm: Elm327) {
             else -> DidResultOrKm.Raw(r)
         }
 
+    private suspend fun vwKm(): DidResultOrKm {
+        for ((did, decode) in listOf<Pair<Int, (Long) -> Long>>(0x22B8 to { it / 1000 }, 0x2203 to { it })) {
+            val r = elm.isotp(0x714, 0x77E, false, false, 0, byteArrayOf(0x22, (did shr 8).toByte(), did.toByte()), 1000)
+                ?: return DidResultOrKm.Raw(DidResult.Error("adapter timeout"))
+            val d = r.firstOrNull()?.second ?: return DidResultOrKm.Raw(DidResult.NoResponse)
+            if (d.size < 6 || d[0] != 0x62) continue
+            val km = decode(d.drop(3).take(4).fold(0L) { a, b -> a * 256 + b })
+            if (km in 1..2_000_000) return DidResultOrKm.Km(km)
+        }
+        return DidResultOrKm.Raw(DidResult.Error("the instrument cluster doesn't give it"))
+    }
+
     private suspend fun stdA6(): DidResultOrKm {
         if (!elm.ensureStd()) return DidResultOrKm.Raw(DidResult.Error("adapter rejected OBD mode"))
         val resp = elm.send("01A6", 3000) ?: return DidResultOrKm.Raw(DidResult.Error("adapter timeout"))
@@ -97,6 +113,7 @@ class CarReader(val elm: Elm327) {
     suspend fun readOdometer(preferred: String?): OdoResult {
         val ordered = sources.sortedBy { if (it.id == preferred) 0 else 1 }
         val reasons = mutableListOf<String>()
+        var awake = false // someone answered, just not this one: it is another make of car
         for ((i, src) in ordered.withIndex()) {
             var r = src.read(this)
             if (i == 0 && preferred == null && src.id != "OBD-A6" &&
@@ -105,6 +122,7 @@ class CarReader(val elm: Elm327) {
                 // First ever read and the cluster is silent. If the engine ECU answers a plain
                 // OBD request, the car is awake and it's our frame format: try the other one.
                 if (readRpm() is RpmResult.Ok) {
+                    awake = true
                     elm.bmwVariableDlc = !elm.bmwVariableDlc
                     EventLog.log("BMW request unanswered while the car is awake; retrying with " +
                         if (elm.bmwVariableDlc) "variable-length frames" else "padded frames")
@@ -117,7 +135,7 @@ class CarReader(val elm: Elm327) {
                 is DidResultOrKm.Km -> return OdoResult.Ok(r.km, src.id)
                 is DidResultOrKm.Raw -> when (val d = r.r) {
                     DidResult.NoResponse -> {
-                        if (i == 0) return OdoResult.NoResponse
+                        if (i == 0 && !awake) return OdoResult.NoResponse
                         reasons += "${src.id}: no response"
                     }
                     is DidResult.Negative -> reasons += "${src.id}: NRC %02X".format(d.nrc)

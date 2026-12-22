@@ -78,7 +78,7 @@ object TripNotifier {
             parts += if (s.uploadUnit == UploadUnit.MILES) "avg %.0f mph".format(kmh * SettingsSnapshot.KM_TO_MI)
             else "avg %.0f km/h".format(kmh)
         }
-        parts += "odometer $odo"
+        if (sum.hasOdometer) parts += "odometer $odo"
         return parts.joinToString(" · ")
     }
 
@@ -90,6 +90,7 @@ object TripNotifier {
             UploadOutcome.UPLOADED -> "✓ Sent $value to Glovebox"
             UploadOutcome.ALREADY_THERE -> "✓ Glovebox already has it"
             UploadOutcome.BELOW_MIN -> "Not sent: shorter than the smallest change in Settings › Odometer records"
+            UploadOutcome.NO_ODOMETER -> "Recorded for CANary. This car doesn't give its odometer"
             UploadOutcome.NOT_CONFIGURED -> "Not sent: choose this phone's car in Settings"
             UploadOutcome.RETRYING -> "Not sent yet, will try again: ${sum.uploadMessage}".trimEnd(':', ' ')
             UploadOutcome.FAILED -> "Not sent: ${sum.uploadMessage}".trimEnd(':', ' ')

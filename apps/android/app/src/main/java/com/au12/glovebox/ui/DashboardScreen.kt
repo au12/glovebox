@@ -50,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.au12.glovebox.canary.LinkState
+import com.au12.glovebox.canary.PhoneCanary
 import com.au12.glovebox.data.DongleState
 import com.au12.glovebox.data.Garage
 import com.au12.glovebox.service.CanaryLinkService
@@ -123,11 +124,11 @@ fun DashboardScreen(activity: MainActivity, onOpenSettings: () -> Unit, onOpenCa
                 }
                 Text(
                     when {
-                        fromDongle -> "Read by the OBD dongle · ${relativeTime(trip.lastKmAt, now)}"
+                        fromDongle -> "Read by the ${s.dongleName ?: "OBD dongle"} · ${relativeTime(trip.lastKmAt, now)}"
                         fromCanary -> "Written to Glovebox by CANary · ${relativeTime(carCanary!!.odometerAt * 1000, now)}"
                         hasCanary -> "CANary sends it with its first check-in after a drive"
                         hasDongle -> "Appears after your first drive"
-                        else -> "Set up CANary or an OBD dongle and it fills in by itself"
+                        else -> "Add the device in your car and it fills in by itself"
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f),
@@ -154,11 +155,11 @@ fun DashboardScreen(activity: MainActivity, onOpenSettings: () -> Unit, onOpenCa
                                 Text("Send now")
                             }
                         }
-                        if (s.canaryMac != null) {
+                        if (s.canaryMac != null || PhoneCanary.enabled(ctx)) {
                             val open: @Composable () -> Unit = {
                                 Icon(Icons.Outlined.MonitorHeart, null, Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text("Open CANary")
+                                Text(if (PhoneCanary.pagesHere(ctx)) "Live data" else "Open CANary")
                             }
                             if (hasDongle) OutlinedButton(onClick = onOpenCanary, contentPadding = ButtonDefaults.ButtonWithIconContentPadding) { open() }
                             else Button(onClick = onOpenCanary, contentPadding = ButtonDefaults.ButtonWithIconContentPadding) { open() }
@@ -171,7 +172,7 @@ fun DashboardScreen(activity: MainActivity, onOpenSettings: () -> Unit, onOpenCa
         // ---------------------------------------------------------------- setup checklist
         val steps = listOf(
             "Choose this phone's car" to (s.vehicleId > 0),
-            "Set up CANary or pair an OBD dongle" to (hasCanary || hasDongle),
+            "Add the device in the car" to (hasCanary || hasDongle),
             "Allow Nearby devices, so the phone can reach it" to perms,
         )
         if (steps.any { !it.second }) {
@@ -206,14 +207,14 @@ fun DashboardScreen(activity: MainActivity, onOpenSettings: () -> Unit, onOpenCa
             }
             if (hasDongle || s.canaryMac == null) {
                 val (dongleText, dongleTone) = when {
-                    s.dongleMac == null -> (if (hasCanary) "Not needed" else "Not paired") to Tone.IDLE
+                    s.dongleMac == null -> (if (hasCanary) "Not on this phone" else "None yet") to Tone.IDLE
                     live.dongle == DongleState.CONNECTED -> "Connected" to Tone.GOOD
                     live.dongle == DongleState.ERROR -> "Problem" to Tone.BAD
                     live.dongle in listOf(DongleState.CONNECTING, DongleState.WAITING, DongleState.INITIALISING) ->
                         live.dongle.label.removeSuffix("…") to Tone.BUSY
                     else -> "Asleep until the next drive" to Tone.IDLE
                 }
-                StatusRow(Icons.Outlined.Sensors, "OBD dongle", dongleText, dongleTone)
+                StatusRow(Icons.Outlined.Sensors, s.dongleName ?: "Car device", dongleText, dongleTone)
             }
             StatusRow(Icons.Outlined.Bluetooth, "Car Bluetooth",
                 when { live.carBluetooth -> "Connected"; s.carBtMacs.isEmpty() -> "Any car audio counts"; else -> "Not connected" },

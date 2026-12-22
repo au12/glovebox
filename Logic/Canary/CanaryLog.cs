@@ -46,6 +46,13 @@ namespace CarCareTracker.Canary
             public string Trip = string.Empty;
             public long Start;
             public List<Signal> Signals = new();
+            /// <summary>
+            /// Only in drives read through an OBD dongle ("#hold", CANary 0.9): how long a reading of each rate counts,
+            /// because they come round every few seconds. Such a drive is judged by <see cref="CanaryCheckEngine"/>'s
+            /// "slow" rule too. Null for a WiCAN Pro's.
+            /// </summary>
+            public Dictionary<string, int>? Hold;
+            public int StaleMs(Signal s) => Hold != null && Hold.TryGetValue(s.Rate, out int ms) ? ms : s.StaleMs;
         }
 
         public static Stream OpenRaw(string path)
@@ -81,6 +88,17 @@ namespace CarCareTracker.Canary
                 case "#fw": header.Fw = value; break;
                 case "#vin": header.Vin = value == "-" ? string.Empty : value; break;
                 case "#trip": header.Trip = value; break;
+                case "#hold":
+                    header.Hold = new Dictionary<string, int>();
+                    foreach (var part in value.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        int eq = part.IndexOf('=');
+                        if (eq > 0 && int.TryParse(part.AsSpan(eq + 1), NumberStyles.Integer, CultureInfo.InvariantCulture, out int ms) && ms is >= 1000 and <= 3_600_000)
+                        {
+                            header.Hold[part[..eq]] = ms;
+                        }
+                    }
+                    break;
                 case "#start": long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out header.Start); break;
                 case "#profile":
                     var p = value.Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -150,7 +168,7 @@ namespace CarCareTracker.Canary
                 var byId = columns;
                 foreach (var s in header.Signals)
                 {
-                    staleMs[s.Index] = s.StaleMs;
+                    staleMs[s.Index] = header.StaleMs(s);
                     stats[s.Index] = new SignalAccumulator { Def = s };
                     byId[s.Id] = s.Index;
                 }
@@ -163,6 +181,10 @@ namespace CarCareTracker.Canary
                 {
                     var moving = profile.Signals.Where(s => s.Moves).Select(s => s.Id).ToHashSet();
                     engine = new CanaryCheckEngine(profile.Checks, id => byId.GetValueOrDefault(id, -1), moving.Contains);
+                    if (header.Hold != null)
+                    {
+                        engine.Slow(sampleAt, header.Signals.Where(s => s.Rate is "fast" or "medium").Select(s => s.Index).ToHashSet());
+                    }
                 }
             }
 
@@ -173,7 +195,7 @@ namespace CarCareTracker.Canary
                     held[i] = sampleAt[i] >= 0 && (staleMs[i] == 0 || t - sampleAt[i] <= staleMs[i]) ? values[i] : double.NaN;
                 }
                 double seconds = t / 1000.0;
-                engine?.Tick(held, seconds);
+                engine?.Tick(held, seconds, t);
                 double speed = speedIndex >= 0 ? held[speedIndex] : double.NaN;
                 if (!double.IsNaN(speed))
                 {

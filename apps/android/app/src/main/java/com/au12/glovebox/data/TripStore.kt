@@ -26,7 +26,7 @@ data class TripState(
     val summary: TripSummary? = null,
 )
 
-enum class UploadOutcome { QUEUED, WAITING_WIFI, UPLOADED, ALREADY_THERE, BELOW_MIN, NOT_CONFIGURED, RETRYING, FAILED }
+enum class UploadOutcome { QUEUED, WAITING_WIFI, UPLOADED, ALREADY_THERE, BELOW_MIN, NOT_CONFIGURED, NO_ODOMETER, RETRYING, FAILED }
 
 data class TripSummary(
     val startKm: Long,
@@ -35,8 +35,11 @@ data class TripSummary(
     val endAt: Long,
     val upload: UploadOutcome,
     val uploadMessage: String = "",
+    /** Added up from the speed, for a car whose odometer can't be read. */
+    val measuredKm: Long = 0,
 ) {
-    val distanceKm: Long get() = (endKm - startKm).coerceAtLeast(0)
+    val hasOdometer: Boolean get() = startKm > 0 && endKm > 0
+    val distanceKm: Long get() = if (hasOdometer) (endKm - startKm).coerceAtLeast(0) else measuredKm
 }
 
 class TripStore private constructor(context: Context) {
@@ -65,6 +68,7 @@ class TripStore private constructor(context: Context) {
             upload = runCatching { UploadOutcome.valueOf(prefs.getString("sumUpload", "")!!) }
                 .getOrDefault(UploadOutcome.QUEUED),
             uploadMessage = prefs.getString("sumUploadMsg", "")!!,
+            measuredKm = prefs.getLong("sumKm", 0),
         ),
     )
 
@@ -80,11 +84,11 @@ class TripStore private constructor(context: Context) {
     }
 
     @Synchronized
-    fun markTrip(startKm: Long?, endKm: Long?) {
+    fun markTrip(startKm: Long?, endKm: Long?, keepTime: Boolean = false) {
         prefs.edit().apply {
             if (startKm != null) {
                 putLong("lastTripStartKm", startKm)
-                putLong("tripStartAt", System.currentTimeMillis())
+                if (!keepTime) putLong("tripStartAt", System.currentTimeMillis())
             }
             if (endKm != null) {
                 putLong("lastTripEndKm", endKm)
@@ -118,6 +122,7 @@ class TripStore private constructor(context: Context) {
             .putLong("sumStartKm", sum.startKm).putLong("sumEndKm", sum.endKm)
             .putLong("sumStartAt", sum.startAt).putLong("sumEndAt", sum.endAt)
             .putString("sumUpload", sum.upload.name).putString("sumUploadMsg", sum.uploadMessage)
+            .putLong("sumKm", sum.measuredKm)
             .commit()
         _flow.value = read()
     }

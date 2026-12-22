@@ -2,15 +2,16 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * The engine is the same C code that runs on the WiCAN Pro (canary_core, copied in by
- * tools/sync-canary.sh). Here its platform is the phone: the ELM327 dongle does ISO-TP itself, so
- * requests go out through the platform's request hooks to Kotlin (CanaryTransport), HTTP to the
- * Glovebox server goes through Kotlin too, and everything the engine keeps lives in the app's files.
- * The read-only check in the engine runs before any request reaches the dongle.
+ * tools/sync-canary.sh). Here its platform is the phone: the engine's own ELM327 driver talks to the
+ * dongle through a pipe of bytes that Kotlin holds (CanaryTransport), HTTP to the Glovebox server goes
+ * through Kotlin too, and everything the engine keeps lives in the app's files. The read-only check in
+ * the engine runs before any request reaches the dongle.
  */
 #include <jni.h>
 
 #include <errno.h>
 #include <pthread.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,7 +30,7 @@
 typedef struct {
     JavaVM *vm;
     jobject transport; /* global ref to a com.au12.glovebox.canary.CanaryTransport */
-    jmethodID m_request, m_multi, m_vbat, m_http;
+    jmethodID m_write, m_read, m_http;
     jclass c_http;
     jfieldID f_status, f_body, f_date, f_location;
     pthread_mutex_t lock;
@@ -37,6 +38,8 @@ typedef struct {
     char kv_dir[420];
     char profiles_dir[420];
     cn_engine *engine;
+    cn_elm elm;
+    volatile bool linked; /* the dongle is connected */
 } host_t;
 
 static JNIEnv *env_of(host_t *h, int *attached)
@@ -77,99 +80,66 @@ static void p_delay(void *ctx, int ms)
     if (ms > 0) usleep((useconds_t)ms * 1000);
 }
 
-/* The ELM327 does the CAN side; there is nothing to open. */
+/* The dongle's driver does the CAN side; there is nothing to open. */
 static int p_can_open(void *ctx, int bitrate) { (void)ctx; (void)bitrate; return 0; }
 static void p_can_close(void *ctx) { (void)ctx; }
 static int p_can_send(void *ctx, const cn_can_frame *f) { (void)ctx; (void)f; return -1; }
 static int p_can_recv(void *ctx, cn_can_frame *f, int t) { (void)ctx; (void)f; (void)t; return 0; }
 
-static float p_vbat(void *ctx)
+/* The pipe to the dongle. The same two methods serve the engine and the dongle test. */
+static int pipe_write(host_t *h, jobject to, jmethodID m, const char *data, int n)
 {
-    host_t *h = ctx;
     int att;
     JNIEnv *env = env_of(h, &att);
-    if (!env) return NAN;
-    float v = (*env)->CallFloatMethod(env, h->transport, h->m_vbat);
-    if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); v = NAN; }
-    env_done(h, att);
-    return v;
-}
-
-/* Kotlin returns the reply as bytes with the responder's identifier in the first four (big endian);
- * null for no reply in time, an empty array for a link error. */
-static int p_request(void *ctx, const void *addr, const uint8_t *req, int req_len, uint8_t *resp, int cap,
-                     int timeout_ms, uint32_t *resp_id)
-{
-    host_t *h = ctx;
-    const cn_addr *a = addr;
-    int att;
-    JNIEnv *env = env_of(h, &att);
-    if (!env) return CN_ERR_BUS;
-    jbyteArray jreq = (*env)->NewByteArray(env, req_len);
-    (*env)->SetByteArrayRegion(env, jreq, 0, req_len, (const jbyte *)req);
-    jbyteArray out = (*env)->CallObjectMethod(env, h->transport, h->m_request, (jint)a->tx, (jint)a->rx, (jboolean)a->ext,
-                                              (jboolean)a->ea, (jint)a->ta, jreq, (jint)timeout_ms);
-    int rc;
-    if ((*env)->ExceptionCheck(env)) {
-        (*env)->ExceptionClear(env);
-        rc = CN_ERR_BUS;
-    } else if (!out) {
-        rc = CN_ERR_TIMEOUT;
-    } else {
-        jsize n = (*env)->GetArrayLength(env, out);
-        if (n < 5) {
-            rc = CN_ERR_BUS;
-        } else {
-            jbyte *b = (*env)->GetByteArrayElements(env, out, NULL);
-            if (resp_id) *resp_id = ((uint32_t)(uint8_t)b[0] << 24) | ((uint32_t)(uint8_t)b[1] << 16) | ((uint32_t)(uint8_t)b[2] << 8) | (uint8_t)b[3];
-            rc = n - 4 > cap ? CN_ERR_OVERFLOW : n - 4;
-            if (rc > 0) memcpy(resp, b + 4, (size_t)rc);
-            (*env)->ReleaseByteArrayElements(env, out, b, JNI_ABORT);
-        }
-        (*env)->DeleteLocalRef(env, out);
+    if (!env) return -1;
+    jbyteArray a = (*env)->NewByteArray(env, n);
+    int rc = -1;
+    if (a) {
+        (*env)->SetByteArrayRegion(env, a, 0, n, (const jbyte *)data);
+        rc = (*env)->CallIntMethod(env, to, m, a);
+        if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); rc = -1; }
+        (*env)->DeleteLocalRef(env, a);
     }
-    (*env)->DeleteLocalRef(env, jreq);
     env_done(h, att);
     return rc;
 }
 
-static int p_request_multi(void *ctx, const void *addr, const uint8_t *req, int req_len, void *outv, int max, int timeout_ms)
+/* Kotlin gives what came, an empty array for nothing in time, null once the connection is gone. */
+static int pipe_read(host_t *h, jobject from, jmethodID m, char *buf, int cap, int timeout_ms)
 {
-    host_t *h = ctx;
-    const cn_addr *a = addr;
-    cn_isotp_msg *out = outv;
     int att;
     JNIEnv *env = env_of(h, &att);
-    if (!env) return CN_ERR_BUS;
-    jbyteArray jreq = (*env)->NewByteArray(env, req_len);
-    (*env)->SetByteArrayRegion(env, jreq, 0, req_len, (const jbyte *)req);
-    jobjectArray arr = (*env)->CallObjectMethod(env, h->transport, h->m_multi, (jint)a->tx, (jint)a->rx, (jboolean)a->ext,
-                                                (jboolean)a->ea, (jint)a->ta, jreq, (jint)timeout_ms);
-    int count = 0;
+    if (!env) return -1;
+    jbyteArray a = (*env)->CallObjectMethod(env, from, m, (jint)cap, (jint)timeout_ms);
+    int n = -1;
     if ((*env)->ExceptionCheck(env)) {
         (*env)->ExceptionClear(env);
-        count = CN_ERR_BUS;
-    } else if (arr) {
-        jsize n = (*env)->GetArrayLength(env, arr);
-        for (jsize i = 0; i < n && count < max; i++) {
-            jbyteArray m = (*env)->GetObjectArrayElement(env, arr, i);
-            if (!m) continue;
-            jsize len = (*env)->GetArrayLength(env, m);
-            if (len >= 5 && len - 4 <= CN_ISOTP_MAX) {
-                jbyte *b = (*env)->GetByteArrayElements(env, m, NULL);
-                out[count].id = ((uint32_t)(uint8_t)b[0] << 24) | ((uint32_t)(uint8_t)b[1] << 16) | ((uint32_t)(uint8_t)b[2] << 8) | (uint8_t)b[3];
-                out[count].len = len - 4;
-                memcpy(out[count].data, b + 4, (size_t)(len - 4));
-                (*env)->ReleaseByteArrayElements(env, m, b, JNI_ABORT);
-                count++;
-            }
-            (*env)->DeleteLocalRef(env, m);
-        }
-        (*env)->DeleteLocalRef(env, arr);
+    } else if (a) {
+        n = (*env)->GetArrayLength(env, a);
+        if (n > cap) n = cap;
+        if (n > 0) (*env)->GetByteArrayRegion(env, a, 0, n, (jbyte *)buf);
     }
-    (*env)->DeleteLocalRef(env, jreq);
+    if (a) (*env)->DeleteLocalRef(env, a);
     env_done(h, att);
-    return count;
+    return n;
+}
+
+static int s_write(void *ctx, const char *data, int n)
+{
+    host_t *h = ctx;
+    return h->linked ? pipe_write(h, h->transport, h->m_write, data, n) : -1;
+}
+static int s_read(void *ctx, char *buf, int cap, int timeout_ms)
+{
+    host_t *h = ctx;
+    return h->linked ? pipe_read(h, h->transport, h->m_read, buf, cap, timeout_ms) : -1;
+}
+
+/* The supply voltage is the dongle's to measure, now and then; it causes no traffic on the car's bus. */
+static float p_vbat(void *ctx)
+{
+    host_t *h = ctx;
+    return h->linked ? cn_elm_voltage(&h->elm, 10000) : NAN;
 }
 
 static int p_http(void *ctx, const cn_http_req *req, cn_http_resp *resp)
@@ -311,13 +281,12 @@ JNIEXPORT jlong JNICALL Java_com_au12_glovebox_canary_CanaryNative_create(JNIEnv
     (*env)->GetJavaVM(env, &h->vm);
     h->transport = (*env)->NewGlobalRef(env, transport);
     jclass tc = (*env)->GetObjectClass(env, transport);
-    h->m_request = (*env)->GetMethodID(env, tc, "request", "(IIZZI[BI)[B");
-    h->m_multi = (*env)->GetMethodID(env, tc, "requestMulti", "(IIZZI[BI)[[B");
-    h->m_vbat = (*env)->GetMethodID(env, tc, "vbat", "()F");
+    h->m_write = (*env)->GetMethodID(env, tc, "write", "([B)I");
+    h->m_read = (*env)->GetMethodID(env, tc, "read", "(II)[B");
     h->m_http = (*env)->GetMethodID(env, tc, "http",
                                     "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[BI)Lcom/au12/glovebox/canary/HttpResult;");
     jclass hc = (*env)->FindClass(env, "com/au12/glovebox/canary/HttpResult");
-    if (!h->m_request || !h->m_multi || !h->m_vbat || !h->m_http || !hc) {
+    if (!h->m_write || !h->m_read || !h->m_http || !hc) {
         __android_log_print(ANDROID_LOG_ERROR, TAG, "transport class does not match the native side");
         (*env)->DeleteGlobalRef(env, h->transport);
         free(h);
@@ -362,11 +331,12 @@ JNIEXPORT jlong JNICALL Java_com_au12_glovebox_canary_CanaryNative_create(JNIEnv
         .data_dir = p_data_dir,
         .storage_info = p_storage,
         .random32 = p_random,
-        .request = p_request,
-        .request_multi = p_request_multi,
+        .elm = &h->elm,
     };
+    cn_serial io = {h, s_write, s_read, p_mono, p_delay};
+    cn_elm_init(&h->elm, &io);
     const char *dev = (*env)->GetStringUTFChars(env, jdevice, NULL);
-    h->engine = cn_engine_create(&pf, profile_loader, h, dev, "Glovebox app (ELM327)");
+    h->engine = cn_engine_create(&pf, profile_loader, h, dev, "Glovebox app (OBD dongle)");
     (*env)->ReleaseStringUTFChars(env, jdevice, dev);
     if (!h->engine) {
         __android_log_print(ANDROID_LOG_ERROR, TAG, "engine did not start");
@@ -396,6 +366,35 @@ JNIEXPORT void JNICALL Java_com_au12_glovebox_canary_CanaryNative_vehicleStep(JN
 {
     (void)env; (void)cls;
     cn_vehicle_step(HOST(hh)->engine);
+}
+
+/* The dongle was connected (a new connection), is gone, or someone else in the app used it meanwhile. */
+JNIEXPORT void JNICALL Java_com_au12_glovebox_canary_CanaryNative_dongle(JNIEnv *env, jclass cls, jlong hh, jint what)
+{
+    (void)env; (void)cls;
+    host_t *h = HOST(hh);
+    switch (what) {
+    case 0: h->linked = false; break;
+    case 1: cn_elm_connected(&h->elm); h->linked = true; break;
+    case 2: cn_elm_forget_setup(&h->elm); break;
+    case 3: if (h->linked) cn_elm_release(&h->elm); break;
+    case 4: cn_engine_wake(h->engine); break;
+    case 5: cn_engine_want_odometer(h->engine); break;
+    default: break;
+    }
+}
+
+/* {state, driving, rpm, odometer km, when (unix), it can be read, voltage, km driven, ms per request}; NaN = not known */
+JNIEXPORT jdoubleArray JNICALL Java_com_au12_glovebox_canary_CanaryNative_now(JNIEnv *env, jclass cls, jlong hh)
+{
+    (void)cls;
+    cn_now n;
+    host_t *h = HOST(hh);
+    cn_engine_now(h->engine, &n);
+    const jdouble v[9] = {n.state, n.driving, n.rpm, n.odo_km, (double)n.odo_wall, n.has_odo, n.vbat, n.distance_km, h->elm.paced ? h->elm.ms : NAN};
+    jdoubleArray a = (*env)->NewDoubleArray(env, 9);
+    if (a) (*env)->SetDoubleArrayRegion(env, a, 0, 9, v);
+    return a;
 }
 
 JNIEXPORT void JNICALL Java_com_au12_glovebox_canary_CanaryNative_syncStep(JNIEnv *env, jclass cls, jlong hh)
@@ -466,4 +465,107 @@ JNIEXPORT jbyteArray JNICALL Java_com_au12_glovebox_canary_CanaryNative_api(JNIE
     if (query) (*env)->ReleaseStringUTFChars(env, jquery, query);
     if (body) (*env)->ReleaseStringUTFChars(env, jbody, body);
     return result;
+}
+
+/* ───────────── recognising and testing dongles ───────────── */
+
+/* What Kotlin hands over as null stays NULL. */
+#define CHARS(j) ((j) ? (*env)->GetStringUTFChars(env, (j), NULL) : NULL)
+#define DONE(j, c) do { if (c) (*env)->ReleaseStringUTFChars(env, (j), (c)); } while (0)
+
+static jbyteArray bytes_of(JNIEnv *env, const char *text)
+{
+    jsize n = text ? (jsize)strlen(text) : 0;
+    jbyteArray a = (*env)->NewByteArray(env, n);
+    if (a && n) (*env)->SetByteArrayRegion(env, a, 0, n, (const jbyte *)text);
+    return a;
+}
+
+/* "<score>\n<what to call it>" */
+JNIEXPORT jbyteArray JNICALL Java_com_au12_glovebox_canary_CanaryNative_dongleLikely(JNIEnv *env, jclass cls, jstring jknown, jstring jname, jstring jservices)
+{
+    (void)cls;
+    const char *known = CHARS(jknown), *name = CHARS(jname), *services = CHARS(jservices);
+    char label[80], out[96];
+    int score = cn_dongle_likely(known, name, services, label, sizeof(label));
+    snprintf(out, sizeof(out), "%d\n%s", score, label);
+    DONE(jknown, known); DONE(jname, name); DONE(jservices, services);
+    return bytes_of(env, out);
+}
+
+JNIEXPORT jbyteArray JNICALL Java_com_au12_glovebox_canary_CanaryNative_donglePick(JNIEnv *env, jclass cls, jstring jknown, jstring jname, jstring jservices)
+{
+    (void)cls;
+    const char *known = CHARS(jknown), *name = CHARS(jname), *services = CHARS(jservices);
+    char *r = cn_dongle_pick(known, name, services);
+    jbyteArray a = bytes_of(env, r);
+    free(r);
+    DONE(jknown, known); DONE(jname, name); DONE(jservices, services);
+    return a;
+}
+
+typedef struct {
+    host_t h; /* only its virtual machine, transport and the two pipe methods */
+    cn_dongle_test *t;
+} test_t;
+#define TEST(h) ((test_t *)(intptr_t)(h))
+
+static int t_write(void *ctx, const char *data, int n) { test_t *t = ctx; return pipe_write(&t->h, t->h.transport, t->h.m_write, data, n); }
+static int t_read(void *ctx, char *buf, int cap, int ms) { test_t *t = ctx; return pipe_read(&t->h, t->h.transport, t->h.m_read, buf, cap, ms); }
+
+JNIEXPORT jlong JNICALL Java_com_au12_glovebox_canary_CanaryNative_testNew(JNIEnv *env, jclass cls, jobject pipe, jstring jconn, jstring japp, jboolean car)
+{
+    (void)cls;
+    test_t *t = calloc(1, sizeof(*t));
+    if (!t) return 0;
+    (*env)->GetJavaVM(env, &t->h.vm);
+    jclass pc = (*env)->GetObjectClass(env, pipe);
+    t->h.m_write = (*env)->GetMethodID(env, pc, "write", "([B)I");
+    t->h.m_read = (*env)->GetMethodID(env, pc, "read", "(II)[B");
+    if (!t->h.m_write || !t->h.m_read) {
+        free(t);
+        return 0;
+    }
+    t->h.transport = (*env)->NewGlobalRef(env, pipe);
+    const char *conn = CHARS(jconn), *app = CHARS(japp);
+    cn_serial io = {t, t_write, t_read, p_mono, p_delay};
+    t->t = cn_dongle_test_new(&io, conn, app, car);
+    DONE(jconn, conn); DONE(japp, app);
+    return (jlong)(intptr_t)t;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_au12_glovebox_canary_CanaryNative_testStep(JNIEnv *env, jclass cls, jlong hh)
+{
+    (void)env; (void)cls;
+    return (jboolean)cn_dongle_test_step(TEST(hh)->t);
+}
+
+/* "<percent>\n<what it is doing>" */
+JNIEXPORT jbyteArray JNICALL Java_com_au12_glovebox_canary_CanaryNative_testStatus(JNIEnv *env, jclass cls, jlong hh)
+{
+    (void)cls;
+    char doing[96], out[112];
+    int pc = 0;
+    cn_dongle_test_status(TEST(hh)->t, doing, sizeof(doing), &pc);
+    snprintf(out, sizeof(out), "%d\n%s", pc, doing);
+    return bytes_of(env, out);
+}
+
+JNIEXPORT jbyteArray JNICALL Java_com_au12_glovebox_canary_CanaryNative_testReport(JNIEnv *env, jclass cls, jlong hh)
+{
+    (void)cls;
+    char *r = cn_dongle_test_report(TEST(hh)->t);
+    jbyteArray a = bytes_of(env, r);
+    free(r);
+    return a;
+}
+
+JNIEXPORT void JNICALL Java_com_au12_glovebox_canary_CanaryNative_testFree(JNIEnv *env, jclass cls, jlong hh)
+{
+    (void)cls;
+    test_t *t = TEST(hh);
+    if (!t) return;
+    cn_dongle_test_free(t->t);
+    (*env)->DeleteGlobalRef(env, t->h.transport);
+    free(t);
 }

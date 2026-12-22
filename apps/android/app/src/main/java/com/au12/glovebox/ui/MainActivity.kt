@@ -18,8 +18,11 @@ import com.au12.glovebox.data.Garage
 import com.au12.glovebox.service.CanaryLinkService
 import com.au12.glovebox.sync.SyncWorker
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.History
@@ -57,6 +60,7 @@ import androidx.core.content.ContextCompat
 import com.au12.glovebox.data.LiveStatus
 import com.au12.glovebox.data.Settings
 import com.au12.glovebox.service.CarBtState
+import com.au12.glovebox.canary.PhoneCanary
 import com.au12.glovebox.service.TripService
 
 class MainActivity : ComponentActivity() {
@@ -160,19 +164,33 @@ private fun Root(activity: MainActivity) {
     val settings by Settings.get(ctx).flow.collectAsStateWithLifecycle()
     if (!settings.signedIn) {
         Scaffold(containerColor = MaterialTheme.colorScheme.background) { pad ->
-            Box(Modifier.fillMaxSize().padding(pad)) { SignInScreen(scannedLink = activity.pendingLink.value, onScan = { activity.startScan() }) }
+            Box(Modifier.fillMaxSize().padding(pad)) {
+                // Testing a dongle needs no account: the people who can help with theirs often have none
+                var testing by rememberSaveable { mutableStateOf(false) }
+                BackHandler(enabled = testing) { testing = false }
+                if (testing) {
+                    val perms by activity.permissionsGranted
+                    Column(Modifier.fillMaxSize()) {
+                        GbTopBar("Test an OBD dongle", onBack = { testing = false })
+                        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            DongleTestPage(perms) { activity.requestPermissions() }
+                        }
+                    }
+                } else SignInScreen(scannedLink = activity.pendingLink.value, onScan = { activity.startScan() }, onTestDongle = { testing = true })
+            }
         }
         return
     }
     LaunchedEffect(Unit) { SyncWorker.now(ctx); SyncWorker.schedulePeriodic(ctx) }
     var tab by rememberSaveable { mutableStateOf(Tab.GARAGE) }
-    var canaryOpen by rememberSaveable { mutableStateOf(false) }
+    /** CANary's pages: null closed, true the engine on this phone (an OBD dongle), false the CANary device in the car. */
+    var canaryOpen by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val stack = rememberSaveable(saver = ScreenStackSaver) { androidx.compose.runtime.mutableStateListOf<Screen>() }
     val nav = androidx.compose.runtime.remember(stack) { Navigator(stack) }
     val garage by Garage.get(ctx).flow.collectAsStateWithLifecycle()
     val top = nav.top
     BackHandler(enabled = tab == Tab.GARAGE && top != null && top !is Screen.Web) { nav.pop() }
-    BackHandler(enabled = !canaryOpen && tab != Tab.GARAGE) { tab = Tab.GARAGE }
+    BackHandler(enabled = canaryOpen == null && tab != Tab.GARAGE) { tab = Tab.GARAGE }
     // screens that take the whole window: no tab bar while they are open
     val full = tab == Tab.GARAGE && (top is Screen.Edit || top is Screen.Viewer || top is Screen.Web)
     Scaffold(
@@ -181,11 +199,11 @@ private fun Root(activity: MainActivity) {
             // Settings draws its own bar, with a back arrow on its inner pages
             if (tab != Tab.GARAGE && tab != Tab.SETTINGS) TopAppBar(
                 navigationIcon = {
-                    if (canaryOpen && tab == Tab.CAR) IconButton(onClick = { canaryOpen = false }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
+                    if (canaryOpen != null && tab == Tab.CAR) IconButton(onClick = { canaryOpen = null }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
                 },
                 title = {
                     when {
-                        canaryOpen && tab == Tab.CAR -> Text(if (settings.canaryMac != null) settings.canaryName ?: "CANary" else "CANary on this phone")
+                        canaryOpen != null && tab == Tab.CAR -> Text(if (canaryOpen == false) settings.canaryName ?: "CANary" else settings.dongleName ?: "OBD dongle")
                         tab == Tab.CAR -> Column {
                             Text("Drive", style = MaterialTheme.typography.titleLarge)
                             if (settings.vehicleName.isNotBlank()) Text(settings.vehicleName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -198,15 +216,15 @@ private fun Root(activity: MainActivity) {
                         IconButton(onClick = { shareLog(ctx) }) { Icon(Icons.Outlined.Share, "Share log") }
                         IconButton(onClick = { EventLog.clear() }) { Icon(Icons.Outlined.DeleteSweep, "Clear log") }
                     }
-                    if (tab == Tab.CAR && !canaryOpen && (settings.phoneCanary || settings.canaryMac != null)) {
-                        IconButton(onClick = { canaryOpen = true }) { Icon(Icons.Outlined.MonitorHeart, "CANary") }
+                    if (tab == Tab.CAR && canaryOpen == null && (settings.canaryMac != null || PhoneCanary.enabled(ctx))) {
+                        IconButton(onClick = { canaryOpen = PhoneCanary.pagesHere(ctx) }) { Icon(Icons.Outlined.MonitorHeart, "CANary") }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
             )
         },
         bottomBar = {
-            if (!full && !(canaryOpen && tab == Tab.CAR)) NavigationBar(containerColor = gb.surface, tonalElevation = 0.dp) {
+            if (!full && !(canaryOpen != null && tab == Tab.CAR)) NavigationBar(containerColor = gb.surface, tonalElevation = 0.dp) {
                 Tab.entries.forEach { t ->
                     NavigationBarItem(
                         selected = tab == t, onClick = { if (tab == t && t == Tab.GARAGE) nav.home(); tab = t },
@@ -223,9 +241,9 @@ private fun Root(activity: MainActivity) {
         Box(Modifier.fillMaxSize().then(insets)) {
             when (tab) {
                 Tab.GARAGE -> GarageStack(nav, garage)
-                Tab.CAR -> if (canaryOpen) CanaryDeviceScreen { canaryOpen = false } else DashboardScreen(activity, onOpenSettings = { tab = Tab.SETTINGS }, onOpenCanary = { canaryOpen = true })
+                Tab.CAR -> canaryOpen?.let { here -> CanaryDeviceScreen(here) { canaryOpen = null } } ?: DashboardScreen(activity, onOpenSettings = { tab = Tab.SETTINGS }, onOpenCanary = { canaryOpen = PhoneCanary.pagesHere(ctx) })
                 Tab.ACTIVITY -> ActivityScreen()
-                Tab.SETTINGS -> SettingsScreen(activity, onOpenCanary = { canaryOpen = true; tab = Tab.CAR })
+                Tab.SETTINGS -> SettingsScreen(activity, onOpenDevice = { canaryOpen = false; tab = Tab.CAR }, onOpenPhone = { canaryOpen = true; tab = Tab.CAR })
             }
         }
     }

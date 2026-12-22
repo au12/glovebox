@@ -57,17 +57,17 @@ object DeviceTrace {
         }
     }
 
-    private suspend fun read(session: LinkSession, device: String) {
-        val boot = session.hello?.boot.toString()
+    private suspend fun read(session: LinkSession, device: String) = read(device, session.hello?.boot.toString()) { query -> String(session.api("GET", "/api/trace", query, null).body, Charsets.UTF_8) }
+
+    /** The newest lines of an engine's record, wherever it runs: on a CANary device, or on this phone with a dongle. */
+    suspend fun read(device: String, boot: String, ask: suspend (String) -> String) {
         var at = positions[device]?.takeIf { it.boot == boot }?.next ?: -1L
         repeat(6) {
             if (at < 0) {
-                val r = session.api("GET", "/api/trace", "from=${Long.MAX_VALUE}&max=1024")
-                at = (parse(String(r.body, Charsets.UTF_8), 0)?.third ?: return) - HISTORY
+                at = (parse(ask("from=${Long.MAX_VALUE}&max=1024"), 0)?.third ?: return) - HISTORY
                 if (at < 0) at = 0
             }
-            val r = session.api("GET", "/api/trace", "from=$at&max=$PART")
-            val (lines, next, total) = parse(String(r.body, Charsets.UTF_8), System.currentTimeMillis()) ?: return
+            val (lines, next, total) = parse(ask("from=$at&max=$PART"), System.currentTimeMillis()) ?: return
             Trace.device(lines)
             if (next <= at) return
             at = next
