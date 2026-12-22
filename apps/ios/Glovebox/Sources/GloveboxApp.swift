@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             DebugMode.start()
             if !AppSettings.shared.canaries.isEmpty { CanaryLink.shared.start() }
             Carrier.shared.arrived()
+            if AppSettings.shared.dongle != nil { PhoneCanary.shared.refresh() }
         }
         return true
     }
@@ -54,6 +55,7 @@ struct GloveboxApp: App {
                 DebugMode.endIfOver()
                 link.connectAll()
                 carrier.retry()
+                if settings.dongle != nil { PhoneCanary.shared.refresh() }
                 Task { await model.sync() }
             }
             if p == .background { AppModel.scheduleBackground() }

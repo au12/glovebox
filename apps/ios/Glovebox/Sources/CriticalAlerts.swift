@@ -24,4 +24,12 @@ enum CriticalAlerts {
             UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: key, content: c, trigger: nil))
         }
     }
+
+    /// The phone engine's findings (GET /api/findings): the critical ones, shaped like CANary's 'N' message.
+    static func fromFindings(_ findings: Data) -> Data {
+        guard let o = Json.object(findings), Json.bool(o["trip_active"]) else { return Data("[]".utf8) }
+        let all = (o["monitors"] as? [[String: Any]] ?? []).filter { Json.str($0["status"]) == "critical" }
+        let out = all.map { m -> [String: Any] in ["trip": Json.str(o["trip"]), "id": Json.str(m["id"]), "title": Json.str(m["title"]), "headline": Json.str(m["headline"]), "text": Json.str(m["text"])] }
+        return (try? JSONSerialization.data(withJSONObject: out)) ?? Data("[]".utf8)
+    }
 }

@@ -96,6 +96,7 @@ object DebugMode {
     /** Marks this moment in the record, so what happened then is easy to find. */
     fun mark(note: String) {
         Trace.write("mark", note.ifBlank { "moment marked" })
-        scope.launch { com.au12.glovebox.service.CanaryLinkService.api("POST", "/api/mark", null, JSONObject().put("note", note.take(60)).toString()) }
+        val body = JSONObject().put("note", note.take(60)).toString()
+        scope.launch { com.au12.glovebox.service.CanaryLinkService.api("POST", "/api/mark", null, body) ?: com.au12.glovebox.canary.PhoneCanary.api("POST", "/api/mark", null, body) }
     }
 }

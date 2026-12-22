@@ -11,7 +11,7 @@ mkdir -p "$work/stub/android" "$work/lib"
 printf '#include <stdio.h>\n#define ANDROID_LOG_ERROR 6\n#define ANDROID_LOG_INFO 4\n#define __android_log_print(l, t, ...) (void)fprintf(stderr, __VA_ARGS__)\n' > "$work/stub/android/log.h"
 cpp=app/src/main/cpp
 gcc -shared -fPIC -O1 -std=gnu11 -w -D_GNU_SOURCE -DCN_FW_VERSION="\"$(cat $cpp/canary_core/VERSION)-rig\"" -I"$jh/include" -I"$jh/include/linux" -I"$work/stub" \
-  -I$cpp/canary_core/include -I$cpp/cJSON $cpp/canary_jni.c $cpp/canary_core/src/*.c $cpp/cJSON/cJSON.c -lm -lpthread -o "$work/lib/libcanary.so"
+  -I$cpp/canary_core/include -I$cpp/cJSON $cpp/canary_jni.c $cpp/phone_engine.c $cpp/canary_core/src/*.c $cpp/cJSON/cJSON.c -lm -lpthread -o "$work/lib/libcanary.so"
 jar() { find ~/.gradle/caches/modules-2 -name "$1" | grep -v sources | sort | tail -1; }
 cp="app/build/tmp/kotlin-classes/debug:app/build/tmp/kotlin-classes/debugUnitTest"
 for j in "kotlin-stdlib-2.*.jar" "kotlinx-coroutines-core-jvm-1.10*.jar" "json-20250517.jar"; do cp="$cp:$(jar "$j")"; done

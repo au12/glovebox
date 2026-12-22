@@ -1,7 +1,7 @@
 import Foundation
 
 /// What someone can tap to put a check right.
-enum Fix: String { case none, permission, bluetooth, pair, code, connect, setUp, enable, signIn, chooseCar, background, update, retry }
+enum Fix: String { case none, permission, bluetooth, pair, code, connect, setUp, enable, signIn, chooseCar, background, update, retry, automate }
 
 enum Verdict: String { case good = "GOOD", busy = "BUSY", warn = "WARN", bad = "BAD", unknown = "UNKNOWN" }
 
@@ -11,6 +11,27 @@ struct Check: Equatable {
     let verdict: Verdict
     let text: String
     var fix = Fix.none
+}
+
+/// How an OBD dongle stands, for a car that has one instead of a CANary device.
+struct DongleFacts: Equatable {
+    var name: String
+    /// off, connecting, connected or error
+    var state = "off"
+    var said = ""
+    var driving = false
+    /// Seconds since it last read the car.
+    var seenAgo: Int?
+    /// What one request takes, once measured.
+    var ms: Int?
+    /// CANary's checks run through it on this phone.
+    var checks = false
+    /// Drives on the phone that aren't in Glovebox yet, and what stopped the last one.
+    var waiting = 0
+    var sendError = ""
+    var odometerError = ""
+    /// The phone starts by itself in the car: nil when that isn't up to an automation (Android).
+    var automated: Bool?
 }
 
 /// Everything the checks look at. Gathered by the app; nil is "not known".
@@ -54,6 +75,8 @@ struct Facts: Equatable {
     var heardAgo: Int?
     /// Background App Refresh, with which iOS lets the app finish deliveries later.
     var backgroundRefresh = true
+    /// The car's OBD dongle; looked at when no CANary device is paired.
+    var dongle: DongleFacts?
 }
 
 /// "Why isn't it working?", answered step by step along the way a drive takes: the phone, CANary, the copy on the
@@ -79,7 +102,8 @@ enum Checkup {
     }
 
     static func run(_ f: Facts) -> [Check] {
-        [phone(f), canary(f), firmware(f), clock(f), storage(f), copying(f), car(f), server(f), delivered(f), background(f)].compactMap { $0 }
+        if !f.paired, let d = f.dongle { return throughDongle(f, d) }
+        return [phone(f), canary(f), firmware(f), clock(f), storage(f), copying(f), car(f), server(f), delivered(f), background(f)].compactMap { $0 }
     }
 
     /// The first thing in the way, or nil when nothing is.
@@ -91,6 +115,7 @@ enum Checkup {
     /// The one line on top when nothing is in the way.
     static func allWell(_ f: Facts) -> String {
         let open = run(f).filter { $0.verdict == .busy || $0.verdict == .unknown }
+        if !f.paired && f.dongle != nil { return open.contains { $0.verdict == .busy } ? "All is well. Something is on its way right now." : "All is well, from the dongle to Glovebox." }
         if f.paired && !f.link.isReady && f.ended != "asleep" && f.onCanary > 0 { return "Nothing wrong on this phone or the server. \(n(f.onCanary, "drive")) still to copy once CANary is back." }
         if open.contains(where: { $0.title == "CANary" }) { return "Nothing wrong on this phone or the server. It's looking for CANary." }
         return open.contains { $0.verdict == .busy } ? "All is well. Something is on its way right now." : "All is well, from the car to Glovebox."
@@ -108,7 +133,7 @@ enum Checkup {
     private static func canary(_ f: Facts) -> Check {
         let t = "CANary"
         let seen = f.seenAgo.map { " Last connected \(ago($0))." } ?? ""
-        if !f.paired { return Check(title: t, verdict: .bad, text: "No CANary is paired with this phone.", fix: .pair) }
+        if !f.paired { return Check(title: "The car's device", verdict: .bad, text: "Nothing in the car yet. Add a CANary device or an OBD dongle.", fix: .pair) }
         switch f.link {
         case .ready where f.restarts >= many:
             return Check(title: t, verdict: .warn, text: "Connected, but it has just restarted \(f.restarts) times in a row. What was copied is kept and it goes on from there. Is its firmware the newest?", fix: .update)
@@ -225,5 +250,55 @@ enum Checkup {
             return Check(title: "In the background", verdict: .warn, text: "Background App Refresh is off for Glovebox. It still connects in the car, but drives copied without internet then wait until you open the app.", fix: .background)
         }
         return Check(title: "In the background", verdict: .good, text: "Connects by itself in the car, with the app closed. After swiping it away in the app switcher, open it once.")
+    }
+
+    // MARK: a car with an OBD dongle
+
+    private static func throughDongle(_ f: Facts, _ d: DongleFacts) -> [Check] {
+        [phone(f), dongle(d), pace(d), dongleCar(f), checks(f, d), server(f), sent(d), startsItself(f, d)].compactMap { $0 }
+    }
+
+    private static func dongle(_ d: DongleFacts) -> Check {
+        let seen = d.seenAgo.map { " Last read the car \(ago($0))." } ?? ""
+        switch d.state {
+        case "error": return Check(title: d.name, verdict: .bad, text: d.said.isEmpty ? "It connects but doesn't answer as an OBD dongle." : d.said, fix: .connect)
+        case "connected": return Check(title: d.name, verdict: .good, text: d.driving ? "Connected and reading the car." : "Connected. The car doesn't answer, as it should with the ignition off.")
+        case "connecting": return Check(title: d.name, verdict: .busy, text: "Looking for it." + seen)
+        default: break
+        }
+        guard let ago = d.seenAgo else { return Check(title: d.name, verdict: .warn, text: "It hasn't read the car yet. Sit in the car, switch the ignition on and connect.", fix: .connect) }
+        if ago > 14 * 86_400 { return Check(title: d.name, verdict: .warn, text: "Not used for a while.\(seen) Is it still plugged in?", fix: .connect) }
+        return Check(title: d.name, verdict: .good, text: "Not connected, as it should be when you aren't driving." + seen)
+    }
+
+    private static func pace(_ d: DongleFacts) -> Check? {
+        guard let ms = d.ms else { return nil }
+        if ms < 90 { return Check(title: "Its speed", verdict: .good, text: "\(ms) ms for one request, quick for a dongle.") }
+        if ms < 220 { return Check(title: "Its speed", verdict: .good, text: "\(ms) ms for one request, usual for a dongle.") }
+        return Check(title: "Its speed", verdict: .warn, text: "\(ms) ms for one request, which is slow: short changes can be missed. Another app on the same dongle, or a phone far from it, makes it slower.")
+    }
+
+    private static func dongleCar(_ f: Facts) -> Check {
+        f.carName.isEmpty ? Check(title: "The car", verdict: .bad, text: "Which car is this dongle in? Until you choose, nothing is recorded.", fix: .chooseCar) : Check(title: "The car", verdict: .good, text: f.carName)
+    }
+
+    private static func checks(_ f: Facts, _ d: DongleFacts) -> Check? {
+        if d.checks { return Check(title: "Health checks", verdict: .good, text: "On. Every drive is recorded and checked.") }
+        if f.canaryOn == false { return nil } // the server's own line says it
+        return Check(title: "Health checks", verdict: .unknown, text: d.automated == nil ? "Off for this dongle: only the odometer is read." : "Off for this dongle: it isn't used.")
+    }
+
+    private static func sent(_ d: DongleFacts) -> Check? {
+        let t = "From the phone to Glovebox"
+        if !d.odometerError.isEmpty { return Check(title: t, verdict: .warn, text: "The odometer reading isn't there yet: \(d.odometerError)", fix: .retry) }
+        if d.waiting > 0 && !d.sendError.isEmpty { return Check(title: t, verdict: .warn, text: "\(n(d.waiting, "drive")) on the phone. \(d.sendError)", fix: .retry) }
+        if d.waiting > 0 { return Check(title: t, verdict: .busy, text: "\(n(d.waiting, "drive")) on the phone, about to go.", fix: .retry) }
+        return d.seenAgo == nil ? nil : Check(title: t, verdict: .good, text: "Everything read is in Glovebox.")
+    }
+
+    private static func startsItself(_ f: Facts, _ d: DongleFacts) -> Check {
+        let t = "In the background"
+        if d.automated == false { return Check(title: t, verdict: .unknown, text: "It looks for the car by itself, which can take a few minutes after you get in. An automation in Shortcuts starts it at once.", fix: .automate) }
+        return Check(title: t, verdict: .good, text: "Your automation starts it when you get in the car.")
     }
 }

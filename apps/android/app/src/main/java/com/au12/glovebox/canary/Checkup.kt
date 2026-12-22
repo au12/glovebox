@@ -255,7 +255,7 @@ object Checkup {
     private fun checks(f: Facts, d: DongleFacts): Check? = when {
         d.checks -> Check("Health checks", Verdict.GOOD, "On. Every drive is recorded and checked.")
         f.canaryOn == false -> null // the server's own line says it
-        else -> Check("Health checks", Verdict.UNKNOWN, "Off for this dongle: only the odometer is read.")
+        else -> Check("Health checks", Verdict.UNKNOWN, if (d.automated == null) "Off for this dongle: only the odometer is read." else "Off for this dongle: it isn't used.")
     }
 
     private fun sent(d: DongleFacts): Check? = when {
@@ -267,7 +267,7 @@ object Checkup {
     }
 
     private fun startsItself(f: Facts, d: DongleFacts): Check = when {
-        d.automated == false -> Check("In the background", Verdict.WARN, "It only reads the car while the app is open. An automation in Shortcuts starts it whenever you get in.", Fix.AUTOMATE)
+        d.automated == false -> Check("In the background", Verdict.UNKNOWN, "It looks for the car by itself, which can take a few minutes after you get in. An automation in Shortcuts starts it at once.", Fix.AUTOMATE)
         d.automated == true -> Check("In the background", Verdict.GOOD, "Your automation starts it when you get in the car.")
         !f.companion -> Check("In the background", Verdict.WARN, "Android has lost the link between the app and the dongle, so it only connects while the app is open. Add it again.", Fix.PAIR)
         !f.battery -> Check("In the background", Verdict.WARN, "Android may stop Glovebox to save power, and then it doesn't connect by itself in the car. Allow it to run.", Fix.BATTERY)

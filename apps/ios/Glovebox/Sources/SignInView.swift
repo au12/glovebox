@@ -62,6 +62,11 @@ struct SignInView: View {
                     Text(mode == 0 ? "The same name and password you use on the web. On a server without sign-in, leave them empty."
                          : "A key that can edit, from Phones & keys › Make a key on the web.")
                 }
+                Section {
+                    NavigationLink { DongleTestView() } label: { Label("Test an OBD dongle", systemImage: "testtube.2") }
+                } footer: {
+                    Text("Needs no account: see what a dongle can do, and send it in to get it supported.")
+                }
                 if let error {
                     Section { Text(error).foregroundStyle(.red) }
                 }

@@ -135,15 +135,12 @@ object PhoneCanary {
         val s = Settings.get(context).current
         val cfg = JSONObject()
             .put("device_name", "Glovebox app")
-            .put("gb_url", s.baseUrl)
-            .put("gb_api_key", s.apiKey)
-            .put("gb_vehicle_id", s.vehicleId)
-            .put("gb_upload_logs", true)
+            .put("glovebox", JSONObject().put("url", s.baseUrl).put("api_key", s.apiKey).put("vehicle_id", s.vehicleId).put("upload_logs", true)
+                .put("odometer_unit", if (s.uploadUnit.name == "MILES") "mi" else "km"))
             .put("send_odometer", false) // the trip service records the odometer itself
-            .put("profile", "auto")
-            .put("log_enabled", true)
-            .put("retention_days", 30)
-            .put("sleep_enabled", false)
+            .put("vehicle", JSONObject().put("profile", "auto"))
+            .put("log", JSONObject().put("enabled", true).put("retention_days", 30))
+            .put("power", JSONObject().put("sleep_enabled", false))
             .put("units_imperial", s.uploadUnit.name == "MILES")
             .put("debug", JSONObject().put("on", Trace.on).put("until", s.debugUntil))
             .put("tz_offset_min", java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60000)
@@ -213,7 +210,9 @@ object PhoneCanary {
 
     /** Runs the engine's upload side for a few minutes, never during a drive. */
     fun uploadSoon(context: Context) {
-        if (handle == 0L || syncJob?.isActive == true) return
+        if (handle == 0L) return
+        api("POST", "/api/sync", null, null) // now, not when it would next try
+        if (syncJob?.isActive == true) return
         syncJob = scope.launch {
             val until = System.currentTimeMillis() + 30 * 60_000L
             while (isActive && System.currentTimeMillis() < until) {

@@ -47,6 +47,7 @@ enum DebugMode {
         AppSettings.shared.debugUntil = on ? Date().timeIntervalSince1970 + Double(autoOffDays) * 86_400 : 0
         Trace.set(on)
         EventLog.log("Debug mode \(on ? "on" : "off")")
+        PhoneCanary.shared.configure()
         return await server(on)
     }
 
@@ -81,7 +82,10 @@ enum DebugMode {
     /// Marks this moment in the record, so what happened then is easy to find.
     @MainActor static func mark(_ note: String) {
         Trace.write("mark", note.isEmpty ? "moment marked" : note)
-        Task { _ = await CanaryLink.shared.api(method: "POST", path: "/api/mark", body: Json.data(["note": String(note.prefix(60))])) }
+        let body = Json.data(["note": String(note.prefix(60))])
+        Task {
+            if PhoneCanary.shared.pagesHere { _ = await PhoneCanary.shared.api(method: "POST", path: "/api/mark", body: body) } else { _ = await CanaryLink.shared.api(method: "POST", path: "/api/mark", body: body) }
+        }
     }
 }
 

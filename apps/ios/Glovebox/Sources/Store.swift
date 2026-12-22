@@ -36,6 +36,12 @@ struct PairedCanary: Codable, Equatable, Identifiable {
     var device = ""
 }
 
+/// The OBD dongle in this phone's car, by the identifier iOS gives it.
+struct PairedDongle: Codable, Equatable {
+    let id: String
+    var name: String
+}
+
 /// Settings, published for the screens.
 final class AppSettings: ObservableObject {
     static let shared = AppSettings()
@@ -51,6 +57,16 @@ final class AppSettings: ObservableObject {
     @Published private(set) var canaries: [PairedCanary] { didSet { d.set(try? JSONEncoder().encode(canaries), forKey: "canaries") } }
     /// The one the screens show, by the identifier iOS gives the Bluetooth peripheral.
     @Published private(set) var canaryPeripheral: String? { didSet { d.set(canaryPeripheral, forKey: "canaryPeripheral") } }
+    /// The OBD dongle in `vehicleId`'s car, for a car without a CANary.
+    @Published var dongle: PairedDongle? { didSet { d.set(dongle.flatMap { try? JSONEncoder().encode($0) }, forKey: "dongle") } }
+    /// CANary's checks and drive reports through the dongle. Off: it isn't used.
+    @Published var phoneCanary: Bool { didSet { d.set(phoneCanary, forKey: "phoneCanary") } }
+    /// Looks for the car whenever the dongle is near; otherwise only when an automation or CarPlay says so.
+    @Published var dongleByItself: Bool { didSet { d.set(dongleByItself, forKey: "dongleByItself") } }
+    /// When an automation in Shortcuts last ran.
+    @Published var automatedAt: Double { didSet { d.set(automatedAt, forKey: "automatedAt") } }
+    /// When the dongle last read the car.
+    @Published var dongleReadAt: Double { didSet { d.set(dongleReadAt, forKey: "dongleReadAt") } }
     /// Debug mode is on until then (seconds since 1970); 0 when it is off.
     @Published var debugUntil: Double { didSet { d.set(debugUntil, forKey: "debugUntil") } }
 
@@ -65,6 +81,11 @@ final class AppSettings: ObservableObject {
         vehicleId = d.integer(forKey: "vehicleId")
         offlineDocs = d.object(forKey: "offlineDocs") as? Bool ?? true
         debugUntil = d.double(forKey: "debugUntil")
+        dongle = d.data(forKey: "dongle").flatMap { try? JSONDecoder().decode(PairedDongle.self, from: $0) }
+        phoneCanary = d.object(forKey: "phoneCanary") as? Bool ?? true
+        dongleByItself = d.object(forKey: "dongleByItself") as? Bool ?? true
+        automatedAt = d.double(forKey: "automatedAt")
+        dongleReadAt = d.double(forKey: "dongleReadAt")
         let shown = d.string(forKey: "canaryPeripheral")
         var list = d.data(forKey: "canaries").flatMap { try? JSONDecoder().decode([PairedCanary].self, from: $0) } ?? []
         // Glovebox before 0.12 knew one
@@ -148,6 +169,8 @@ enum Files {
         let v = try? root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
         return Int(clamping: v?.volumeAvailableCapacityForImportantUsage ?? Int64.max)
     }
+    /// CANary's engine on this phone: its drives until they are in Glovebox, what it has learned about the car.
+    static var engine: URL { unsaved(dir("canary-engine")) }
     static var recordsDir: URL { dir("records") }
     /// Photos and files picked for a record, until the record has gone to the server.
     static var outboxFiles: URL { dir("outbox-files") }

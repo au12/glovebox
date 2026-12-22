@@ -51,13 +51,15 @@ final class Presenter: ObservableObject {
 struct MainView: View {
     @EnvironmentObject private var settings: AppSettings
     @ObservedObject private var tabs = Tabs.shared
+    @ObservedObject private var phone = PhoneCanary.shared
+    @EnvironmentObject private var model: AppModel
 
     var body: some View {
         TabView(selection: $tabs.tab) {
             GarageTab()
                 .tabItem { Label("Garage", systemImage: "car.2") }
                 .tag(Tabs.Tab.garage)
-            if settings.canary != nil {
+            if settings.canary != nil || phone.enabled {
                 NavigationStack { CanaryPagesView() }
                     .tabItem { Label("CANary", systemImage: "waveform.path.ecg") }
                     .tag(Tabs.Tab.canary)

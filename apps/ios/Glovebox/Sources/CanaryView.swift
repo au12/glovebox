@@ -69,7 +69,7 @@ func label(_ fix: Fix) -> String? {
     case .none: return nil
     case .permission, .background: return "Open the phone's Settings"
     case .bluetooth: return "Switch it on"
-    case .pair: return "Pair"
+    case .pair: return "Add it"
     case .code: return "Enter its code"
     case .connect: return "Look for it now"
     case .setUp: return "Set it up again"
@@ -78,6 +78,7 @@ func label(_ fix: Fix) -> String? {
     case .chooseCar: return "Choose the car"
     case .update: return "Open CANary"
     case .retry: return "Try now"
+    case .automate: return "Set it up"
     }
 }
 
@@ -87,6 +88,7 @@ struct Fixer {
     var setUp: () -> Void = {}
     var chooseCar: () -> Void = {}
     var signIn: () -> Void = {}
+    var automate: () -> Void = {}
 
     func fix(_ f: Fix) {
         switch f {
@@ -94,12 +96,13 @@ struct Fixer {
         case .permission, .background: if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
         case .bluetooth: CanaryLink.shared.askForBluetooth()
         case .pair, .code, .setUp: setUp()
-        case .connect: CanaryLink.shared.retry(code: nil)
-        case .enable: Task { _ = await CanarySetup.enableOnServer(); Carrier.shared.retry() }
+        case .connect: if AppSettings.shared.canary == nil { PhoneCanary.shared.gotIn("asked for") } else { CanaryLink.shared.retry(code: nil) }
+        case .enable: Task { _ = await CanarySetup.enableOnServer(); Carrier.shared.retry(); await AppModel.shared.sync(force: true) }
         case .signIn: signIn()
         case .chooseCar: chooseCar()
         case .update: Tabs.shared.tab = .canary
-        case .retry: Carrier.shared.retry(); CanaryLink.shared.poke()
+        case .retry: Carrier.shared.retry(); CanaryLink.shared.poke(); PhoneCanary.shared.sendSoon()
+        case .automate: automate()
         }
     }
 }
@@ -108,6 +111,7 @@ struct Fixer {
 
 /// Where the drives are, what is in the way if anything, and the car it is in; or the guided setup until there is one.
 struct CanarySettingsView: View {
+    @Binding var picked: String?
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var link: CanaryLink
@@ -131,10 +135,6 @@ struct CanarySettingsView: View {
         }
         .onAppear { if settingUp == nil { settingUp = settings.canary == nil } }
         .followed($asked)
-        .navigationTitle("CANary")
-        .navigationBarTitleDisplayMode(.inline)
-        .scrollContentBackground(.hidden)
-        .background(GB.bg)
         .navigationDestination(isPresented: $account) { AccountSettingsView() }
         .confirmationDialog("Which car is it in?", isPresented: $choosing, titleVisibility: .visible) {
             ForEach(model.garage.vehicles) { v in Button(v.name) { choose(v) } }
@@ -158,7 +158,7 @@ struct CanarySettingsView: View {
             if let c = carried, !c.drives.isEmpty { latest(c, f) }
             details(f)
             WifiSection(vehicleId: (carried?.vehicleId).flatMap { $0 > 0 ? $0 : nil } ?? settings.vehicleId)
-            others
+            DevicesSection(picked: $picked, dongleShown: false)
             Section {
                 Button("Forget this CANary", role: .destructive) { confirmForget = true }
             }
@@ -226,31 +226,6 @@ struct CanarySettingsView: View {
             if !f.firmware.isEmpty { LabeledContent("Firmware") { StatusLabel(f.firmware, old ? GB.amber : GB.green) } }
             NavigationLink { CheckView() } label: { Text("Check everything") }
         }
-    }
-
-    private var others: some View {
-        Section {
-            if settings.canaries.count > 1 {
-                ForEach(settings.canaries) { c in
-                    Button { link.choose(c.id) } label: {
-                        HStack {
-                            Text(name(c))
-                            Spacer()
-                            if c.id == settings.canaryPeripheral { Image(systemName: "checkmark").foregroundStyle(GB.green) }
-                        }
-                    }
-                    .tint(GB.text)
-                }
-            }
-            Button { settingUp = true } label: { Label("Add another CANary", systemImage: "plus") }
-        } header: {
-            Text(settings.canaries.count > 1 ? "Your CANarys" : "For a second car")
-        }
-    }
-
-    private func name(_ c: PairedCanary) -> String {
-        let car = carrier.carried(c.device)?.vehicleName ?? ""
-        return car.isEmpty ? c.name : "\(c.name), \(car)"
     }
 }
 
@@ -452,6 +427,8 @@ struct CanarySetupView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var link: CanaryLink
     @EnvironmentObject private var carrier: Carrier
+    /// Already found and tapped, in "Add a device".
+    var pairing: UUID?
     let onDone: () -> Void
     @State private var looking = false
     /// The ones this phone had when it started: setting up another one is about a new one.
@@ -480,7 +457,12 @@ struct CanarySetupView: View {
             step(4, "Glovebox hears from it", done: heard, current: ready && carKnown && !heard, summary: "It just did") { glovebox }
             if heard { works }
         }
-        .onAppear { if before == nil { before = Set(settings.canaries.map(\.id)) } }
+        .onAppear {
+            if before == nil {
+                before = Set(settings.canaries.map(\.id))
+                if let pairing { link.pair(pairing) }
+            }
+        }
         .onDisappear { if looking { link.stopScan() } }
         .onChange(of: carried?.vehicleId ?? 0) { _, id in
             // the phone's own car follows, if it has none yet

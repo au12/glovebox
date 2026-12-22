@@ -187,6 +187,7 @@ final class AppModel: ObservableObject {
             }
             if settings.offlineDocs { await fetchDocuments(c) }
             CanaryLink.shared.connectAll()
+            if settings.dongle != nil { PhoneCanary.shared.refresh() }
         } catch {
             lastError = error.localizedDescription
         }

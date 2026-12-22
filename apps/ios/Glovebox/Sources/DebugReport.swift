@@ -21,6 +21,8 @@ enum DebugReport {
             progress("Asking CANary for its side")
             parts += await canary(progress).map { ("canary/" + $0.name, $0.text) }
         }
+        await PhoneCanary.shared.trace()
+        if let b = await PhoneCanary.shared.bundle() { parts.append(("dongle/bundle.json", Trace.clean(b))) }
         progress("Asking the server for its side")
         let (server, missing) = await server()
         parts += server.map { ("server/" + $0.name, $0.text) }
@@ -153,6 +155,8 @@ enum DebugReport {
                       "timeZone": TimeZone.current.identifier, "battery": Int(device.batteryLevel * 100)] as [String: Any],
             "may": ["bluetooth": FactsNow.permission, "backgroundRefresh": UIApplication.shared.backgroundRefreshStatus == .available, "lowPower": ProcessInfo.processInfo.isLowPowerModeEnabled] as [String: Any],
             "bluetoothOn": link.bluetoothOn, "online": carrier.online, "signedIn": s.signedIn, "phonesCar": s.vehicleId, "canaries": canaries,
+            "dongle": s.dongle.map { d in ["name": Trace.clean(d.name), "link": "\(PhoneCanary.shared.link)", "answersAs": PhoneCanary.shared.answersAs, "now": "\(PhoneCanary.shared.now)", "checks": PhoneCanary.shared.enabled, "waiting": PhoneCanary.shared.waiting,
+                                           "automated": s.automatedAt > 0, "byItself": s.dongleByItself] as [String: Any] } as Any? ?? NSNull(),
             "delivery": "\(carrier.delivery)", "courierBytes": carrier.store.bytes(), "recordsWaiting": AppModel.shared.outbox.count,
             "lastSync": AppModel.shared.lastSync.map { Trace.time($0.timeIntervalSince1970) } ?? "never", "lastSyncError": Trace.clean(AppModel.shared.lastError ?? ""),
         ]

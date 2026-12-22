@@ -1,7 +1,8 @@
 #!/bin/sh
-# Copies CANary's engine, its vehicle profiles and its device pages into the Android app.
+# Copies CANary's engine, its vehicle profiles and its device pages into the phone apps.
 #   tools/sync-canary.sh /path/to/CANary
-# The app runs the same engine as the WiCAN Pro, with the phone's ELM327 dongle doing the talking.
+# The apps run the same engine as the WiCAN Pro, with an OBD dongle doing the talking. The iPhone app uses the same
+# copy (apps/ios/project.yml).
 # Run it from apps/android after changing the engine in au12/CANary, then commit the result here.
 set -eu
 src=${1:?usage: tools/sync-canary.sh /path/to/CANary}
@@ -19,6 +20,7 @@ cp "$core"/src/*.c "$cpp/canary_core/src/"
 cp "$src/host/third_party/cJSON/cJSON.c" "$src/host/third_party/cJSON/cJSON.h" "$src/host/third_party/cJSON/LICENSE" "$cpp/cJSON/"
 cp "$src/LICENSE" "$cpp/canary_core/LICENSE"
 tr -d '[:space:]' < "$src/firmware/version.txt" > "$cpp/canary_core/VERSION"
+printf '/* Made by tools/sync-canary.sh, for the iPhone app: its build has no other way to read the VERSION file. */\n#define CN_FW_VERSION "%s-app"\n' "$(cat "$cpp/canary_core/VERSION")" > "$cpp/canary_version.h"
 (cd "$src" && git rev-parse HEAD 2>/dev/null || echo unknown) > "$cpp/canary_core/COMMIT"
 cp "$src"/profiles/*.json "$assets/profiles/"
 cp "$src/dongles/known.json" "$assets/dongles.json"

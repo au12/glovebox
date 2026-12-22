@@ -653,4 +653,31 @@ final class CourierTests: XCTestCase {
         XCTAssertNotNil(z.range(of: Data("phone/state.json".utf8)))
         if let out = ProcessInfo.processInfo.environment["ZIP_OUT"] { try? z.write(to: URL(fileURLWithPath: out)) }
     }
+
+    func testADongleIsCheckedStepByStepToo() {
+        let d = DongleFacts(name: "Veepeak", state: "connected", driving: true, seenAgo: 0, ms: 70, checks: true, automated: true)
+        var f = Facts()
+        f.paired = false; f.dongle = d; f.carName = "2016 BMW 435i"; f.serverMs = 40; f.canaryOn = true
+        XCTAssertNil(Checkup.problem(f))
+        XCTAssertTrue(Checkup.run(f).allSatisfy { $0.verdict == .good })
+        XCTAssertEqual("All is well, from the dongle to Glovebox.", Checkup.allWell(f))
+        func problem(_ change: (inout DongleFacts) -> Void) -> Check? { var x = d, g = f; change(&x); g.dongle = x; return Checkup.problem(g) }
+        XCTAssertEqual(.connect, problem { $0.state = "error"; $0.said = "No answer" }?.fix)
+        XCTAssertEqual(.connect, problem { $0.state = "off"; $0.seenAgo = nil }?.fix, "nothing read yet")
+        XCTAssertNil(problem { $0.state = "off"; $0.driving = false; $0.seenAgo = 40_000 }, "parked is fine")
+        XCTAssertEqual("Its speed", problem { $0.ms = 400 }?.title)
+        XCTAssertEqual(.retry, problem { $0.waiting = 2; $0.sendError = "The server can't be reached." }?.fix)
+        var g = f
+        g.carName = ""
+        XCTAssertEqual(.chooseCar, Checkup.problem(g)?.fix)
+        g = f
+        g.dongle?.automated = false
+        XCTAssertEqual(.automate, Checkup.run(g).last?.fix, "the iPhone without its automation")
+        g = f
+        g.paired = true
+        XCTAssertEqual("CANary", Checkup.run(g)[1].title, "a CANary device goes first")
+        g = Facts()
+        g.paired = false
+        XCTAssertEqual(.pair, Checkup.problem(g)?.fix, "nothing at all")
+    }
 }

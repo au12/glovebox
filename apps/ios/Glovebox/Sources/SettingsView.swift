@@ -8,6 +8,7 @@ struct SettingsView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var link: CanaryLink
     @EnvironmentObject private var carrier: Carrier
+    @ObservedObject private var phone = PhoneCanary.shared
     @State private var asked = FactsNow.Asked()
 
     var body: some View {
@@ -54,11 +55,8 @@ struct SettingsView: View {
                     } label: {
                         Label("This phone's car", systemImage: "car")
                     }
-                    // The owner account sees CANary even while it is off on the server: setting it up switches it on.
-                    if model.garage.canaryOnServer || settings.canary != nil || model.garage.account.owner {
-                        NavigationLink { CanarySettingsView() } label: { canaryRow }
-                    }
-                    if let car = model.garage.vehicle(settings.vehicleId), let dev = car.canaryDevice {
+                    NavigationLink { CarDeviceView() } label: { deviceRow }
+                    if let car = model.garage.vehicle(settings.vehicleId), let dev = car.canaryDevice, !dev.onPhone {
                         LabeledContent {
                             Text(!dev.recordsOdometer ? "Switched off on the web"
                                  : CanarySetup.odometerText(dev.odometer, at: dev.odometerAt, unit: car.odometerUnit) ?? "After CANary's next check-in")
@@ -70,7 +68,7 @@ struct SettingsView: View {
                 } header: {
                     Text("This phone")
                 } footer: {
-                    Text("Choose the car you drive. Its CANary writes the odometer and drives to Glovebox by itself; trouble codes you clear from the phone are noted in the car's history.")
+                    Text("Choose the car you drive. What's in its OBD port, a CANary device or an OBD dongle, writes the odometer and drives to Glovebox by itself.")
                 }
 
                 Section {
@@ -116,10 +114,12 @@ struct SettingsView: View {
         }
     }
 
-    private var canaryRow: some View {
-        let line = settings.canary == nil ? (text: "Set one up", color: GB.text3) : canaryLine(FactsNow.now(asked))
+    private var deviceRow: some View {
+        let useDongle = settings.dongle != nil && (settings.canary == nil || !phone.carHasDevice)
+        let name = useDongle ? settings.dongle?.name ?? "" : settings.canaryName ?? "CANary"
+        let line = useDongle ? dongleLine() : settings.canary == nil ? (text: "Add one to record drives and the odometer", color: GB.text3) : canaryLine(FactsNow.now(asked))
         return VStack(alignment: .leading, spacing: 3) {
-            Label("CANary", systemImage: "waveform.path.ecg")
+            Label(useDongle || settings.canary != nil ? "Car device: \(name)" : "Car device", systemImage: "sensor.tag.radiowaves.forward")
             StatusLabel(line.text, line.color).font(.gbFootnote)
         }
     }
@@ -190,12 +190,13 @@ struct AccountSettingsView: View {
                     PhotoCache.shared.clear()
                     settings.token = ""
                     settings.accountName = ""
+                    PhoneCanary.shared.refresh()
                 }
             }
         } message: {
             Text("The phone's copy of your garage and documents is deleted" +
                  (model.outbox.isEmpty ? "." : ", and \(model.outbox.count) unsent record\(model.outbox.count == 1 ? " is" : "s are") lost.") +
-                 " CANary stays paired.")
+                 " The car's device stays paired.")
         }
     }
 }

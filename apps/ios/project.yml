@@ -24,6 +24,19 @@ targets:
       - path: ../android/app/src/main/assets/canary/web
         type: folder
         buildPhase: resources
+      # Its engine, vehicle profiles and list of OBD dongles, for a car with a dongle (PhoneEngine.swift). The same copy.
+      - path: ../android/app/src/main/assets/canary/profiles
+        type: folder
+        buildPhase: resources
+      - path: ../android/app/src/main/assets/canary/dongles.json
+        buildPhase: resources
+      - path: ../android/app/src/main/cpp/phone_engine.c
+        compilerFlags: &engine ["-w", "-std=gnu11", "-O2", "-include", "$(SRCROOT)/../android/app/src/main/cpp/canary_version.h"]
+      - path: ../android/app/src/main/cpp/canary_core/src
+        excludes: [third_party]
+        compilerFlags: *engine
+      - path: ../android/app/src/main/cpp/cJSON/cJSON.c
+        compilerFlags: *engine
     info:
       path: Glovebox/Info.plist
       properties:
@@ -42,9 +55,9 @@ targets:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         NSCameraUsageDescription: Scan the code from Glovebox's "Link a phone" to sign in, and photograph receipts for your records.
-        NSBluetoothAlwaysUsageDescription: Glovebox connects to the CANary device in your car over Bluetooth, to show its readings and carry its drives to your Glovebox server.
+        NSBluetoothAlwaysUsageDescription: Glovebox connects to the CANary device or OBD dongle in your car over Bluetooth, to show its readings and bring its drives to your Glovebox server.
         NSLocalNetworkUsageDescription: Glovebox connects to your Glovebox server on your home network.
-        # bluetooth-central: the link to CANary picks up when you get in the car, even with the app closed.
+        # bluetooth-central: the link to CANary, or to an OBD dongle, picks up when you get in the car, even with the app closed.
         # fetch: keeps the garage and documents fresh for offline use.
         # processing: delivers drives copied without internet once the phone is online again.
         UIBackgroundModes: [bluetooth-central, fetch, processing]
@@ -62,6 +75,8 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         ENABLE_PREVIEWS: YES
+        SWIFT_OBJC_BRIDGING_HEADER: Glovebox/Glovebox-Bridging-Header.h
+        HEADER_SEARCH_PATHS: ["$(SRCROOT)/../android/app/src/main/cpp", "$(SRCROOT)/../android/app/src/main/cpp/canary_core/include", "$(SRCROOT)/../android/app/src/main/cpp/cJSON"]
         # The functions' names stay in the app, so that a crash can say where it was (CrashText.swift).
         STRIP_INSTALLED_PRODUCT: NO
   GloveboxTests:
@@ -87,6 +102,7 @@ targets:
       - path: Glovebox/Sources/ZipFile.swift
       - path: Glovebox/Sources/ReportText.swift
       - path: Glovebox/Sources/CrashText.swift
+      - path: Glovebox/Sources/DongleWatch.swift
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES

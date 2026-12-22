@@ -73,6 +73,25 @@ enum FactsNow {
         return a
     }
 
+    private static func dongle(_ d: PairedDongle) -> DongleFacts {
+        let s = AppSettings.shared, p = PhoneCanary.shared
+        var f = DongleFacts(name: d.name.isEmpty ? "OBD dongle" : d.name)
+        switch p.link {
+        case .off: f.state = "off"
+        case .waiting: f.state = "off"
+        case .connected: f.state = "connected"
+        case let .failed(why): f.state = "error"; f.said = why.hasSuffix(".") ? why : why + "."
+        }
+        f.driving = p.now.driving || p.now.awake
+        f.seenAgo = f.driving ? 0 : s.dongleReadAt > 0 ? Int(max(0, Date().timeIntervalSince1970 - s.dongleReadAt)) : nil
+        f.ms = p.now.msPerRequest.map { Int($0) }
+        f.checks = p.enabled
+        f.waiting = p.waiting
+        f.sendError = CanarySetup.friendly(p.sendError)
+        f.automated = s.automatedAt > 0
+        return f
+    }
+
     /// Everything there is to know without asking anyone, with the last answers put in.
     static func now(_ asked: Asked = Asked()) -> Facts {
         let s = AppSettings.shared, link = CanaryLink.shared, carrier = Carrier.shared
@@ -82,7 +101,8 @@ enum FactsNow {
         func ago(_ t: Double) -> Int? { t > 0 ? Int(max(0, now - t)) : nil }
         var f = Facts()
         f.permission = permission && link.allowed
-        f.bluetooth = link.bluetoothOn || !link.started
+        f.bluetooth = (link.bluetoothOn || !link.started) && PhoneCanary.shared.link != .failed("Bluetooth is off")
+        f.dongle = s.canary == nil ? s.dongle.map(dongle) : nil
         f.paired = s.canary != nil
         f.link = link.state
         f.ended = s.canaryPeripheral.flatMap { link.endings[$0] } ?? ""
@@ -113,7 +133,7 @@ enum FactsNow {
         f.canEnable = asked.canEnable
         if let c, c.vehicleId > 0 {
             f.carName = AppModel.shared.garage.vehicle(c.vehicleId)?.name ?? (c.vehicleName.isEmpty ? "car \(c.vehicleId)" : c.vehicleName)
-        } else if ready && !collects {
+        } else if ready && !collects || f.dongle != nil {
             f.carName = AppModel.shared.garage.vehicle(s.vehicleId)?.name ?? ""
         }
         f.inGlovebox = asked.inGlovebox

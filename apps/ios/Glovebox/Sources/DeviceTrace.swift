@@ -67,19 +67,24 @@ enum DeviceTrace {
     }
 
     private static func read(_ session: LinkSession, _ hello: Hello) async {
-        var at = position(hello.device, hello.boot) ?? -1
+        await read(hello.device, hello.boot) { await session.api("GET", "/api/trace", query: $0).body }
+    }
+
+    /// The newest lines of an engine's record, wherever it runs: on a CANary device, or on this phone with a dongle.
+    static func read(_ device: String, _ boot: Int, ask: (String) async -> Data) async {
+        var at = position(device, boot) ?? -1
         for _ in 0..<6 {
             if at < 0 {
-                let r = await session.api("GET", "/api/trace", query: "from=\(Int64.max)&max=1024")
-                guard let p = parse(String(decoding: r.body, as: UTF8.self), phoneNow: 0) else { return }
+                let r = await ask("from=\(Int64.max)&max=1024")
+                guard let p = parse(String(decoding: r, as: UTF8.self), phoneNow: 0) else { return }
                 at = max(0, p.total - history)
             }
-            let r = await session.api("GET", "/api/trace", query: "from=\(at)&max=\(part)")
-            guard let p = parse(String(decoding: r.body, as: UTF8.self), phoneNow: Date().timeIntervalSince1970) else { return }
+            let r = await ask("from=\(at)&max=\(part)")
+            guard let p = parse(String(decoding: r, as: UTF8.self), phoneNow: Date().timeIntervalSince1970) else { return }
             Trace.device(p.lines)
             if p.next <= at { return }
             at = p.next
-            remember(hello.device, hello.boot, at)
+            remember(device, boot, at)
             if at >= p.total { return }
         }
     }

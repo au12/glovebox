@@ -35,6 +35,19 @@ final class BGTaskScheduler {
     func submit(_ r: BGTaskRequest) throws { submitted.append(r.identifier) }
 }
 
+// AVFoundation: where the sound goes, by which the app knows CarPlay
+final class AVAudioSession {
+    struct Port: Equatable { static let carAudio = Port(n: 1); let n: Int }
+    struct Output { let portType: Port }
+    struct Route { let outputs: [Output] }
+    nonisolated(unsafe) static let shared = AVAudioSession()
+    static func sharedInstance() -> AVAudioSession { shared }
+    static let routeChangeNotification = Notification.Name("route")
+    var currentRoute = Route(outputs: [])
+    /// Plugs CarPlay in, or out.
+    static func carPlay(_ on: Bool) { shared.currentRoute = Route(outputs: on ? [Output(portType: .carAudio)] : []); NotificationCenter.default.post(name: routeChangeNotification, object: nil) }
+}
+
 // Network
 struct NWPath { enum Status { case satisfied, unsatisfied, requiresConnection }; let status: Status }
 final class NWPathMonitor: @unchecked Sendable {

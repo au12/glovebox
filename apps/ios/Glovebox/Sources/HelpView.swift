@@ -19,8 +19,9 @@ struct HelpView: View {
     var body: some View {
         List {
             Section {
-                NavigationLink { CheckView() } label: { row("checklist", "Check everything", "The phone, CANary, the server, step by step") }
+                NavigationLink { CheckView() } label: { row("checklist", "Check everything", "The phone, the car's device, the server") }
                 Button { reporting = true } label: { row("doc.zipper", "Send a report", "One file with what's needed to find out why") }.tint(GB.text)
+                NavigationLink { DongleTestView() } label: { row("testtube.2", "Test an OBD dongle", "See what it can do, and send it in") }
                 NavigationLink { ActivityView() } label: { row("list.bullet.rectangle", "Activity", "What the app has been doing") }
             } footer: {
                 Text("Something doesn't work? Check every step first: it says what's in the way and has a button to put it right. A report is for when that isn't enough.")
@@ -177,6 +178,8 @@ struct CheckView: View {
     @State private var choosing = false
     @State private var setUp = false
     @State private var account = false
+    @State private var automate = false
+    @ObservedObject private var phone = PhoneCanary.shared
 
     var body: some View {
         let facts = FactsNow.now(asked)
@@ -196,11 +199,14 @@ struct CheckView: View {
         .background(GB.bg)
         .followed($asked)
         .onAppear { again() }
-        .navigationDestination(isPresented: $setUp) { CanarySettingsView() }
+        .navigationDestination(isPresented: $setUp) { CarDeviceView() }
+        .navigationDestination(isPresented: $automate) { AutomationView() }
         .navigationDestination(isPresented: $account) { AccountSettingsView() }
         .confirmationDialog("Which car is it in?", isPresented: $choosing, titleVisibility: .visible) {
             ForEach(model.garage.vehicles) { v in
-                Button(v.name) { if let d = settings.canary?.device, !d.isEmpty { carrier.choose(d, vehicleId: v.id, name: v.name) } }
+                Button(v.name) {
+                    if settings.canary == nil { settings.vehicleId = v.id; phone.refresh() }
+                    if let d = settings.canary?.device, !d.isEmpty { carrier.choose(d, vehicleId: v.id, name: v.name) } }
             }
         }
     }
@@ -209,10 +215,11 @@ struct CheckView: View {
         carrier.retry()
         link.poke()
         if settings.canary != nil && !link.state.isReady { link.connectAll() }
+        if settings.canary == nil && settings.dongle != nil { phone.refresh() }
         Task { asked = await FactsNow.ask() }
     }
 
-    private var fixer: Fixer { Fixer(setUp: { setUp = true }, chooseCar: { choosing = true }, signIn: { account = true }) }
+    private var fixer: Fixer { Fixer(setUp: { setUp = true }, chooseCar: { choosing = true }, signIn: { account = true }, automate: { automate = true }) }
 
     @ViewBuilder private func headline(_ problem: Check?, _ allWell: String) -> some View {
         if let problem {

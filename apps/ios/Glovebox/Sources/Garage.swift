@@ -187,6 +187,8 @@ struct GStats {
 struct GCanaryDevice {
     let id: String; let name: String; let linkCode: String?; let firmware: String; var seenAt: Int64 = 0; var vin = ""
     var odometer = 0; var odometerAt: Int64 = 0; var recordsOdometer = true
+    /// CANary's engine on somebody's phone, reading the car through an OBD dongle, rather than a device in the car.
+    var onPhone: Bool { id.hasPrefix("phone-") || id.hasPrefix("iphone-") }
 }
 
 /// A safety recall for the model and year (NHTSA), from Glovebox's last check.

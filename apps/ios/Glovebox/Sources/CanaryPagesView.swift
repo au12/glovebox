@@ -7,16 +7,21 @@ import WebKit
 struct CanaryPagesView: View {
     @EnvironmentObject private var link: CanaryLink
     @EnvironmentObject private var settings: AppSettings
+    @ObservedObject private var phone = PhoneCanary.shared
     @State private var said: String?
     /// The pages have been up for this CANary: they stay through a drop.
     @State private var opened = false
     /// It has been gone long enough to say so.
     @State private var away = false
 
+    /// The engine on this phone, with an OBD dongle, rather than a CANary device.
+    private var onPhone: Bool { phone.pagesHere && phone.enabled }
+
     /// "Mark this moment": a marker in the drive CANary is recording, shown on the drive's charts in Glovebox.
     private func mark() {
         Task {
-            let r = await link.api(method: "POST", path: "/api/mark", body: Data("{}".utf8))
+            let body = Data("{}".utf8)
+            let r = onPhone ? await phone.api(method: "POST", path: "/api/mark", body: body) : await link.api(method: "POST", path: "/api/mark", body: body)
             let error = (try? JSONSerialization.jsonObject(with: r.body) as? [String: Any])?["error"] as? String
             said = r.status == 200 ? "Moment marked" : (error ?? "Couldn't mark it")
             try? await Task.sleep(nanoseconds: 2_500_000_000)
@@ -28,19 +33,24 @@ struct CanaryPagesView: View {
         Group {
             // The pages stay up when the connection drops: whatever someone was reading, typing or installing goes on a
             // moment later, once the phone has connected again.
-            if opened || link.state.isReady {
+            if onPhone {
+                Pages(engine: true).id("phone").ignoresSafeArea(edges: .bottom)
+                    // while they are open the engine reads the car, also when it is only parked with the ignition on
+                    .onAppear { phone.looking(true) }
+                    .onDisappear { phone.looking(false) }
+            } else if opened || link.state.isReady {
                 VStack(spacing: 0) {
                     if away { Notice(text: awayText, symbol: "antenna.radiowaves.left.and.right.slash", tone: .soon).padding(.horizontal, 16).padding(.vertical, 8) }
-                    Pages().ignoresSafeArea(edges: .bottom)
+                    Pages(engine: false).id("device").ignoresSafeArea(edges: .bottom)
                 }
             } else {
                 waiting
             }
         }
-        .navigationTitle(settings.canaryName ?? "CANary")
+        .navigationTitle(onPhone ? settings.dongle?.name ?? "OBD dongle" : settings.canaryName ?? "CANary")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if link.state.isReady {
+            if link.state.isReady || (onPhone && phone.now.driving) {
                 ToolbarItem(placement: .primaryAction) {
                     Button { mark() } label: { Label("Mark this moment", systemImage: "bookmark") }
                 }
@@ -90,14 +100,15 @@ struct CanaryPagesView: View {
     }
 
     private struct Pages: UIViewRepresentable {
-        func makeCoordinator() -> Bridge { Bridge() }
+        let engine: Bool
+        func makeCoordinator() -> Bridge { Bridge(engine: engine) }
 
         func makeUIView(context: Context) -> WKWebView {
             let config = WKWebViewConfiguration()
             config.setURLSchemeHandler(context.coordinator, forURLScheme: Bridge.scheme)
             // POST and the like go through a message handler that answers (WebKit drops some request bodies).
             config.userContentController.addScriptMessageHandler(context.coordinator, contentWorld: .page, name: "canary")
-            config.userContentController.addUserScript(WKUserScript(source: Bridge.script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            config.userContentController.addUserScript(WKUserScript(source: (engine ? "window.CANARY_APP_ENGINE = true;\n" : "") + Bridge.script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
             let w = WKWebView(frame: .zero, configuration: config)
             w.navigationDelegate = context.coordinator
             w.load(URLRequest(url: URL(string: "\(Bridge.scheme)://device/index.html")!))
@@ -133,13 +144,18 @@ final class Bridge: NSObject, WKURLSchemeHandler, WKScriptMessageHandlerWithRepl
     })();
     """
 
+    /// Whether the answers come from the engine on this phone.
+    private let engine: Bool
+    init(engine: Bool) { self.engine = engine }
+
     private static var webRoot: URL? { Bundle.main.url(forResource: "web", withExtension: nil) }
     /// The page's requests being answered. Kept here so that a new one can't take the place in memory of one that was
     /// stopped and be mistaken for it.
     private var live: [ObjectIdentifier: WKURLSchemeTask] = [:]
 
     /// A request made during a short drop waits for the connection to come back.
-    @MainActor private static func ask(_ method: String, _ path: String, _ query: String?, _ body: Data?) async -> LinkCodec.ApiReply {
+    @MainActor private func ask(_ method: String, _ path: String, _ query: String?, _ body: Data?) async -> LinkCodec.ApiReply {
+        if engine { return await PhoneCanary.shared.api(method: method, path: path, query: query, body: body) }
         _ = await CanaryLink.shared.ready(within: 8)
         return await CanaryLink.shared.api(method: method, path: path, query: query, body: body)
     }
@@ -160,7 +176,7 @@ final class Bridge: NSObject, WKURLSchemeHandler, WKScriptMessageHandlerWithRepl
         let path = url.path.isEmpty || url.path == "/" ? "/index.html" : url.path
         if path.hasPrefix("/api/") {
             Task { @MainActor in
-                let r = await Self.ask(task.request.httpMethod ?? "GET", path, url.query, task.request.httpBody)
+                let r = await self.ask(task.request.httpMethod ?? "GET", path, url.query, task.request.httpBody)
                 self.finish(task, url: url, status: r.status, type: r.contentType.isEmpty ? "application/json" : r.contentType, data: r.body, total: r.total)
             }
             return
@@ -205,7 +221,7 @@ final class Bridge: NSObject, WKURLSchemeHandler, WKScriptMessageHandlerWithRepl
             return (["status": 400, "body": "{}"], nil)
         }
         let body = (m["body"] as? String).map { Data($0.utf8) }
-        let r = await Self.ask(method, url.path, url.query, body)
+        let r = await ask(method, url.path, url.query, body)
         let text = String(decoding: r.body, as: UTF8.self)
         if url.path == "/api/codes/clear" && r.status == 200 { await Self.noteCleared(text) }
         return (["status": r.status, "body": text], nil)

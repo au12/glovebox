@@ -19,7 +19,7 @@ struct AppRig {
         setenv("XDG_DATA_HOME", dir + "/data", 1)
         setenv("XDG_CONFIG_HOME", dir + "/config", 1)
         let options = o
-        Task { @MainActor in exit(await run(options)) }
+        Task { @MainActor in exit(await (options["dongle"] == nil ? run(options) : dongle(options))) }
         dispatchMain()
     }
 
@@ -113,6 +113,81 @@ struct AppRig {
         await pause(1)
         if UIApplication.shared.open != 0 { print("   \(UIApplication.shared.open) background tasks were never ended"); return 1 }
         return ok ? 0 : 1
+    }
+
+    /// A car with an OBD dongle (CANary's simulated one, canary-elm): found, tested, a drive read through it with the
+    /// connection dropped in between, and the drive and the odometer in Glovebox at the end.
+    @MainActor static func dongle(_ o: [String: String]) async -> Int32 {
+        var bad = 0
+        func check(_ ok: Bool, _ what: String) { print((ok ? "ok   " : "FAIL ") + what); if !ok { bad += 1 } }
+        func until(_ s: Double, _ f: () -> Bool) async -> Bool { let end = Date().addingTimeInterval(s); while Date() < end { if f() { return true }; await pause(0.2) }; return f() }
+        let at = o["dongle"]!.split(separator: ":").map(String.init), vehicle = Int(o["vehicle"] ?? "1")!
+        let id = UUID(uuidString: "6B1D3C5A-0000-4000-8000-0000000000BB")!
+        StandInRadio.devices = [.init(id: id, name: o["name"] ?? "VEEPEAK", host: at[0], port: UInt16(at[1])!, services: ["180A": [("2A29", .read)], "FFF0": [("FFF1", .notify), ("FFF2", [.write, .writeWithoutResponse])]])]
+        KnownDongles.override = try? String(contentsOfFile: o["known"]!, encoding: .utf8)
+        PhoneCanary.profilesOverride = URL(fileURLWithPath: o["profiles"]!)
+        let s = AppSettings.shared, p = PhoneCanary.shared
+        s.server = o["server"]!
+        s.token = "the-rig-has-no-sign-in"
+        s.vehicleId = vehicle
+        DebugMode.start()
+        _ = await DebugMode.set(true)
+        await AppModel.shared.sync(force: true)
+        check(AppModel.shared.garage.canaryOnServer, "the server has CANary on")
+
+        let scan = NearbyScan()
+        scan.start()
+        check(await until(10) { !scan.found.isEmpty }, "found: \(scan.found.first.map { "\($0.label), \($0.score)" } ?? "nothing")")
+        scan.stop()
+        guard let n = scan.found.first else { return 1 }
+        s.dongle = PairedDongle(id: n.id.uuidString, name: n.label)
+        p.refresh()
+        check(p.enabled, "CANary's checks are on for this car")
+        if o["wait"] != nil { // nobody says the phone is in the car: the charging battery does
+            check(await until(120) { p.now.awake }, "it noticed the engine by itself, \(p.now.voltage ?? 0) V")
+        } else {
+            p.gotIn("the rig")
+            check(await until(60) { p.now.awake }, "the car is awake")
+        }
+        check(await until(60) { p.now.driving && (p.now.rpm ?? 0) > 300 }, "a drive, \(Int(p.now.rpm ?? 0)) rpm, answers as \(p.answersAs)")
+        check(await until(60) { p.now.odometerKm > 1000 }, "the odometer: \(p.now.odometerKm) km")
+        let facts = FactsNow.now(await FactsNow.ask())
+        check(facts.dongle?.driving == true && Checkup.problem(facts) == nil, "the checks have nothing to say: \(Checkup.problem(facts).map { "\($0.title): \($0.text)" } ?? "none")")
+        await pause(15)
+        StandInRadio.power(false)
+        check(await until(5) { p.link == .failed("Bluetooth is off") }, "Bluetooth off is noticed")
+        await pause(2)
+        StandInRadio.power(true)
+        check(await until(30) { p.now.driving }, "the same drive goes on after a dropped connection")
+        let r = await p.api(method: "GET", path: "/api/status")
+        check(Json.str(((Json.object(r.body)?["vehicle"] as? [String: Any])?["profile"] as? [String: Any])?["id"]) == o["expect"], "the car's profile")
+        check(await until(Double(o["seconds"] ?? "240")!) { !p.now.driving && !p.now.awake }, "the drive ends with the engine")
+        var there = 0, odometer = 0
+        for _ in 0..<60 where there == 0 {
+            let q = await GloveboxClient().send("GET", "/api/app/canary/status?vehicleId=\(vehicle)")
+            there = Json.int((q.json["device"] as? [String: Any])?["drives"])
+            await AppModel.shared.sync(force: true)
+            odometer = AppModel.shared.garage.vehicle(vehicle)?.odometer ?? 0
+            await pause(1)
+        }
+        check(there > 0, "\(there) drive in Glovebox; still here: \(p.waiting) \(p.sendError)")
+        for _ in 0..<20 where odometer == 0 { await AppModel.shared.sync(force: true); odometer = AppModel.shared.garage.vehicle(vehicle)?.odometer ?? 0; await pause(1) }
+        check(odometer > 1000, "the odometer in Glovebox: \(odometer)")
+        check(AppModel.shared.garage.vehicle(vehicle)?.canaryDevice?.onPhone == true && p.enabled, "the server knows it as a phone, and it goes on")
+        check(await until(200) { p.link == .waiting }, "then it lets go of the dongle")
+
+        // the dongle on its own, as someone would who sends one in
+        DongleTester.shared.start(n, withCar: o["parked"] == nil)
+        check(await until(120) { if case .running = DongleTester.shared.state { return false }; return true }, "the test ends")
+        if case let .done(_, verdict, summary, file, car) = DongleTester.shared.state {
+            check(["full", "good", "basic"].contains(verdict), "\(verdict), car \(car): \(summary)")
+            check((try? Data(contentsOf: file)).map { $0.count > 1500 } ?? false, file.lastPathComponent)
+        } else { check(false, "the test: \(DongleTester.shared.state)") }
+        if let file = try? await DebugReport.make() { try? FileManager.default.removeItem(atPath: o["dir"]! + "/report.zip"); try? FileManager.default.copyItem(atPath: file.path, toPath: o["dir"]! + "/report.zip") } else { check(false, "the report") }
+        p.stop()
+        check(await until(20) { UIApplication.shared.open == 0 }, "no background task left open")
+        print(bad == 0 ? "OK: all well" : "NOT DONE: \(bad) failed")
+        return bad == 0 ? 0 : 1
     }
 
     private static func pause(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1e9)) }

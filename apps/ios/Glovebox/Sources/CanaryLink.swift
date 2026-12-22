@@ -40,6 +40,7 @@ final class CanaryLink: NSObject, ObservableObject {
     private var asking: CBCentralManager?
     private var wantScan = false
     private var typed: [String: String] = [:]
+    private var toPair: UUID?
     private var settings: AppSettings { .shared }
 
     private override init() { super.init() }
@@ -84,6 +85,15 @@ final class CanaryLink: NSObject, ObservableObject {
         let l = CanaryConnection(p, central, self)
         links[id] = l
         l.connect()
+    }
+
+    /// Pairs with one that was found in "Add a device", as soon as Bluetooth is ready.
+    func pair(_ id: UUID) {
+        toPair = id
+        start()
+        guard let central, central.state == .poweredOn, let p = central.retrievePeripherals(withIdentifiers: [id]).first else { return }
+        toPair = nil
+        pair(p)
     }
 
     /// Connects now: the person asked, or typed a code in.
@@ -191,6 +201,7 @@ extension CanaryLink: CBCentralManagerDelegate {
             allowed = c.state != .unauthorized
             if c.state == .poweredOn {
                 connectAll()
+                if let toPair { pair(toPair) }
                 if wantScan { c.scanForPeripherals(withServices: [Self.service]) }
             } else if c.state != .unknown && c.state != .resetting {
                 // iOS says nothing about connections that end this way, and its objects are no good afterwards

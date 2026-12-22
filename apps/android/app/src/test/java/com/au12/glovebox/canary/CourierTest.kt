@@ -505,7 +505,7 @@ class CourierTest {
         assertEquals("Its speed", problem(d.copy(ms = 400))?.title)
         assertEquals(Fix.RETRY, problem(d.copy(waiting = 2, sendError = "The server can't be reached."))?.fix)
         assertEquals(Fix.CHOOSE_CAR, problem(d, f.copy(carName = ""))?.fix)
-        assertEquals("the iPhone without its automation", Fix.AUTOMATE, problem(d.copy(automated = false))?.fix)
+        assertEquals("the iPhone without its automation", Fix.AUTOMATE, Checkup.run(f.copy(dongle = d.copy(automated = false))).last().fix)
         assertEquals("a CANary device goes first", "CANary", Checkup.run(f.copy(paired = true))[1].title)
         assertEquals("nothing at all", Fix.PAIR, Checkup.problem(Facts(paired = false))?.fix)
     }

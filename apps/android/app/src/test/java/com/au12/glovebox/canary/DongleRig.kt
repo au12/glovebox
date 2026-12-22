@@ -15,7 +15,8 @@ object DongleRig {
     private fun check(ok: Boolean, what: String) { println((if (ok) "ok   " else "FAIL ") + what); if (!ok) failed++ }
 
     private class Transport : CanaryTransport() {
-        override fun http(method: String, url: String, apiKey: String?, contentType: String?, body: ByteArray?, timeoutMs: Int): HttpResult? = null
+        val asked = java.util.concurrent.CopyOnWriteArrayList<String>()
+        override fun http(method: String, url: String, apiKey: String?, contentType: String?, body: ByteArray?, timeoutMs: Int): HttpResult? { asked += "$method $url"; return null }
     }
 
     @JvmStatic fun main(args: Array<String>) {
@@ -64,6 +65,11 @@ object DongleRig {
         CanaryNative.dongle(h, CanaryNative.ODOMETER)
         CanaryNative.endDrive(h, "rig")
         check(File(dir, "logs").listFiles().orEmpty().any { it.name.endsWith(".cnl") && it.readText().contains("#hold fast=") }, "the drive is recorded, with its hold times")
+        // and it goes to the server: up to 0.12 the engine on the phone was never told where the server was, or that it was online
+        CanaryNative.api(h, "POST", "/api/config", null, JSONObject().put("glovebox", JSONObject().put("url", "http://glovebox.test").put("vehicle_id", 1).put("upload_logs", true)).toString())
+        CanaryNative.api(h, "POST", "/api/sync", null, null)
+        repeat(3) { CanaryNative.syncStep(h) }
+        check(transport.asked.isNotEmpty(), "it asks the server: ${transport.asked.firstOrNull()}")
         CanaryNative.destroy(h)
         l2.close()
 
