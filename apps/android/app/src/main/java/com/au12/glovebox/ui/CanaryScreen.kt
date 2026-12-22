@@ -117,6 +117,13 @@ fun canaryLine(f: Facts): Pair<String, Tone> {
     }
 }
 
+/** Android's question whether Bluetooth may go on; without the permission to ask it, Android's page for it. */
+@android.annotation.SuppressLint("MissingPermission")
+private fun switchBluetoothOn(ctx: android.content.Context) {
+    runCatching { ctx.startActivity(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) }
+        .onFailure { runCatching { ctx.startActivity(Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)) } }
+}
+
 /** Does what a check's button says. */
 @Composable
 fun rememberFixer(activity: MainActivity?, onPair: () -> Unit, onOpenCanary: () -> Unit, onAccount: () -> Unit, onChooseCar: () -> Unit): (Fix) -> Unit {
@@ -125,7 +132,7 @@ fun rememberFixer(activity: MainActivity?, onPair: () -> Unit, onOpenCanary: () 
     return { fix ->
         when (fix) {
             Fix.PERMISSION -> activity?.requestPermissions()
-            Fix.BLUETOOTH -> runCatching { ctx.startActivity(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) }.onFailure { ctx.startActivity(Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)) }
+            Fix.BLUETOOTH -> switchBluetoothOn(ctx)
             Fix.PAIR, Fix.CODE, Fix.SET_UP -> onPair()
             Fix.CONNECT -> CanaryPairing.retry(ctx, null)
             Fix.ENABLE -> scope.launch { CanarySetup.enableOnServer(ctx); Carrier.retry(ctx) }

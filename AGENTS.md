@@ -75,6 +75,7 @@ dotnet run --project tools/odometer-regression/OdometerRegression.csproj -c Rele
 dotnet run --project tools/calendar-date-regression/CalendarDateRegression.csproj -c Release
 dotnet run --project tools/goal-regression/GoalRegression.csproj -c Release
 apps/android/tools/plain-tests.sh && apps/ios/tools/plain-tests.sh   # after compiling the Android test classes; needs Swift
+(cd apps/android && ./gradlew :app:lintDebug)   # after any change to the Android app: CI builds no APK while lint has an error
 dotnet publish -c Release -o out && python3 tools/smoke/smoke.py out
 ```
 
