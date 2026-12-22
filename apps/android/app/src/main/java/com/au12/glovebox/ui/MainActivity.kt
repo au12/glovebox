@@ -13,7 +13,9 @@ import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.MonitorHeart
 import androidx.compose.runtime.LaunchedEffect
+import com.au12.glovebox.canary.Carrier
 import com.au12.glovebox.data.Garage
+import com.au12.glovebox.service.CanaryLinkService
 import com.au12.glovebox.sync.SyncWorker
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
@@ -85,7 +87,7 @@ class MainActivity : ComponentActivity() {
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
             refreshPermissions()
-            if (permissionsGranted.value) maybeStartService("app opened")
+            if (permissionsGranted.value) { maybeStartService("app opened"); CanaryLinkService.appVisible(this, true) }
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -107,6 +109,18 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refreshPermissions()
+    }
+
+    /** While the app is open it connects to a CANary that is awake nearby, wherever the car's Bluetooth stands. */
+    override fun onStart() {
+        super.onStart()
+        CanaryLinkService.appVisible(this, true)
+        Carrier.arrived(this)
+    }
+
+    override fun onStop() {
+        CanaryLinkService.appVisible(this, false)
+        super.onStop()
     }
 
     fun requiredPermissions(): Array<String> = buildList {

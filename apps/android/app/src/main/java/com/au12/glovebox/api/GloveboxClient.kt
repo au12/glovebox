@@ -1,6 +1,8 @@
 package com.au12.glovebox.api
 
+import com.au12.glovebox.canary.GloveboxServer
 import com.au12.glovebox.data.SettingsSnapshot
+import com.au12.glovebox.debug.Trace
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -15,7 +17,7 @@ import java.util.Locale
  * The Glovebox server's app routes (docs/apps.md) plus the upstream record API it shares with LubeLogger.
  * Everything authenticates with the phone's own token in the x-api-key header.
  */
-class GloveboxClient(baseUrl: String, private val token: String) {
+class GloveboxClient(baseUrl: String, private val token: String) : GloveboxServer {
 
     constructor(s: SettingsSnapshot) : this(s.baseUrl, s.apiKey)
 
@@ -221,12 +223,64 @@ class GloveboxClient(baseUrl: String, private val token: String) {
         conn.instanceFollowRedirects = false
         conn.setRequestProperty("Accept", "application/json")
         conn.setRequestProperty("culture-invariant", "true")
-        if (auth) conn.setRequestProperty("x-api-key", token.trim())
+        if (auth && token.isNotBlank()) conn.setRequestProperty("x-api-key", token.trim())
         return conn
     }
 
+    /** With debug mode on, each request gets a number the server's own record shows too. */
+    private fun number(conn: HttpURLConnection): String? = if (!Trace.on) null else "a-%06x".format(java.util.concurrent.ThreadLocalRandom.current().nextInt(1 shl 24))
+        .also { conn.setRequestProperty("X-Request-Id", it) }
+
+    private fun shown(path: String) = path.substringBefore("?") + path.substringAfter("?", "").let { if (it.isEmpty()) "" else "?$it" }
+
+    /**
+     * One request, whatever comes of it: the answer's status and text, or 0 and why when the server couldn't be
+     * reached. Being sent to the sign-in page means this phone's sign-in no longer works (401). Any other web page or
+     * redirect is somebody else's: a hotel's Wi-Fi, a proxy.
+     */
+    override fun send(method: String, path: String, contentType: String?, body: ByteArray?): GloveboxServer.Answer {
+        val started = System.currentTimeMillis()
+        var id: String? = null
+        val answer = try {
+            val conn = open(method, path, auth = true)
+            id = number(conn)
+            try {
+                conn.readTimeout = 90_000 // the last piece of a drive is answered once the server has unpacked and analysed it
+                if (body != null && method != "GET") { // Java would quietly make a GET with a body a POST
+                    conn.doOutput = true
+                    conn.setRequestProperty("Content-Type", contentType ?: "application/octet-stream")
+                    conn.setFixedLengthStreamingMode(body.size)
+                    conn.outputStream.use { it.write(body) }
+                }
+                val code = conn.responseCode
+                val text = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+                if (code in 300..399 && conn.getHeaderField("Location").orEmpty().contains("/login", ignoreCase = true)) GloveboxServer.Answer(401, "")
+                else GloveboxServer.Answer(code, text)
+            } finally {
+                conn.disconnect()
+            }
+        } catch (e: IOException) {
+            GloveboxServer.Answer(0, e.message ?: e.javaClass.simpleName)
+        } catch (e: IllegalArgumentException) {
+            GloveboxServer.Answer(0, e.message ?: "The server's address isn't right")
+        }
+        Trace.log("http") { "id=$id $method ${shown(path)} out=${body?.size ?: 0} -> ${answer.status} in ${System.currentTimeMillis() - started} ms ${answer.body.take(300)}" }
+        return answer
+    }
+
     private fun request(method: String, path: String, jsonBody: String? = null, auth: Boolean = true): String {
+        val started = System.currentTimeMillis()
         val conn = open(method, path, auth)
+        val id = number(conn)
+        return try {
+            requested(conn, jsonBody).also { Trace.log("http") { "id=$id $method ${shown(path)} -> ok, ${it.length} characters in ${System.currentTimeMillis() - started} ms" } }
+        } catch (e: IOException) {
+            Trace.log("http") { "id=$id $method ${shown(path)} -> ${(e as? HttpError)?.code ?: e.javaClass.simpleName} ${e.message} in ${System.currentTimeMillis() - started} ms" }
+            throw e
+        }
+    }
+
+    private fun requested(conn: HttpURLConnection, jsonBody: String?): String {
         try {
             if (jsonBody != null) {
                 conn.doOutput = true

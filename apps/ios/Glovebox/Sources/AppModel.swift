@@ -5,7 +5,7 @@ import Foundation
 @MainActor
 final class AppModel: ObservableObject {
     static let shared = AppModel()
-    static let syncTask = "com.au12.glovebox.sync"
+    nonisolated static let syncTask = "com.au12.glovebox.sync"
 
     @Published private(set) var garage = GarageData()
     @Published private(set) var outbox: [OutboxItem] = []
@@ -186,7 +186,7 @@ final class AppModel: ObservableObject {
                 if !Self.good(target, image) { if (try? await c.download(image, to: target)) != nil { filesChanged += 1 } }
             }
             if settings.offlineDocs { await fetchDocuments(c) }
-            CanaryLink.shared.connectIfPaired()
+            CanaryLink.shared.connectAll()
         } catch {
             lastError = error.localizedDescription
         }
@@ -236,6 +236,7 @@ final class AppModel: ObservableObject {
             scheduleBackground()
             let work = Task { @MainActor in
                 await AppModel.shared.sync()
+                await Carrier.shared.deliverAll()
                 task.setTaskCompleted(success: AppModel.shared.lastError == nil)
             }
             task.expirationHandler = { work.cancel() }

@@ -1,0 +1,82 @@
+@using CarCareTracker.Helper
+@using CarCareTracker.Diagnostics
+@inject DebugMode debugMode
+@inject DebugReport debugReport
+@inject IConfigHelper config
+@inject ITranslationHelper translator
+@{
+    var lang = config.GetUserConfig(User).UserLanguage;
+    string T(string s) => translator.Translate(lang, s);
+    string When(long unix) => DateTimeOffset.FromUnixTimeSeconds(unix).ToLocalTime().ToString("MMM d, HH:mm");
+    var findings = debugReport.Findings();
+    var reports = debugReport.PhoneReports();
+    long recorded = debugMode.Bytes();
+}
+<section class="gb-settings-page" data-settings-section="help" data-admin-part="help">
+    <header>
+        <h2>@T("Help and diagnostics")</h2>
+        <p>@T("Something doesn't work? One file with what's needed to find out why.")</p>
+    </header>
+    @if (findings.Any(f => f.Level != "info"))
+    {
+        <div class="gb-admin-notices" id="adminFindings">
+            @foreach (var f in findings.Where(f => f.Level != "info"))
+            {
+                <div class="gb-admin-notice gb-admin-notice--@f.Level"><i class="bi @(f.Level == "bad" ? "bi-exclamation-octagon-fill" : "bi-exclamation-triangle-fill")"></i><p>@f.Text</p></div>
+            }
+        </div>
+    }
+    <div class="gb-group">
+        <div class="gb-row">
+            <div class="gb-row-text">
+                <strong>@T("Report")</strong>
+                <p>@T("One zip file: what stands out, how the server and each CANary are doing, what debug mode recorded, and the reports phones sent here. It leaves out passwords, keys, addresses and people's names.")</p>
+            </div>
+            <div class="gb-row-control">
+                <a class="btn btn-primary" href="/Admin/Debug/Report" download><i class="bi bi-download"></i>@T("Download")</a>
+                <button type="button" class="btn btn-ghost" onclick="adminCopySummary(this)"><i class="bi bi-clipboard"></i>@T("Copy summary")</button>
+            </div>
+        </div>
+        <div class="gb-row">
+            <div class="gb-row-text">
+                <label for="adminDebug">@T("Debug mode")</label>
+                <p>@if (debugMode.On)
+                    {
+                        <span>@T("On since") @When(debugMode.Since). @T("It switches itself off on") @When(debugMode.Until). @T("Repeat what goes wrong, then download the report.")</span>
+                    }
+                    else
+                    {
+                        <span>@T("Records every request, what CANary and the phones send, and errors in the browser, in detail. Off normally: switch it on, repeat what goes wrong, then download the report. It switches itself off after a week.")</span>
+                    }
+                    <a href="https://github.com/au12/glovebox/blob/main/docs/debug.md" target="_blank" rel="noopener">@T("What it records")</a></p>
+            </div>
+            <div class="gb-row-control form-switch">
+                <input class="form-check-input" type="checkbox" role="switch" id="adminDebug" onchange="adminSetDebug(this)" @(debugMode.On ? "checked" : "")>
+            </div>
+        </div>
+        @if (recorded > 0)
+        {
+            <div class="gb-row">
+                <div class="gb-row-text"><strong>@T("Recorded so far")</strong><p>@CarCareTracker.Canary.CanaryFormat.Bytes(recorded) @T("on this server. Older than two weeks goes by itself.")</p></div>
+                <div class="gb-row-control"><button type="button" class="btn btn-ghost gb-admin-danger" onclick="adminClearDebug()"><i class="bi bi-trash"></i>@T("Delete")</button></div>
+            </div>
+        }
+    </div>
+    <h3 class="gb-section-label">@T("Reports from phones")</h3>
+    <div class="gb-group">
+        @if (reports.Count == 0)
+        {
+            <div class="gb-row"><div class="gb-row-text"><p class="m-0">@T("None yet. In the Glovebox app: Settings, Help and support, Send a report, then To my Glovebox. It shows up here with the phone's side and CANary's.")</p></div></div>
+        }
+        @foreach (var r in reports)
+        {
+            <div class="gb-row">
+                <div class="gb-row-text"><strong>@r.From</strong><p>@r.At.ToLocalTime().ToString("MMM d, HH:mm"), @CarCareTracker.Canary.CanaryFormat.Bytes(r.Bytes)</p></div>
+                <div class="gb-row-control">
+                    <a class="btn btn-sm btn-secondary" href="/Admin/Debug/PhoneReport?id=@Uri.EscapeDataString(r.Id)" download><i class="bi bi-download"></i>@T("Download")</a>
+                    <button type="button" class="btn btn-sm btn-ghost gb-admin-danger" data-id="@r.Id" onclick="adminDeletePhoneReport(this.dataset.id)"><i class="bi bi-trash"></i>@T("Delete")</button>
+                </div>
+            </div>
+        }
+    </div>
+</section>

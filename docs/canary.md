@@ -14,13 +14,17 @@ vehicle then has a **CANary** section under **Diagnostics**.
 
 ## Setting a device up
 
-With the Glovebox app, in the car with the ignition on: **Settings > CANary > Set up CANary**. The app
-finds CANary over Bluetooth, picks the car (by CANary's VIN when Glovebox knows it), gets a key for it
-from the server, gives CANary this server's address, the car and the key, and waits until Glovebox
-hears from it. See [Phone apps](apps.md). Without the app, the car's CANary settings on the web list the
-three values to enter on CANary's own page (**Settings > Glovebox**) and make the key.
+With the Glovebox app, in the car with the ignition on: **Settings > CANary > Look for CANary**, then tap
+it. The app works out which car it is in, brings CANary's first check-in to Glovebox and says "It works" once
+that has arrived. See [Phone apps](apps.md). From CANary 0.8 that is all: the phone collects the drives and
+delivers them with its own sign-in, so the device needs no address, key or car of its own.
 
-Either way the device gets a key of its own, View + Edit, named "CANary · the car" and listed under
+**CANary's own way to Glovebox**, over Wi-Fi, does need them. The app sets it up by itself when you add a Wi-Fi
+network to CANary from the phone, and for a CANary from before 0.8, which always sends its drives itself. Without
+the app, the car's CANary settings on the web list the three values to enter on CANary's own page (**Settings >
+Glovebox**) and make the key.
+
+The device then gets a key of its own, View + Edit, named "CANary · the car" and listed under
 **Admin > Phones & keys**. Setting it up again makes a new key and keeps the old one until the device
 checks in with the new one; then the old one is deleted, so a setup that didn't reach the device never
 leaves it without a working key. Which key each device uses, and where it came from, is kept in
@@ -28,9 +32,8 @@ leaves it without a working key. Which key each device uses, and where it came f
 device, and warns about a device that checks in without a key once sign-in is on (it was set up while
 sign-in was off; set it up again from the app).
 
-The address the device uses is the one the phone is signed in with (or, set up by hand, **Admin >
-Server > Server address**). Use one that works away from home, so drives can come in through the phone
-on the road.
+The address the phone is signed in with is the one drives go to. Use one that works away from home, so they
+can come in on the road; with one that only works at home they wait on the phone until it is back.
 
 While it is off:
 
@@ -41,7 +44,15 @@ While it is off:
 
 Switching it off again hides everything and keeps every file. The choice is stored in `data/canary/server.json`. One exception to "off by default": a server that already holds CANary data from the earlier `canary` image starts with the switch on, so updating changes nothing for it.
 
-## What happens when the car comes home
+## How drives arrive
+
+**Through a phone** (CANary 0.8 and Glovebox 0.12). In the car the phone copies the check-in and the drives
+over Bluetooth, the current drive as it is being recorded. Whenever it is online, with or without the car, it
+brings them here with its own token: the check-in (`&via=phone&at=<when it was made>&phone=<which>`), the vehicle
+profile if the reply asks for it, then the drives, each going on from where the server says it stopped. A
+check-in that is older than the one already here doesn't replace it, but its odometer still counts for its day.
+
+**On its own,** when the car is in range of a Wi-Fi network CANary knows:
 
 1. The device joins Wi-Fi and asks `GET /api/canary/hello`. A reply that contains `canary_api`
    tells it this server takes drives as well as odometer readings. (Against a plain LubeLogger
@@ -49,7 +60,8 @@ Switching it off again hides everything and keeps every file. The choice is stor
 2. It checks in: who it is, the odometer, the battery, what it found on the last drive. Glovebox
    records the odometer and answers with the time and whether it already holds the vehicle
    profile the device is using.
-3. If the profile is new, the device uploads it once.
+3. If the profile is new, the device uploads it once. One that can't be stored holds nothing back: the drives
+   come anyway, and are analysed again once it is there.
 4. Each drive not yet on the server is uploaded in 64 KB pieces. An upload that is cut off
    resumes where it stopped the next time. Glovebox's check-in reply says `packed_uploads`, so
    CANary 0.6 sends a drive over 32 KB packed: each reading's time written as the step from the one

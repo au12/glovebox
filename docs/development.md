@@ -29,8 +29,37 @@ dotnet publish -c Release -o out && python3 tools/smoke/smoke.py out
 - **`tools/odometer-regression`** checks that an odometer reading inserted automatically (from a service, repair or fuel record) takes its starting point from the reading before it in date order, and splits the interval it lands in, without touching a hand-adjusted starting point.
 - **`tools/calendar-date-regression`** runs against the real LiteDB engine: a date written while the server ran in one time zone must read as the same day in another, real timestamps must not move, and what Glovebox writes must be exactly what LubeLogger writes (it reads Glovebox's records back with LubeLogger's own mapping).
 - **`tools/smoke/smoke.py`** starts the built app on an empty data folder and checks what a release must never break: CANary is off and invisible on a new server, the switch turns it on, a device can check in and upload a drive that is analysed into a report, switching it off keeps the files, backups carry CANary's data and restore it, a server that already has CANary data starts with the switch on, and the apps' API works for every record kind, including on a server whose language writes decimals with a comma. It needs Python 3.9 or newer and nothing else.
+- **`tools/goal-regression`** holds the web's rules for service goals and the apps' copies of them to the same answers.
 - **`tools/CanaryFuzz`** throws damaged logs, profiles and expressions at the CANary readers for a number of seconds: `dotnet run -c Release --project tools/CanaryFuzz -- 120`. Run it after changing how anything from a device is read.
 - **The phone apps' fuzz tests** throw mutated sync replies, markdown, file names and addresses, typed numbers, outboxes, record lists and saved screens at the apps' parsers and check that nothing crashes and every answer still makes sense (safe links only, sorted due lists, no unbounded work). Android: `FuzzTest` in `apps/android`, for 8 seconds a target by default; `FUZZ_SECONDS=600 tools/plain-tests.sh` runs it longer without Robolectric, and `-PfuzzSeconds` / `-PfuzzSeed` set it under Gradle. iPhone: `FuzzTests` in `apps/ios/GloveboxTests`, run by CI on a simulator. Both sides have the same markdown reader and date rules (`Markdown.kt`/`Markdown.swift`, `Due.kt`/`Due.swift`); change them together.
+
+## The whole way of a drive
+
+`tools/link-rig` runs a drive's way from the car to Glovebox for real, without a car or a phone: CANary's engine
+(`canary-sim` from au12/CANary, playing a car that has been driven), the apps' own link, courier and deliverer, and this
+server. The Bluetooth in between is a socket that can be slow, stall and drop. Run it after any change to how the apps,
+CANary and the server work together; it finds what tests of one side can't. (The drives that never arrived with the
+0.11 apps were a vehicle profile of 146 KB meeting a limit of 64 KB, which no test of either side alone had shown.)
+
+```
+cmake -S ../CANary/host -B ../CANary/build-host -G Ninja && cmake --build ../CANary/build-host
+dotnet publish -c Release -o out
+export RIG_PROFILES=../CANary/profiles RIG_WEB=../CANary/firmware/web
+(cd apps/android && ./gradlew :app:compileDebugUnitTestKotlin)
+tools/link-rig/run.sh ../CANary/build-host/canary-sim out                  # the Android app's code
+apps/ios/tools/check-app.sh /tmp/ios-app                                   # the iPhone app, all but its screens
+RIG_APP=/tmp/ios-app tools/link-rig/run.sh ../CANary/build-host/canary-sim out
+```
+
+The scenarios: `clean`, `slow`, `drops` (every few seconds), `stalls`, `offline` (the phone has no internet at first),
+`restart` (CANary is killed halfway), `two-phones`, and `bluetooth` (switched off and on, iPhone only). Name one to run
+only that. Each ends with every drive on the server and CANary told so, or it fails.
+
+`apps/ios/tools/check-app.sh` needs a Swift toolchain ([swift.org](https://www.swift.org/install/)) and stands in for
+CoreBluetooth and the few other Apple frameworks the app uses outside its screens (`apps/ios/tools/stand-ins`). It
+also catches most compile errors before CI does; the screens themselves are only compiled there.
+
+**The apps' tests without an emulator or a Mac:** `apps/android/tools/plain-tests.sh` and `apps/ios/tools/plain-tests.sh`.
 
 ## Screenshots
 
@@ -72,6 +101,8 @@ If a release fails part-way, fix the cause and start the workflow by hand on `ma
 | Path | What |
 | --- | --- |
 | `Controllers/CanaryController.cs`, `Logic/CanaryLogic.cs`, `Logic/Canary/`, `Views/Canary/`, `wwwroot/js/canary.js`, `wwwroot/css/canary.css` | The CANary section. See [canary.md](canary.md). |
+| `Logic/Diagnostics/`, `Middleware/RequestTrace.cs`, `Controllers/DiagnosticsController.cs`, `Views/ServerAdmin/_Diagnostics.cshtml`, `wwwroot/js/debug.js` | Debug mode and reports. See [debug.md](debug.md). |
+| `apps/android/.../canary/`, `apps/ios/Glovebox/Sources/` (`LinkSession`, `CourierStore`, `Courier`, `Deliverer`, `Checkup`, `VinGuess`) | The phone as a courier for CANary; the same code twice, in Kotlin and Swift |
 | `wwwroot/css/glovebox.css`, `wwwroot/js/glovebox.js` | Glovebox's redesign on top of LubeLogger's pages |
 | `unraid/glovebox.xml`, `icon.png` | The Unraid template and its icon |
 | `templates/glovebox.xml`, `glovebox-icon.png` | The same two files at their old addresses, which installed Unraid templates still point at. Keep them identical; the smoke test checks. |

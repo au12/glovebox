@@ -2,6 +2,7 @@ package com.au12.glovebox.canary
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -17,6 +18,20 @@ class LinkCodecTest {
         assertTrue(pieces.all { it.size <= 10 })
         assertArrayEquals(byteArrayOf(0x80.toByte(), 'A'.code.toByte(), 0, 0, 0, payload.size.toByte(), 'G'.code.toByte(), 'E'.code.toByte(), 'T'.code.toByte(), '\n'.code.toByte()), pieces[0])
         assertEquals(5 + payload.size, pieces.sumOf { it.size - 1 })
+    }
+
+    @Test fun findsThePathOnTheServer() {
+        assertEquals("/api/canary/checkin?vehicleId=1", LinkCodec.pathOn("https://g.example/api/canary/checkin?vehicleId=1", "https://g.example"))
+        assertEquals("/api/canary/profile", LinkCodec.pathOn("https://G.example:443/cars/api/canary/profile", "https://g.example/cars/"))
+        assertEquals("/", LinkCodec.pathOn("https://g.example", "https://g.example/"))
+        assertNull(LinkCodec.pathOn("https://other.example/api/canary/checkin", "https://g.example"))
+    }
+
+    @Test fun everyPhoneHasANameOfItsOwn() {
+        assertEquals("Pixel 9 a0d", LinkCodec.phoneName("Pixel 9", "abcdefghijkmnopqrstuvwxyz2345678"))
+        assertNotEquals(LinkCodec.phoneName("iPhone", "one key"), LinkCodec.phoneName("iPhone", "another"))
+        assertTrue(LinkCodec.phoneName("moto g power 5G - 2024 Édition", "k").length <= 23) // what CANary has room for
+        assertTrue(LinkCodec.phoneName("", "k").startsWith("Phone "))
     }
 
     @Test fun putsPiecesBackTogether() {

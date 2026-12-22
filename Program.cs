@@ -36,6 +36,12 @@ if (!string.IsNullOrWhiteSpace(builder.Configuration["LUBELOGGER_LOCALE_OVERRIDE
     CultureInfo.DefaultThreadCurrentUICulture = overrideCulture;
 }
 
+//Glovebox: debug mode (off by default) and the newest warnings, for Admin > Help and diagnostics
+var debugMode = new CarCareTracker.Diagnostics.DebugMode(Path.Combine(builder.Environment.ContentRootPath, "data"));
+builder.Services.AddSingleton(debugMode);
+builder.Services.AddSingleton<CarCareTracker.Diagnostics.DebugReport>();
+builder.Logging.AddProvider(new CarCareTracker.Diagnostics.DebugLoggerProvider(debugMode));
+
 //Print Messages
 StaticHelper.InitMessage(builder.Configuration);
 //Check Migration
@@ -173,6 +179,8 @@ builder.Services.Configure<FormOptions>(options =>
 
 var app = builder.Build();
 
+//Glovebox: with debug mode on, a line for every request.
+app.UseMiddleware<CarCareTracker.Middleware.RequestTrace>();
 //configure the HTTP request pipeline.
 app.UseExceptionHandler("/Error");
 app.UseStatusCodePagesWithReExecute("/Error/{0}");
@@ -207,4 +215,5 @@ app.MapControllerRoute(
 //signalr
 app.MapHub<EventHubLogic>("/api/ws");
 
+app.Lifetime.ApplicationStopping.Register(debugMode.Dispose);
 app.Run();

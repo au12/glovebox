@@ -7,13 +7,16 @@ import WebKit
 struct CanaryPagesView: View {
     @EnvironmentObject private var link: CanaryLink
     @EnvironmentObject private var settings: AppSettings
-    @State private var code = ""
     @State private var said: String?
+    /// The pages have been up for this CANary: they stay through a drop.
+    @State private var opened = false
+    /// It has been gone long enough to say so.
+    @State private var away = false
 
     /// "Mark this moment": a marker in the drive CANary is recording, shown on the drive's charts in Glovebox.
     private func mark() {
         Task {
-            let r = await link.api(method: "POST", path: "/api/mark", query: nil, body: Data("{}".utf8))
+            let r = await link.api(method: "POST", path: "/api/mark", body: Data("{}".utf8))
             let error = (try? JSONSerialization.jsonObject(with: r.body) as? [String: Any])?["error"] as? String
             said = r.status == 200 ? "Moment marked" : (error ?? "Couldn't mark it")
             try? await Task.sleep(nanoseconds: 2_500_000_000)
@@ -23,31 +26,15 @@ struct CanaryPagesView: View {
 
     var body: some View {
         Group {
-            switch link.state {
-            case .ready:
-                Pages().ignoresSafeArea(edges: .bottom)
-            case let .refused(reason, _):
-                Form {
-                    Section {
-                        Text("\(reason). Enter the 6-digit code from CANary's page under Settings › Phone app. Glovebox fills it in by itself once CANary has checked in over Wi-Fi.")
-                        TextField("Pairing code", text: $code).keyboardType(.numberPad)
-                        Button("Pair") { link.retry(code: code) }.disabled(code.count != 6 || !code.allSatisfy(\.isNumber))
-                    }
+            // The pages stay up when the connection drops: whatever someone was reading, typing or installing goes on a
+            // moment later, once the phone has connected again.
+            if opened || link.state.isReady {
+                VStack(spacing: 0) {
+                    if away { Notice(text: awayText, symbol: "antenna.radiowaves.left.and.right.slash", tone: .soon).padding(.horizontal, 16).padding(.vertical, 8) }
+                    Pages().ignoresSafeArea(edges: .bottom)
                 }
-            case let .failed(why):
-                VStack(spacing: 12) {
-                    Text(why).multilineTextAlignment(.center).foregroundStyle(.secondary)
-                    Button("Try again") { link.retry(code: nil) }
-                }
-                .padding()
-            default:
-                VStack(spacing: 12) {
-                    ProgressView()
-                    Text(link.state == .pairing ? "Signing in to \(settings.canaryName ?? "CANary")…"
-                         : "Waiting for \(settings.canaryName ?? "CANary"). It connects by itself when the car is on.")
-                        .multilineTextAlignment(.center).foregroundStyle(.secondary)
-                }
-                .padding()
+            } else {
+                waiting
             }
         }
         .navigationTitle(settings.canaryName ?? "CANary")
@@ -62,7 +49,44 @@ struct CanaryPagesView: View {
         .overlay(alignment: .bottom) {
             if let said { Text(said).font(.footnote).padding(10).background(.regularMaterial, in: Capsule()).padding(.bottom, 24) }
         }
-        .onAppear { link.connectIfPaired() }
+        .onAppear { link.connectAll() }
+        .onChange(of: link.state, initial: true) { _, now in
+            if now.isReady { opened = true }
+            if case .refused = now { opened = false }
+        }
+        .onChange(of: settings.canaryPeripheral) { opened = link.state.isReady }
+        .task(id: link.state.isReady) {
+            away = false
+            if link.state.isReady { return }
+            try? await Task.sleep(nanoseconds: 2_500_000_000) // a short drop isn't worth a word
+            if !Task.isCancelled { away = true }
+        }
+    }
+
+    private var awayText: String {
+        if case let .failed(why, true) = link.state { return why }
+        return "Connecting to CANary again. It's out of range, or asleep with the car off."
+    }
+
+    @ViewBuilder private var waiting: some View {
+        switch link.state {
+        case .refused:
+            Form { CodeSection() }
+        case let .failed(why, _):
+            VStack(spacing: 12) {
+                Text(why).multilineTextAlignment(.center).foregroundStyle(GB.text2)
+                Button("Try again") { link.retry(code: nil) }
+            }
+            .padding()
+        default:
+            VStack(spacing: 12) {
+                ProgressView()
+                Text(link.state == .pairing ? "Signing in to \(settings.canaryName ?? "CANary")…"
+                     : "Waiting for \(settings.canaryName ?? "CANary"). It connects by itself when the car is on, or while CANary is still awake after a drive.")
+                    .multilineTextAlignment(.center).foregroundStyle(GB.text2)
+            }
+            .padding()
+        }
     }
 
     private struct Pages: UIViewRepresentable {
@@ -97,14 +121,34 @@ final class Bridge: NSObject, WKURLSchemeHandler, WKScriptMessageHandlerWithRepl
         const m = (init.method || 'GET').toUpperCase();
         const url = typeof input === 'string' ? input : input.url;
         if (m === 'GET' || !/^(\\/|canary-app:\\/\\/device\\/)api\\//.test(url)) return f(input, init);
-        return window.webkit.messageHandlers.canary.postMessage({ method: m, url: url, body: typeof init.body === 'string' ? init.body : null })
-          .then(r => new Response(r.body, { status: r.status, headers: { 'Content-Type': 'application/json' } }));
+        return new Promise((ok, no) => {
+          const s = init.signal, stop = () => no(new DOMException('Aborted', 'AbortError'));
+          if (s) { if (s.aborted) return stop(); s.addEventListener('abort', stop); }
+          window.webkit.messageHandlers.canary.postMessage({ method: m, url: url, body: typeof init.body === 'string' ? init.body : null }).then(r => {
+            if (s) s.removeEventListener('abort', stop);
+            ok(new Response(r.body, { status: r.status, headers: { 'Content-Type': 'application/json' } }));
+          }, no);
+        });
       };
     })();
     """
 
     private static var webRoot: URL? { Bundle.main.url(forResource: "web", withExtension: nil) }
-    private var stopped = Set<ObjectIdentifier>()
+    /// The page's requests being answered. Kept here so that a new one can't take the place in memory of one that was
+    /// stopped and be mistaken for it.
+    private var live: [ObjectIdentifier: WKURLSchemeTask] = [:]
+
+    /// A request made during a short drop waits for the connection to come back.
+    @MainActor private static func ask(_ method: String, _ path: String, _ query: String?, _ body: Data?) async -> LinkCodec.ApiReply {
+        _ = await CanaryLink.shared.ready(within: 8)
+        return await CanaryLink.shared.api(method: method, path: path, query: query, body: body)
+    }
+
+    /// iOS ends the page's process to save memory, most often while the app is in the background: without this it stays blank.
+    func webViewWebContentProcessDidTerminate(_ w: WKWebView) {
+        Trace.log("app", "iOS ended CANary's page; loading it again")
+        w.reload()
+    }
 
     func webView(_ w: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         decisionHandler(action.request.url?.scheme == Self.scheme ? .allow : .cancel)
@@ -112,11 +156,12 @@ final class Bridge: NSObject, WKURLSchemeHandler, WKScriptMessageHandlerWithRepl
 
     func webView(_ w: WKWebView, start task: WKURLSchemeTask) {
         guard let url = task.request.url else { return }
+        live[ObjectIdentifier(task)] = task
         let path = url.path.isEmpty || url.path == "/" ? "/index.html" : url.path
         if path.hasPrefix("/api/") {
             Task { @MainActor in
-                let r = await CanaryLink.shared.api(method: task.request.httpMethod ?? "GET", path: path, query: url.query, body: task.request.httpBody)
-                self.finish(task, url: url, status: r.status, type: r.contentType.isEmpty ? "application/json" : r.contentType, data: r.body)
+                let r = await Self.ask(task.request.httpMethod ?? "GET", path, url.query, task.request.httpBody)
+                self.finish(task, url: url, status: r.status, type: r.contentType.isEmpty ? "application/json" : r.contentType, data: r.body, total: r.total)
             }
             return
         }
@@ -137,12 +182,14 @@ final class Bridge: NSObject, WKURLSchemeHandler, WKScriptMessageHandlerWithRepl
         finish(task, url: url, status: 200, type: type, data: data)
     }
 
-    func webView(_ w: WKWebView, stop task: WKURLSchemeTask) { stopped.insert(ObjectIdentifier(task)) }
+    func webView(_ w: WKWebView, stop task: WKURLSchemeTask) { live[ObjectIdentifier(task)] = nil }
 
-    private func finish(_ task: WKURLSchemeTask, url: URL, status: Int, type: String, data: Data) {
-        guard !stopped.contains(ObjectIdentifier(task)) else { return }
-        let resp = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1",
-                                   headerFields: ["Content-Type": type, "Cache-Control": "no-store"])!
+    /// `total`: a part of a big answer says how big the whole is, for the page's progress.
+    private func finish(_ task: WKURLSchemeTask, url: URL, status: Int, type: String, data: Data, total: Int? = nil) {
+        guard live.removeValue(forKey: ObjectIdentifier(task)) != nil else { return }
+        var headers = ["Content-Type": type, "Cache-Control": "no-store"]
+        if let total { headers["X-Canary-Total"] = "\(total)" }
+        let resp = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
         task.didReceive(resp)
         task.didReceive(data)
         task.didFinish()
@@ -158,7 +205,7 @@ final class Bridge: NSObject, WKURLSchemeHandler, WKScriptMessageHandlerWithRepl
             return (["status": 400, "body": "{}"], nil)
         }
         let body = (m["body"] as? String).map { Data($0.utf8) }
-        let r = await CanaryLink.shared.api(method: method, path: url.path, query: url.query, body: body)
+        let r = await Self.ask(method, url.path, url.query, body)
         let text = String(decoding: r.body, as: UTF8.self)
         if url.path == "/api/codes/clear" && r.status == 200 { await Self.noteCleared(text) }
         return (["status": r.status, "body": text], nil)
@@ -173,6 +220,7 @@ final class Bridge: NSObject, WKURLSchemeHandler, WKScriptMessageHandlerWithRepl
         let text = "Cleared from the Glovebox app with CANary on \(when)" +
             (codes.isEmpty ? ". No stored codes were listed at the time." : ": \(codes.joined(separator: ", ")).") +
             " Permanent codes stay until the car has re-tested itself."
+        EventLog.log("CANary: trouble codes cleared\(codes.isEmpty ? "" : " (\(codes.joined(separator: " ")))")")
         AppModel.shared.queue("note", vehicleId: vehicle, body: ["description": "Trouble codes cleared", "noteText": text, "tags": ["canary"], "pinned": false])
         Task { await AppModel.shared.sync() }
     }

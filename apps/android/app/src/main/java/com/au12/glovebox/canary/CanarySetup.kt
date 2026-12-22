@@ -14,14 +14,12 @@ import org.json.JSONObject
 import java.util.TimeZone
 
 /**
- * The Glovebox half of setting up a CANary device from the phone, once the Bluetooth link is signed in:
- * the phone gives CANary what it needs to send this car's check-ins and drives to Glovebox (this phone's
- * server address, the car, and a key Glovebox makes for it), sets its clock, asks it to check in, and
- * then waits until Glovebox says it heard from it. Nothing is typed into CANary's own page.
+ * CANary sending to Glovebox by itself: over its own Wi-Fi, and, before 0.8, through the phone. The phone gives it
+ * what it needs for that (this phone's server address, the car, and a key Glovebox makes for it), so nothing is typed
+ * into CANary's own page. From 0.8 the phone collects and delivers the drives without any of it ([Courier],
+ * [Carrier]), so this is only done once a Wi-Fi network is added.
  *
- * It also answers "is it working?" afterwards, from both ends: what CANary says about its last upload
- * ([deviceSync], over Bluetooth) and what Glovebox says about its last check-in ([serverView]).
- * The same steps as the iPhone app's `CanarySetup.swift`.
+ * The same as the iPhone app's `CanarySetup.swift`.
  */
 object CanarySetup {
 
@@ -158,11 +156,27 @@ object CanarySetup {
         return null
     }
 
-    /** Whether [u] already sends this phone's car to this phone's Glovebox. */
-    fun isOurs(context: Context, u: Uploads): Boolean {
+    /**
+     * Makes sure a CANary with Wi-Fi of its own knows where to send [vehicleId]'s drives. Quietly: the phone brings
+     * them either way. Null when it is set up (or has no Wi-Fi to use it with), else why not.
+     */
+    suspend fun ownWay(context: Context, vehicleId: Int): String? {
+        if (vehicleId <= 0) return null
+        if (wifiNetworks().isNullOrEmpty()) return null
+        val u = uploads() ?: return null
+        if (isOurs(context, u, vehicleId)) return null
+        return when (val r = connect(context, vehicleId)) {
+            is Result.Sent -> null
+            is Result.Off -> r.message
+            is Result.Failed -> r.message
+        }
+    }
+
+    /** Whether [u] already sends [vehicleId]'s drives to this phone's Glovebox. */
+    fun isOurs(context: Context, u: Uploads, vehicleId: Int): Boolean {
         val s = Settings.get(context).current
         val auth = Garage.get(context).current.serverAuth
-        return u.url.isNotBlank() && LinkCodec.sameServer(u.url, s.baseUrl) && s.vehicleId > 0 && u.vehicleId == s.vehicleId && (u.keySet || !auth)
+        return u.url.isNotBlank() && LinkCodec.sameServer(u.url, s.baseUrl) && vehicleId > 0 && u.vehicleId == vehicleId && (u.keySet || !auth)
     }
 
     /** Switches CANary on for the server (the owner account only). Null when it worked, else why not. */
@@ -183,12 +197,12 @@ object CanarySetup {
         }
     }
 
-    /** Gives CANary this server's address, this phone's car and a key of its own, then asks it to check in. */
-    suspend fun connect(context: Context): Result = withContext(Dispatchers.IO) {
+    /** Gives CANary this server's address, the car and a key of its own, then asks it to check in. */
+    suspend fun connect(context: Context, vehicleId: Int = Settings.get(context).current.vehicleId): Result = withContext(Dispatchers.IO) {
         val s = Settings.get(context).current
-        if (s.vehicleId <= 0) return@withContext Result.Failed("Choose this phone's car first.")
+        if (vehicleId <= 0) return@withContext Result.Failed("Choose the car first.")
         val setup = try {
-            JSONObject(GloveboxClient(s).canarySetup(s.vehicleId))
+            JSONObject(GloveboxClient(s).canarySetup(vehicleId))
         } catch (e: GloveboxClient.HttpError) {
             val body = runCatching { JSONObject(e.body) }.getOrNull()
             return@withContext when {
@@ -204,7 +218,7 @@ object CanarySetup {
         } catch (e: Exception) {
             return@withContext Result.Failed("Glovebox didn't answer: ${e.message ?: e.javaClass.simpleName}. Is the phone online?")
         }
-        val gb = JSONObject().put("url", s.baseUrl.trimEnd('/')).put("vehicle_id", s.vehicleId).put("upload_logs", true)
+        val gb = JSONObject().put("url", GloveboxClient.normalise(s.baseUrl)).put("vehicle_id", vehicleId)
         setup.optString("odometerUnit").takeIf { it == "km" || it == "mi" }?.let { gb.put("odometer_unit", it) }
         if (!setup.isNull("apiKey")) setup.optString("apiKey").takeIf { it.isNotBlank() }?.let { gb.put("api_key", it) }
         val r = CanaryLinkService.api("POST", "/api/config", null, JSONObject().put("glovebox", gb).toString())
@@ -214,7 +228,7 @@ object CanarySetup {
         CanaryLinkService.api("POST", "/api/time", null,
             JSONObject().put("unix", now / 1000).put("tz_offset_min", TimeZone.getDefault().getOffset(now) / 60_000).toString())
         CanaryLinkService.api("POST", "/api/sync", null, "{}")
-        EventLog.log("CANary set up to send ${s.vehicleName.ifBlank { "the car" }} to Glovebox")
+        EventLog.log("CANary can send to Glovebox by itself now")
         /* an older server sends no clock: then any check-in from a minute ago on counts */
         Result.Sent(setup.optLong("serverTime").takeIf { it > 0 }?.minus(5) ?: (now / 1000 - 60))
     }
@@ -223,13 +237,13 @@ object CanarySetup {
      * Waits until Glovebox hears from CANary after [since] (server clock), up to [seconds]. [progress] gets a
      * line to show meanwhile. On a server older than 0.8 there's no way to ask, so CANary's own word counts.
      */
-    suspend fun verify(context: Context, since: Long, seconds: Int = 60, progress: (String) -> Unit = {}): Verified {
+    suspend fun verify(context: Context, vehicleId: Int, since: Long, seconds: Int = 60, progress: (String) -> Unit = {}): Verified {
         val deadline = System.currentTimeMillis() + seconds * 1000L
         var why: String? = null
         var oldServer = false
         var sawBusy = false
         while (System.currentTimeMillis() < deadline) {
-            val server = serverView(context)
+            val server = serverView(context, vehicleId)
             if (server == null) oldServer = true
             if (server != null && server.seenAt >= since) return Verified.Heard
             val device = deviceSync()
@@ -257,11 +271,11 @@ object CanarySetup {
         return when {
             e.isBlank() -> ""
             e.startsWith("server not reachable") -> "CANary couldn't reach Glovebox. Check that this phone is online, or that Glovebox is reachable from CANary's Wi-Fi."
-            e.startsWith("API key rejected") || e.contains("API key was not accepted") -> "Glovebox turned CANary's key down. Tap Fix it to give it a new one."
-            e.contains("needs an API key") -> "Glovebox asks for a key and CANary has none. Tap Fix it to give it one."
-            e.contains("moved to https") -> "Glovebox's address needs https://. Set it under Admin > Server on the web, then tap Fix it."
-            e.contains("redirects elsewhere") -> "CANary's Glovebox address sends it somewhere else. Check the server address under Admin > Server, then tap Fix it."
-            e.startsWith("not found") -> "Glovebox didn't recognise CANary's car or address. Tap Fix it."
+            e.startsWith("API key rejected") || e.contains("API key was not accepted") -> "Glovebox turned CANary's key down. Setting it up again gives it a new one."
+            e.contains("needs an API key") -> "Glovebox asks for a key and CANary has none. Setting it up again gives it one."
+            e.contains("moved to https") -> "Glovebox's address needs https://. Set it under Admin > Server on the web, then set CANary up again."
+            e.contains("redirects elsewhere") -> "CANary's Glovebox address sends it somewhere else. Check the server address under Admin > Server, then set CANary up again."
+            e.startsWith("not found") -> "Glovebox didn't recognise CANary's car or address. Set CANary up again."
             e.startsWith("sync did not complete") || e.startsWith("unexpected reply") -> "The last upload didn't finish. CANary tries again by itself."
             else -> "CANary says: $e"
         }

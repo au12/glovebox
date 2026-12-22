@@ -73,8 +73,8 @@ fun Section(
 }
 
 @Composable
-fun StatusDot(tone: Tone, size: Int = 9) {
-    Box(Modifier.size(size.dp).background(toneColor(tone), CircleShape))
+fun StatusDot(tone: Tone, size: Int = 9, modifier: Modifier = Modifier) {
+    Box(modifier.size(size.dp).background(toneColor(tone), CircleShape))
 }
 
 /** Pill with a coloured dot, e.g. "● Driving · +12 km". */

@@ -5,12 +5,15 @@ import Security
 enum Keychain {
     private static let service = "com.au12.glovebox"
 
-    static func get(_ key: String) -> String? {
+    static func get(_ key: String) -> String? { read(key).value }
+
+    /// `missing`: there is no such item, as opposed to one that can't be read right now (before the first unlock).
+    static func read(_ key: String) -> (value: String?, missing: Bool) {
         let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                 kSecAttrAccount as String: key, kSecReturnData as String: true]
         var out: AnyObject?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
-        return String(data: d, encoding: .utf8)
+        let status = SecItemCopyMatching(q as CFDictionary, &out)
+        return ((out as? Data).flatMap { String(data: $0, encoding: .utf8) }, status == errSecItemNotFound)
     }
 
     static func set(_ key: String, _ value: String?) {
@@ -25,6 +28,14 @@ enum Keychain {
     }
 }
 
+/// A CANary (WiCAN Pro) this phone is paired with: iOS's identifier for it, its name, and its own id, known once
+/// the two have connected.
+struct PairedCanary: Codable, Equatable, Identifiable {
+    let id: String
+    var name: String
+    var device = ""
+}
+
 /// Settings, published for the screens.
 final class AppSettings: ObservableObject {
     static let shared = AppSettings()
@@ -36,10 +47,15 @@ final class AppSettings: ObservableObject {
     /// The car this phone is in: CANary's pairing code and quick add default to it.
     @Published var vehicleId: Int { didSet { d.set(vehicleId, forKey: "vehicleId") } }
     @Published var offlineDocs: Bool { didSet { d.set(offlineDocs, forKey: "offlineDocs") } }
-    /// The car's CANary device, by the identifier iOS gives the Bluetooth peripheral.
-    @Published var canaryPeripheral: String? { didSet { d.set(canaryPeripheral, forKey: "canaryPeripheral") } }
-    @Published var canaryName: String? { didSet { d.set(canaryName, forKey: "canaryName") } }
+    /// The CANarys this phone is paired with, one for each car that has one.
+    @Published private(set) var canaries: [PairedCanary] { didSet { d.set(try? JSONEncoder().encode(canaries), forKey: "canaries") } }
+    /// The one the screens show, by the identifier iOS gives the Bluetooth peripheral.
+    @Published private(set) var canaryPeripheral: String? { didSet { d.set(canaryPeripheral, forKey: "canaryPeripheral") } }
+    /// Debug mode is on until then (seconds since 1970); 0 when it is off.
+    @Published var debugUntil: Double { didSet { d.set(debugUntil, forKey: "debugUntil") } }
 
+    var canary: PairedCanary? { canaries.first { $0.id == canaryPeripheral } }
+    var canaryName: String? { canary?.name }
     var signedIn: Bool { !server.isEmpty && !token.isEmpty }
 
     private init() {
@@ -48,17 +64,47 @@ final class AppSettings: ObservableObject {
         accountName = d.string(forKey: "accountName") ?? ""
         vehicleId = d.integer(forKey: "vehicleId")
         offlineDocs = d.object(forKey: "offlineDocs") as? Bool ?? true
-        canaryPeripheral = d.string(forKey: "canaryPeripheral")
-        canaryName = d.string(forKey: "canaryName")
+        debugUntil = d.double(forKey: "debugUntil")
+        let shown = d.string(forKey: "canaryPeripheral")
+        var list = d.data(forKey: "canaries").flatMap { try? JSONDecoder().decode([PairedCanary].self, from: $0) } ?? []
+        // Glovebox before 0.12 knew one
+        if list.isEmpty, let shown { list = [PairedCanary(id: shown, name: d.string(forKey: "canaryName") ?? "CANary")] }
+        canaries = list
+        canaryPeripheral = list.contains { $0.id == shown } ? shown : list.first?.id
     }
+
+    /// Paired, or connected: a new one becomes the one the screens show.
+    func sawCanary(id: String, name: String, device: String) {
+        if let i = canaries.firstIndex(where: { $0.id == id }) {
+            var c = canaries[i]
+            if !name.isEmpty { c.name = name }
+            if !device.isEmpty { c.device = device }
+            if c != canaries[i] { canaries[i] = c }
+        } else {
+            canaries.append(PairedCanary(id: id, name: name.isEmpty ? "CANary" : name, device: device))
+            canaryPeripheral = id
+        }
+    }
+
+    func dropCanary(_ id: String) {
+        canaries.removeAll { $0.id == id }
+        if canaryPeripheral == id { canaryPeripheral = canaries.first?.id }
+    }
+
+    func showCanary(_ id: String) { if canaries.contains(where: { $0.id == id }) { canaryPeripheral = id } }
+
+    /// The token, if it couldn't be read when the app started (before the first unlock after a restart).
+    func readAgain() { if token.isEmpty, let t = Keychain.get("token"), !t.isEmpty { token = t } }
 
     /// This phone's key for CANary devices, made once; the device keeps it after the first pairing.
     func canaryKey() -> String {
-        if let k = Keychain.get("canaryKey"), k.count >= 16 { return k }
+        let kept = Keychain.read("canaryKey")
+        if let k = kept.value, k.count >= 16 { return k }
         let chars = Array("ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789")
         var rng = SystemRandomNumberGenerator()
         let key = String((0..<32).map { _ in chars[Int(rng.next(upperBound: UInt64(chars.count)))] })
-        Keychain.set("canaryKey", key)
+        // one that only can't be read yet stays: CANary knows this phone by it
+        if kept.missing || kept.value != nil { Keychain.set("canaryKey", key) }
         return key
     }
 }
@@ -86,6 +132,22 @@ enum Files {
         return u
     }
     static var photos: URL { dir("photos") }
+    /// Drives on their way from CANary to the server. They are on CANary too until they have arrived, so they need no backup.
+    static var courier: URL { unsaved(dir("courier")) }
+    /// Debug mode's records and what is known about a crash.
+    static var debug: URL { unsaved(dir("debug")) }
+    static var activity: URL { root.appendingPathComponent("activity.log") }
+    private static func unsaved(_ u: URL) -> URL {
+        var x = u, v = URLResourceValues()
+        v.isExcludedFromBackup = true
+        try? x.setResourceValues(v)
+        return x
+    }
+    /// Room left on the phone.
+    static func freeBytes() -> Int {
+        let v = try? root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        return Int(clamping: v?.volumeAvailableCapacityForImportantUsage ?? Int64.max)
+    }
     static var recordsDir: URL { dir("records") }
     /// Photos and files picked for a record, until the record has gone to the server.
     static var outboxFiles: URL { dir("outbox-files") }

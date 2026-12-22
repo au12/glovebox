@@ -2,362 +2,259 @@ package com.au12.glovebox.canary
 
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothDevice
-import android.bluetooth.BluetoothGatt
-import android.bluetooth.BluetoothGattCallback
-import android.bluetooth.BluetoothGattCharacteristic
-import android.bluetooth.BluetoothGattDescriptor
-import android.bluetooth.BluetoothProfile
-import android.bluetooth.BluetoothStatusCodes
 import android.content.Context
-import android.os.Build
+import android.os.PowerManager
+import com.au12.glovebox.BuildConfig
+import com.au12.glovebox.api.GloveboxClient
 import com.au12.glovebox.data.EventLog
 import com.au12.glovebox.data.Garage
 import com.au12.glovebox.data.Settings
-import kotlinx.coroutines.CompletableDeferred
+import com.au12.glovebox.debug.DeviceTrace
+import com.au12.glovebox.debug.Trace
+import com.au12.glovebox.service.CarBtState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withTimeoutOrNull
-import java.io.IOException
-import java.net.HttpURLConnection
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.net.URL
-import java.util.UUID
 
-/** Where the Bluetooth link to the car's CANary device stands, for the screens. */
+/** Where the Bluetooth link to a car's CANary stands, for the screens. */
 sealed class LinkState {
     data object Off : LinkState()
+    /** Looking for it, or waiting for it to come into range. */
     data object Connecting : LinkState()
     data object Pairing : LinkState()
-    /** Signed in: the device's pages work, and its uploads can go through the phone. */
-    data class Ready(val deviceId: String, val name: String) : LinkState()
+    /** Signed in: the device's pages work and drives are on their way. [collects]: CANary 0.8, whose drives the phone collects. */
+    data class Ready(val deviceId: String, val name: String, val firmware: String = "", val collects: Boolean = false) : LinkState()
     /** The device turned the phone away; [needCode] when a pairing code would help. */
     data class Refused(val reason: String, val needCode: Boolean) : LinkState()
-    data class Failed(val reason: String) : LinkState()
+    /** Something only the person can put right, or a try that failed: [reason] says it in plain words. */
+    data class Failed(val reason: String, val stuck: Boolean = false) : LinkState()
 }
 
 /**
- * One Bluetooth LE connection to a CANary device (au12/CANary `docs/phone-link.md`). Carries the
- * device's API (its pages in the app) and, the other way, the device's own uploads to Glovebox when
- * it has no Wi-Fi: the phone makes those requests for it, only to the Glovebox server this phone is
- * signed in to.
+ * The link to one CANary device: a Bluetooth connection ([BleConnection]), the conversation on it ([LinkSession])
+ * and the courier that copies its drives ([Courier]). With a CANary from before 0.8 the phone makes the device's
+ * own uploads for it instead, only to the Glovebox server this phone is signed in to.
  *
- * Like the odometer dongle's link, it is kept light next to Android Auto: one connection, the
- * lowest-duty connection interval except while something is being moved, and only while in the car.
+ * Next to Android Auto it is kept light: the radios talk often only while a drive is being copied.
  */
 @SuppressLint("MissingPermission")
 class CanaryLink(private val context: Context, private val device: BluetoothDevice) {
 
-    companion object {
-        val SERVICE: UUID = UUID.fromString("6e1c0001-a0b2-4d4e-9c1f-ca0a1e000000")
-        val RX: UUID = UUID.fromString("6e1c0002-a0b2-4d4e-9c1f-ca0a1e000000")
-        val TX: UUID = UUID.fromString("6e1c0003-a0b2-4d4e-9c1f-ca0a1e000000")
-        private val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
-        private const val WANT_MTU = 247
-    }
-
     private val _state = MutableStateFlow<LinkState>(LinkState.Off)
     val state: StateFlow<LinkState> = _state.asStateFlow()
+    private val _collecting = MutableStateFlow<Collecting?>(null)
+    /** What the courier is doing; null while it isn't connected, or for a CANary from before 0.8. */
+    val collecting: StateFlow<Collecting?> = _collecting.asStateFlow()
 
-    /** When the device last sent something to Glovebox through the phone (ms), so the service can wait for it. */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile private var connection: BleConnection? = null
+    @Volatile private var session: LinkSession? = null
+    @Volatile private var courier: Courier? = null
+    private var jobs: Job? = null
+    @Volatile private var busyUntil = 0L
+    private val awake = context.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "glovebox:canary").apply { setReferenceCounted(false) }
+
+    /** Why the last connection ended: "asleep" when CANary said goodbye, otherwise the radio's reason in words. */
+    @Volatile var ended: String = ""
+        private set
+    @Volatile var slept = false
+        private set
+    /** When an older CANary last sent something through the phone (ms). */
     @Volatile var lastRelayAt = 0L
         private set
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    @Volatile private var gatt: BluetoothGatt? = null
-    private var rx: BluetoothGattCharacteristic? = null
-    private var mtu = 23
-    private val incoming = Channel<ByteArray>(Channel.UNLIMITED)
-    private val assembler = LinkCodec.Assembler()
-
-    private var setup: CompletableDeferred<Boolean>? = null
-    private var pendingWrite: CompletableDeferred<Int>? = null
-    private var pendingCccd: CompletableDeferred<Int>? = null
-    private var pendingPair: CompletableDeferred<LinkCodec.PairReply>? = null
-    private var pendingApi: CompletableDeferred<LinkCodec.ApiReply>? = null
-    private val writeLock = Mutex()
-    private val apiLock = Mutex()
-    private var busyUntil = 0L
-    private var reader: kotlinx.coroutines.Job? = null
-
-    private val callback = object : BluetoothGattCallback() {
-        override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
-            if (g !== gatt) {
-                if (newState == BluetoothProfile.STATE_DISCONNECTED) runCatching { g.close() }
-                return
-            }
-            if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
-                if (!g.requestMtu(WANT_MTU)) g.discoverServices()
-            } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                if (_state.value is LinkState.Ready) EventLog.log("CANary link: disconnected (status $status)")
-                gone(if (_state.value is LinkState.Refused) _state.value else LinkState.Off)
-                runCatching { g.close() }
-            }
-        }
-
-        override fun onMtuChanged(g: BluetoothGatt, value: Int, status: Int) {
-            if (g !== gatt) return
-            if (status == BluetoothGatt.GATT_SUCCESS) mtu = value
-            g.discoverServices()
-        }
-
-        override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
-            if (g !== gatt) return
-            val svc = g.getService(SERVICE)
-            val r = svc?.getCharacteristic(RX)
-            val t = svc?.getCharacteristic(TX)
-            if (status != BluetoothGatt.GATT_SUCCESS || r == null || t == null) {
-                EventLog.log("CANary link: no CANary service on ${device.address} (is its firmware 0.3.0 or later?)")
-                setup?.complete(false)
-                return
-            }
-            rx = r
-            g.setCharacteristicNotification(t, true)
-            scope.launch { enableNotifications(g, t) }
-        }
-
-        override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) {
-            if (d.uuid == CCCD) pendingCccd?.complete(status)
-        }
-
-        override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
-            pendingWrite?.complete(status)
-        }
-
-        override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray) {
-            if (c.uuid == TX) incoming.trySend(value.copyOf())
-        }
-
-        @Deprecated("Pre-API 33 path")
-        @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
-        override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic) {
-            if (c.uuid == TX) c.value?.let { incoming.trySend(it.copyOf()) }
-        }
-    }
-
     /**
-     * Turns on notifications. The device only allows it over an encrypted link, so the first time
-     * Android bonds with it (a system prompt may ask to pair "CANary-xxxx") and the write is retried.
+     * Connects and signs in with this phone's key; with [code] (from Glovebox, or typed in) when the device doesn't
+     * know the phone yet. Returns when it is ready or has failed. [waitForIt]: connect whenever it comes into range.
      */
-    private suspend fun enableNotifications(g: BluetoothGatt, t: BluetoothGattCharacteristic) {
-        val cccd = t.getDescriptor(CCCD)
-        if (cccd == null) { setup?.complete(false); return }
-        repeat(3) { attempt ->
-            val done = CompletableDeferred<Int>()
-            pendingCccd = done
-            val started = if (Build.VERSION.SDK_INT >= 33) {
-                g.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) == BluetoothStatusCodes.SUCCESS
-            } else {
-                @Suppress("DEPRECATION") run { cccd.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE; g.writeDescriptor(cccd) }
-            }
-            val status = if (started) withTimeoutOrNull(10_000) { done.await() } ?: -1 else -1
-            if (status == BluetoothGatt.GATT_SUCCESS) {
-                g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_LOW_POWER)
-                setup?.complete(true)
-                return
-            }
-            if (status == BluetoothGatt.GATT_INSUFFICIENT_AUTHENTICATION || status == BluetoothGatt.GATT_INSUFFICIENT_ENCRYPTION || status == 137) {
-                if (attempt == 0) EventLog.log("CANary link: bonding with ${device.address}")
-                if (device.bondState == BluetoothDevice.BOND_NONE) device.createBond()
-                val until = System.currentTimeMillis() + 30_000
-                while (device.bondState != BluetoothDevice.BOND_BONDED && System.currentTimeMillis() < until) delay(250)
-            } else {
-                delay(500)
-            }
-        }
-        EventLog.log("CANary link: notifications could not be turned on")
-        setup?.complete(false)
-    }
-
-    /**
-     * Connects, then signs in with this phone's key, or pairs with [code] (from Glovebox, or typed
-     * in) when the device doesn't know the phone yet. Returns when it is ready or has failed.
-     */
-    suspend fun open(code: String?): LinkState {
+    suspend fun open(code: String?, waitForIt: Boolean, timeoutMs: Long): LinkState {
         close()
+        slept = false
+        ended = ""
         _state.value = LinkState.Connecting
-        val ready = CompletableDeferred<Boolean>()
-        setup = ready
-        assembler.reset()
-        while (incoming.tryReceive().isSuccess) { /* leftovers from the last connection */ }
-        gatt = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
-        if (withTimeoutOrNull(45_000) { ready.await() } != true) {
-            close()
-            return LinkState.Failed("CANary didn't answer over Bluetooth. Is the car's ignition on?").also { _state.value = it }
+        var talk: LinkSession? = null
+        val c = BleConnection(context, device, onPiece = { talk?.feed(it) }, onGone = { status -> lost(BleConnection.words(status)) })
+        connection = c
+        val jobs = SupervisorJob(scope.coroutineContext[Job])
+        this.jobs = jobs
+        val within = CoroutineScope(jobs + Dispatchers.IO)
+        val s = LinkSession(c, within, Host())
+        talk = s
+        session = s
+        when (val o = c.open(waitForIt, timeoutMs)) {
+            BleConnection.Opened.Ready -> Unit
+            is BleConnection.Opened.Failed -> return end(LinkState.Failed("CANary isn't in range, or it's asleep"), BleConnection.words(o.status))
+            BleConnection.Opened.NotACanary -> return end(LinkState.Failed("This CANary's firmware is too old for the phone. Update it on its own page to 0.8 or later.", stuck = true), "no phone link")
+            BleConnection.Opened.PairingRefused -> return end(LinkState.Failed("Android's request to pair wasn't accepted. Try again and tap Pair when it asks.", stuck = true), "pairing turned down")
+            BleConnection.Opened.PairingStuck -> return end(LinkState.Failed("This phone remembers an old pairing that CANary has forgotten. In Android's Bluetooth settings, forget ${nameOf()}, then try again.", stuck = true), "stale pairing")
         }
-        reader = scope.launch { readLoop() }
         _state.value = LinkState.Pairing
-        val key = Settings.get(context).canaryKey()
-        var reply = ask(LinkCodec.signIn(key))
-        if (reply?.ok != true && code != null) reply = ask(LinkCodec.pairWithCode(code, key))
-        // No code at all: a CANary that has never had a phone takes the first one without it, for a while after it starts.
-        if (reply?.ok != true && code == null && reply != null) reply = ask(LinkCodec.pairSetup(key))
-        val result = when {
-            reply == null -> LinkState.Failed("CANary didn't answer the sign-in")
-            reply.ok -> LinkState.Ready(reply.deviceId, reply.name)
-            else -> LinkState.Refused(reply.reason.replaceFirstChar { it.uppercase() }, needCode = code == null || reply.reason.contains("code"))
+        val result = when (val r = s.signIn(Settings.get(context).canaryKey(), code, JSONObject().put("phone", Settings.get(context).phoneName).put("app", BuildConfig.VERSION_NAME).put("os", "android").put("courier", true))) {
+            SignIn.NoAnswer -> LinkState.Failed("CANary didn't answer")
+            is SignIn.Refused -> LinkState.Refused(friendly(r.reason), needCode = true)
+            is SignIn.Ok -> LinkState.Ready(r.deviceId, r.name, r.hello?.firmware.orEmpty(), r.hello != null)
         }
-        if (result is LinkState.Ready) EventLog.log("CANary link: signed in to ${result.name.ifBlank { result.deviceId }}")
-        else EventLog.log("CANary link: ${(result as? LinkState.Refused)?.reason ?: (result as LinkState.Failed).reason}")
+        if (result !is LinkState.Ready) return end(result, "sign-in")
+        c.sendAgainWhenFull = result.collects
+        EventLog.log("CANary: connected to ${result.name.ifBlank { result.deviceId }}")
         _state.value = result
-        if (result !is LinkState.Ready) close(keep = result)
+        start(within, result, s)
         return result
     }
 
-    private suspend fun ask(payload: ByteArray): LinkCodec.PairReply? {
-        val wait = CompletableDeferred<LinkCodec.PairReply>()
-        pendingPair = wait
-        if (!send('P', payload)) return null
-        return withTimeoutOrNull(10_000) { wait.await() }
+    private fun nameOf() = Settings.get(context).current.canaries.firstOrNull { it.mac == device.address }?.name ?: "CANary"
+
+    private fun start(within: CoroutineScope, r: LinkState.Ready, s: LinkSession) {
+        Settings.get(context).sawCanary(device.address, r.name, r.deviceId)
+        val store = Carrier.store(context)
+        store.named(r.deviceId, r.name)
+        within.launch { Carrier.settle(context, r.deviceId) }
+        if (r.collects) {
+            val c = Courier(store, s, Settings.get(context).phoneName, room = { context.filesDir.usableSpace }, arrived = {
+                Carrier.arrived(context)
+                if ((store.get(r.deviceId)?.vehicleId ?: 0) <= 0) within.launch { Carrier.settle(context, r.deviceId) }
+            })
+            courier = c
+            within.launch { c.state.collect { _collecting.value = it; if (it.drive.isNotEmpty() && it.have < it.size) busy() } }
+            within.launch { c.run() }
+            // what Glovebox got meanwhile (from here or another way), so CANary can let go of it
+            within.launch { Carrier.delivered.collect { c.poke() } }
+        }
+        within.launch { DeviceTrace.follow(context, s, r.collects) }
+        within.launch {
+            while (isActive) {
+                delay(10_000)
+                if (Trace.on) connection?.strength()?.let { dbm -> Trace.log("ble") { "signal=$dbm dBm in=${s.received} out=${s.sent}" } }
+            }
+        }
+    }
+
+    /** What the device calls "no", in words that say what to do. */
+    private fun friendly(reason: String): String = when {
+        reason.contains("too many wrong codes") -> "Too many wrong codes. Wait a minute, then try again"
+        reason.contains("wrong pairing code") -> "That isn't CANary's code"
+        reason.contains("already paired") || reason.contains("isn't paired") -> "This CANary already belongs to a phone, so it wants its code"
+        reason.contains("15 minutes") -> "This CANary wants its code, or a restart"
+        reason.contains("just forgotten") -> "CANary was told to forget its phones, so it wants its code"
+        else -> reason.replaceFirstChar { it.uppercase() }
     }
 
     /** The device's API, as its pages use it. */
     suspend fun api(method: String, path: String, query: String?, body: String?): LinkCodec.ApiReply {
-        if (_state.value !is LinkState.Ready) return LinkCodec.ApiReply(503, "application/json", "{\"ok\":false,\"error\":\"CANary isn't connected\"}".toByteArray())
-        return apiLock.withLock {
-            val wait = CompletableDeferred<LinkCodec.ApiReply>()
-            pendingApi = wait
-            busy()
-            val sent = send('A', LinkCodec.apiRequest(method, path, query, body))
-            val r = if (sent) withTimeoutOrNull(20_000) { wait.await() } else null
-            pendingApi = null
-            r ?: LinkCodec.ApiReply(504, "application/json", "{\"ok\":false,\"error\":\"CANary didn't answer in time\"}".toByteArray())
-        }
-    }
-
-    private suspend fun readLoop() {
-        for (piece in incoming) {
-            val (kind, payload) = assembler.feed(piece) ?: continue
-            when (kind) {
-                'p' -> {
-                    val r = LinkCodec.pairReply(payload)
-                    val w = pendingPair
-                    if (w != null && !w.isCompleted) w.complete(r)
-                    else if (!r.ok) { // signed out underneath us (for example the device made a new code)
-                        _state.value = LinkState.Refused(r.reason, needCode = true)
-                        close(keep = _state.value)
-                    }
-                }
-                'a' -> pendingApi?.complete(LinkCodec.apiReply(payload))
-                'H' -> scope.launch { relay(LinkCodec.httpRequest(payload)) }
-                'N' -> CriticalAlerts.post(context, String(payload, Charsets.UTF_8))
-            }
-        }
-    }
-
-    /**
-     * Makes one of the device's uploads for it. Only to the server this phone is signed in to;
-     * anything else is answered as a failure, so the device keeps the drive and tries again later.
-     */
-    private suspend fun relay(r: LinkCodec.HttpRequest) {
-        lastRelayAt = System.currentTimeMillis()
+        val s = session
+        if (s == null || _state.value !is LinkState.Ready) return LinkCodec.ApiReply(503, "application/json", "{\"ok\":false,\"error\":\"CANary isn't connected\"}".toByteArray())
         busy()
-        val base = Settings.get(context).current.baseUrl
-        val reply = if (r.method !in setOf("GET", "POST", "PUT") || !LinkCodec.sameServer(r.url, base)) {
-            EventLog.log("CANary link: refused to send to ${runCatching { URL(r.url).host }.getOrDefault("?")} (not this phone's Glovebox)")
-            LinkCodec.httpReply(0, 0, "", ByteArray(0))
-        } else try {
-            val conn = URL(r.url).openConnection() as HttpURLConnection
-            try {
-                conn.requestMethod = r.method
-                conn.connectTimeout = 15_000
-                conn.readTimeout = 30_000
-                conn.instanceFollowRedirects = false
-                conn.setRequestProperty("Accept", "application/json")
-                conn.setRequestProperty("User-Agent", "CANary via the Glovebox app")
-                if (r.apiKey.isNotBlank()) conn.setRequestProperty("x-api-key", r.apiKey)
-                if (r.method != "GET") {
-                    conn.doOutput = true
-                    conn.setRequestProperty("Content-Type", r.contentType.ifBlank { "application/octet-stream" })
-                    conn.setFixedLengthStreamingMode(r.body.size)
-                    conn.outputStream.use { it.write(r.body) }
-                }
-                val status = conn.responseCode
-                val body = (if (status >= 400) conn.errorStream else conn.inputStream)?.use { it.readBytes() } ?: ByteArray(0)
-                LinkCodec.httpReply(status, conn.date / 1000, conn.getHeaderField("Location").orEmpty(),
-                    if (body.size > LinkCodec.MAX_MESSAGE - 512) body.copyOf(LinkCodec.MAX_MESSAGE - 512) else body)
-            } finally {
-                conn.disconnect()
-            }
-        } catch (e: IOException) {
-            LinkCodec.httpReply(0, 0, "", ByteArray(0))
-        }
-        send('h', reply)
-        lastRelayAt = System.currentTimeMillis()
+        return s.api(method, path, query, body)
     }
 
-    /** A faster connection interval while something is moving; back to the lowest after 20 s of quiet. */
+    fun poke() { courier?.poke() }
+
+    private inner class Host : LinkHost {
+        /**
+         * Makes one of an older device's uploads for it. Only to the server this phone is signed in to; anything else
+         * is answered as a failure, so the device keeps the drive. A moment without a network isn't one: it tries for
+         * a while before it says so, since the device then waits for minutes.
+         */
+        override suspend fun relay(request: LinkCodec.HttpRequest): ByteArray = withContext(Dispatchers.IO) {
+            lastRelayAt = System.currentTimeMillis()
+            busy()
+            val settings = Settings.get(context).current
+            val path = LinkCodec.pathOn(request.url, settings.baseUrl)
+            if (request.method !in setOf("GET", "POST", "PUT") || path == null) {
+                EventLog.log("CANary: refused to send to ${runCatching { URL(request.url).host }.getOrDefault("?")} (not this phone's Glovebox)")
+                return@withContext LinkCodec.httpReply(0, 0, "", ByteArray(0))
+            }
+            val client = GloveboxClient(settings.baseUrl, request.apiKey)
+            var answer = client.send(request.method, path, request.contentType, request.body)
+            val until = lastRelayAt + 15_000
+            while (answer.status == 0 && System.currentTimeMillis() < until) {
+                delay(1_500)
+                answer = client.send(request.method, path, request.contentType, request.body)
+            }
+            lastRelayAt = System.currentTimeMillis()
+            val text = answer.body.toByteArray()
+            LinkCodec.httpReply(answer.status, System.currentTimeMillis() / 1000, "", if (text.size > LinkCodec.MAX_MESSAGE - 512) text.copyOf(LinkCodec.MAX_MESSAGE - 512) else text)
+        }
+
+        override fun critical(json: String) = CriticalAlerts.post(context, json)
+
+        override fun event(event: JSONObject) {
+            if (event.optString("ev") == "bye") slept = event.optString("why") != "restart"
+            courier?.poke()
+        }
+
+        override fun signedOut(reason: String) { end(LinkState.Refused(friendly(reason), needCode = true), "signed out") }
+        override fun broken(why: String) { Trace.log("link") { "starting over: $why" }; lost(why) }
+    }
+
+    /** The radios talk often while something moves, and seldom again after twenty quiet seconds. */
     private fun busy() {
-        val g = gatt ?: return
+        val c = connection ?: return
         val now = System.currentTimeMillis()
-        if (now > busyUntil) {
-            g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_BALANCED)
-            scope.launch {
-                while (System.currentTimeMillis() < busyUntil) delay(2_000)
-                gatt?.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_LOW_POWER)
-            }
-        }
+        // with the screen off the phone would doze between one piece and the next
+        awake.acquire(30_000)
+        val idle = now > busyUntil
         busyUntil = now + 20_000
-    }
-
-    private suspend fun send(kind: Char, payload: ByteArray): Boolean = writeLock.withLock {
-        val g = gatt ?: return false
-        val c = rx ?: return false
-        for (piece in LinkCodec.pieces(kind, payload, mtu - 3)) {
-            val done = CompletableDeferred<Int>()
-            pendingWrite = done
-            val started = if (Build.VERSION.SDK_INT >= 33) {
-                g.writeCharacteristic(c, piece, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == BluetoothStatusCodes.SUCCESS
-            } else {
-                @Suppress("DEPRECATION") run {
-                    c.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-                    c.value = piece
-                    g.writeCharacteristic(c)
-                }
-            }
-            if (!started || withTimeoutOrNull(5_000) { done.await() } != BluetoothGatt.GATT_SUCCESS) return false
+        if (!idle) return
+        // with the car's own Bluetooth busy (music, Android Auto) the middle pace is fast enough and leaves room for it
+        c.pace(if (CarBtState.anyConnected()) BleConnection.Pace.NORMAL else BleConnection.Pace.FAST)
+        scope.launch {
+            while (System.currentTimeMillis() < busyUntil) delay(2_000)
+            if (connection === c) c.pace(BleConnection.Pace.SLOW)
         }
-        true
     }
 
-    private fun gone(next: LinkState) {
+    private fun lost(why: String) {
+        if (_state.value is LinkState.Ready) EventLog.log("CANary: ${if (slept) "asleep" else "connection lost ($why)"}")
+        end(LinkState.Off, if (slept) "asleep" else why)
+    }
+
+    private fun end(next: LinkState, why: String): LinkState {
+        ended = why
+        val c = connection
+        connection = null
+        session?.close()
+        session = null
+        courier?.close()
+        courier = null
+        _collecting.value = null
+        busyUntil = 0
+        if (awake.isHeld) runCatching { awake.release() }
+        c?.close()
+        jobs?.cancel()
+        jobs = null
         _state.value = next
-        gatt = null
-        rx = null
-        setup?.complete(false)
-        pendingWrite?.complete(-1)
-        pendingCccd?.complete(-1)
-        pendingApi?.complete(LinkCodec.ApiReply(503, "application/json", "{\"ok\":false,\"error\":\"CANary disconnected\"}".toByteArray()))
+        return next
     }
 
-    fun close(keep: LinkState = LinkState.Off) {
-        val g = gatt
-        reader?.cancel()
-        reader = null
-        gone(keep)
-        if (g != null) {
-            runCatching { g.disconnect() }
-            runCatching { g.close() }
-        }
-    }
+    fun close() { if (connection != null || session != null) end(LinkState.Off, "closed") }
 
-    /** Closes for good (the service is stopping). */
+    /** Closes for good. */
     fun shutdown() {
         close()
         scope.cancel()
     }
 
-    /** The pairing code Glovebox has for this phone's car, if it has one. */
-    fun codeFromGarage(): String? {
-        val s = Settings.get(context).current
-        return Garage.get(context).current.vehicle(s.vehicleId)?.canaryDevice?.linkCode
+    companion object {
+        /** The pairing code Glovebox has for a CANary: by the device's own id once it is known, else the phone's car's. */
+        fun codeFromGarage(context: Context, deviceId: String?): String? {
+            val cars = Garage.get(context).current.vehicles
+            val byDevice = deviceId?.takeIf { it.isNotBlank() }?.let { id -> cars.firstOrNull { it.canaryDevice?.id == id } }
+            if (byDevice != null) return byDevice.canaryDevice?.linkCode
+            val mine = Garage.get(context).current.vehicle(Settings.get(context).current.vehicleId)
+            // a phone that has never talked to this one: the only code there is, or the phone's car's
+            return mine?.canaryDevice?.linkCode ?: cars.mapNotNull { it.canaryDevice?.linkCode }.singleOrNull()
+        }
     }
 }

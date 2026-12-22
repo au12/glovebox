@@ -2,69 +2,60 @@ import CoreBluetooth
 import Foundation
 import UIKit
 
-/// Where the Bluetooth link to the car's CANary device stands.
-enum LinkState: Equatable {
-    case off
-    /// Waiting for CANary to appear: iOS connects by itself when it does (the car is on).
-    case waiting
-    case connecting
-    case pairing
-    case ready(deviceId: String, name: String)
-    case refused(reason: String, needCode: Bool)
-    case failed(String)
-
-    var isReady: Bool { if case .ready = self { return true } else { return false } }
-}
-
-/// The Bluetooth LE link to a CANary device (au12/CANary `docs/phone-link.md`), the same protocol as
-/// the Android app. It carries CANary's API (its pages in the app) and, the other way, CANary's own
-/// uploads to Glovebox when it has no Wi-Fi: the phone makes those requests for it, only to the
-/// Glovebox server this phone is signed in to.
+/// The Bluetooth LE links to this phone's CANarys (au12/CANary `docs/phone-link.md`), one for each car that has one.
 ///
-/// iOS keeps a pending connection to the paired device and makes it when the device starts
-/// advertising, which CANary only does while the car is on or just after: so the phone connects in
-/// the car and not at home, with no scanning. State restoration brings the app back for it.
+/// iOS keeps a pending connection to every paired device and makes it the moment the device shows up, which CANary
+/// only does while the car is on or just after: so the phone connects in the car and not at home, with no scanning
+/// and with the app closed too. State restoration brings the app back for it. A connection that ends is asked for
+/// again at once.
+///
+/// What is said on a connection is `LinkSession`'s, what is copied `Courier`'s and what goes to Glovebox `Carrier`'s.
 @MainActor
 final class CanaryLink: NSObject, ObservableObject {
     static let shared = CanaryLink()
 
-    static let service = CBUUID(string: "6e1c0001-a0b2-4d4e-9c1f-ca0a1e000000")
-    static let rxUUID = CBUUID(string: "6e1c0002-a0b2-4d4e-9c1f-ca0a1e000000")
-    static let txUUID = CBUUID(string: "6e1c0003-a0b2-4d4e-9c1f-ca0a1e000000")
+    nonisolated static let service = CBUUID(string: "6e1c0001-a0b2-4d4e-9c1f-ca0a1e000000")
+    nonisolated static let rxUUID = CBUUID(string: "6e1c0002-a0b2-4d4e-9c1f-ca0a1e000000")
+    nonisolated static let txUUID = CBUUID(string: "6e1c0003-a0b2-4d4e-9c1f-ca0a1e000000")
+    nonisolated static let bluetoothOff = "Bluetooth is off"
 
+    /// Every paired CANary's link, by the identifier iOS gives it.
+    @Published private(set) var states: [String: LinkState] = [:]
+    /// The link to the CANary the screens show.
     @Published private(set) var state: LinkState = .off
+    /// What is being copied from it.
+    @Published private(set) var collecting: Collecting?
     /// Found while looking for a device to pair.
     @Published private(set) var found: [CBPeripheral] = []
     @Published private(set) var bluetoothOn = false
+    /// False when the person turned the app's Bluetooth permission down.
+    @Published private(set) var allowed = true
+    /// Why each CANary's last connection ended: "asleep" when it said goodbye, otherwise the radio's reason in words.
+    private(set) var endings: [String: String] = [:]
 
-    private var central: CBCentralManager!
-    private var peripheral: CBPeripheral?
-    private var rx: CBCharacteristic?
-    private var tx: CBCharacteristic?
-    private let assembler = LinkCodec.Assembler()
-    private var code: String?
-
-    private var writeWaiter: CheckedContinuation<Bool, Never>?
-    private var pairWaiter: CheckedContinuation<LinkCodec.PairReply?, Never>?
-    private var apiWaiter: CheckedContinuation<LinkCodec.ApiReply, Never>?
-    private var writing = false
-    private var apiBusy = false
-    /// Which request a timeout belongs to, so an old one never ends a newer request.
-    private var apiSeq = 0
+    private var central: CBCentralManager?
+    /// False until the first CANary is paired or looked for: before that Bluetooth isn't asked about.
+    var started: Bool { central != nil }
+    private var links: [String: CanaryConnection] = [:]
+    private var asking: CBCentralManager?
     private var wantScan = false
-    private var pairSeq = 0
-
+    private var typed: [String: String] = [:]
     private var settings: AppSettings { .shared }
 
-    private override init() {
-        super.init()
-    }
+    private override init() { super.init() }
 
-    /// Starts Bluetooth; called once at launch. Restores a pending connection iOS kept for us.
+    /// Starts Bluetooth. Not before a CANary is paired or looked for: it makes iOS ask for the permission. Restores
+    /// what iOS kept for us when it brings the app back.
     func start() {
         guard central == nil else { return }
         central = CBCentralManager(delegate: self, queue: nil, options: [CBCentralManagerOptionRestoreIdentifierKey: "com.au12.glovebox.canary",
                                                                         CBCentralManagerOptionShowPowerAlertKey: false])
+    }
+
+    /// iOS's own question to switch Bluetooth on, which has a button for it. Only asked for by the person.
+    func askForBluetooth() {
+        asking = CBCentralManager(delegate: nil, queue: nil, options: [CBCentralManagerOptionShowPowerAlertKey: true])
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in MainActor.assumeIsolated { self?.asking = nil } }
     }
 
     // MARK: pairing
@@ -73,231 +64,154 @@ final class CanaryLink: NSObject, ObservableObject {
         start()
         found = []
         wantScan = true
-        guard central.state == .poweredOn else { return } // starts once Bluetooth is ready
+        guard let central, central.state == .poweredOn else { return } // starts once Bluetooth is ready
         central.scanForPeripherals(withServices: [Self.service])
     }
 
     func stopScan() {
         wantScan = false
-        if central?.isScanning == true { central.stopScan() }
+        if let central, central.isScanning { central.stopScan() }
     }
 
-    /// Pairs with `p`: the code comes from Glovebox (sync) or was typed in.
-    func pair(_ p: CBPeripheral, code: String?) {
+    /// Pairs with `p`. The code comes from Glovebox, or is typed in when the device asks for one.
+    func pair(_ p: CBPeripheral) {
         stopScan()
-        settings.canaryPeripheral = p.identifier.uuidString
-        settings.canaryName = p.name ?? "CANary"
-        self.code = code
+        let id = p.identifier.uuidString
+        settings.sawCanary(id: id, name: p.name ?? "CANary", device: "")
         CriticalAlerts.requestPermission()
-        connect(p)
+        guard let central else { return }
+        links[id]?.end()
+        let l = CanaryConnection(p, central, self)
+        links[id] = l
+        l.connect()
     }
 
-    /// Tries again with a code typed in (the device asked for one).
+    /// Connects now: the person asked, or typed a code in.
     func retry(code: String?) {
-        self.code = code
-        connectIfPaired(force: true)
+        guard let id = settings.canaryPeripheral else { return }
+        if let code { typed[id] = code }
+        if links[id] == nil { connectAll() } else { links[id]?.again() }
     }
 
+    /// Forgets the CANary the screens show. Drives already on the phone still go to Glovebox.
     func forget() {
-        if let p = peripheral { central?.cancelPeripheralConnection(p) }
-        peripheral = nil
-        settings.canaryPeripheral = nil
-        settings.canaryName = nil
-        state = .off
+        guard let id = settings.canaryPeripheral else { return }
+        links.removeValue(forKey: id)?.end()
+        states[id] = nil
+        endings[id] = nil
+        typed[id] = nil
+        settings.dropCanary(id)
+        show()
     }
 
-    /// Keeps a pending connection to the paired device; iOS makes it when the car is on.
-    func connectIfPaired(force: Bool = false) {
+    /// Which CANary the screens show.
+    func choose(_ id: String) {
+        settings.showCanary(id)
+        show()
+    }
+
+    /// Keeps a pending connection to every paired CANary. Costs nothing when they are there already.
+    func connectAll() {
+        guard !settings.canaries.isEmpty else { return }
         start()
-        guard central.state == .poweredOn, let idString = settings.canaryPeripheral, let id = UUID(uuidString: idString) else { return }
-        if !force, let p = peripheral, p.state == .connected || p.state == .connecting { return }
-        if case .refused(_, true) = state, !force { return } // a wrong code isn't retried by itself
-        guard let p = central.retrievePeripherals(withIdentifiers: [id]).first else { return }
-        connect(p)
-    }
-
-    private func connect(_ p: CBPeripheral) {
-        if let old = peripheral, old.identifier != p.identifier { central.cancelPeripheralConnection(old) }
-        peripheral = p
-        p.delegate = self
-        state = .waiting
-        central.connect(p)
+        guard let central, central.state == .poweredOn else { return }
+        for c in settings.canaries {
+            if links[c.id] == nil, let id = UUID(uuidString: c.id), let p = central.retrievePeripherals(withIdentifiers: [id]).first {
+                links[c.id] = CanaryConnection(p, central, self)
+            }
+            links[c.id]?.connect()
+        }
     }
 
     // MARK: the API, as CANary's pages use it
 
-    func api(method: String, path: String, query: String?, body: Data?) async -> LinkCodec.ApiReply {
-        guard state.isReady else { return Self.error(503, "CANary isn't connected") }
-        while apiBusy { try? await Task.sleep(nanoseconds: 30_000_000) }
-        apiBusy = true
-        defer { apiBusy = false }
-        apiSeq += 1
-        let mine = apiSeq
-        let reply: LinkCodec.ApiReply = await withCheckedContinuation { c in
-            apiWaiter = c
-            Task {
-                let sent = await send("A", LinkCodec.apiRequest(method: method, path: path, query: query, body: body))
-                if !sent, apiSeq == mine { finishApi(Self.error(503, "CANary disconnected")) }
-                try? await Task.sleep(nanoseconds: 20_000_000_000)
-                if apiSeq == mine { finishApi(Self.error(504, "CANary didn't answer in time")) }
-            }
-        }
-        return reply
+    /// The connected one the screens show, or whichever is connected.
+    private var shown: CanaryConnection? {
+        settings.canaryPeripheral.flatMap { links[$0] }.flatMap { $0.state.isReady ? $0 : nil } ?? links.values.first { $0.state.isReady }
     }
 
-    private func finishApi(_ r: LinkCodec.ApiReply) {
-        apiWaiter?.resume(returning: r)
-        apiWaiter = nil
+    func api(method: String, path: String, query: String? = nil, body: Data? = nil) async -> LinkCodec.ApiReply {
+        guard let s = shown?.session else { return LinkSession.error(503, "CANary isn't connected") }
+        return await s.api(method, path, query: query, body: body)
     }
 
-    static func error(_ status: Int, _ message: String) -> LinkCodec.ApiReply {
-        LinkCodec.ApiReply(status: status, contentType: "application/json",
-                           body: (try? JSONSerialization.data(withJSONObject: ["ok": false, "error": message])) ?? Data())
-    }
-
-    // MARK: sending
-
-    private func send(_ kind: Character, _ payload: Data) async -> Bool {
-        while writing { try? await Task.sleep(nanoseconds: 10_000_000) }
-        writing = true
-        defer { writing = false }
-        guard let p = peripheral, let rx else { return false }
-        let size = max(20, p.maximumWriteValueLength(for: .withResponse))
-        for piece in LinkCodec.pieces(kind: kind, payload: payload, pieceSize: size) {
-            guard p.state == .connected else { return false }
-            let ok: Bool = await withCheckedContinuation { c in
-                writeWaiter = c
-                p.writeValue(piece, for: rx, type: .withResponse)
-            }
-            if !ok { return false }
+    /// Waits a moment for a connection that dropped to come back.
+    func ready(within seconds: Double) async -> Bool {
+        let end = Date().addingTimeInterval(seconds)
+        while shown == nil {
+            if Date() >= end { return false }
+            try? await Task.sleep(nanoseconds: 200_000_000)
         }
         return true
     }
 
-    // MARK: after connecting
+    /// Looks at what the CANarys have again, now.
+    func poke() { links.values.forEach { $0.courier?.poke() } }
 
-    private func signIn() async {
-        state = .pairing
-        let key = settings.canaryKey()
-        var reply = await ask(LinkCodec.signIn(key))
-        let code = self.code ?? codeFromGarage()
-        if reply?.ok != true, let code { reply = await ask(LinkCodec.pairWithCode(code, key: key)) }
-        // No code at all: a CANary that has never had a phone takes the first one without it, for a while after it starts.
-        if reply != nil, reply?.ok != true, code == nil { reply = await ask(LinkCodec.pairSetup(key)) }
-        guard let reply else {
-            state = .failed("CANary didn't answer the sign-in")
-            return
-        }
-        if reply.ok {
-            self.code = nil
-            state = .ready(deviceId: reply.deviceId, name: reply.name)
-        } else {
-            let reason = reply.reason.prefix(1).uppercased() + reply.reason.dropFirst()
-            state = .refused(reason: reason, needCode: code == nil || reply.reason.contains("code"))
-            if let p = peripheral { central.cancelPeripheralConnection(p) }
-        }
+    // MARK: what the connections say
+
+    fileprivate func changed(_ l: CanaryConnection) {
+        guard links[l.id] === l else { return }
+        if states[l.id] != l.state { states[l.id] = l.state }
+        show()
     }
 
-    private func ask(_ payload: Data) async -> LinkCodec.PairReply? {
-        pairSeq += 1
-        let mine = pairSeq
-        return await withCheckedContinuation { (c: CheckedContinuation<LinkCodec.PairReply?, Never>) in
-            pairWaiter = c
-            Task {
-                let sent = await send("P", payload)
-                if !sent, pairSeq == mine { finishPair(nil) }
-                try? await Task.sleep(nanoseconds: 10_000_000_000)
-                if pairSeq == mine { finishPair(nil) }
-            }
-        }
+    fileprivate func ended(_ l: CanaryConnection, _ why: String?) { endings[l.id] = why }
+
+    private func show() {
+        let mine = settings.canaryPeripheral
+        let best = mine.flatMap { states[$0] }.flatMap { $0.isReady ? $0 : nil } ?? states.values.first { $0.isReady } ?? mine.flatMap { states[$0] } ?? states.values.first ?? .off
+        if state != best { state = best }
+        let c = shown?.collecting
+        if collecting != c { collecting = c }
     }
 
-    private func finishPair(_ r: LinkCodec.PairReply?) {
-        pairWaiter?.resume(returning: r)
-        pairWaiter = nil
+    /// The pairing code for a CANary: typed in, or the one Glovebox has for it.
+    fileprivate func code(_ id: String) -> String? {
+        if let t = typed[id] { return t }
+        let cars = AppModel.shared.garage.vehicles
+        let device = settings.canaries.first { $0.id == id }?.device ?? ""
+        if !device.isEmpty, let car = cars.first(where: { $0.canaryDevice?.id == device }) { return car.canaryDevice?.linkCode }
+        // a phone that has never talked to this one: the phone's car's, or the only code there is
+        if let mine = AppModel.shared.garage.vehicle(settings.vehicleId)?.canaryDevice?.linkCode { return mine }
+        let all = cars.compactMap { $0.canaryDevice?.linkCode }
+        return all.count == 1 ? all[0] : nil
     }
 
-    private func codeFromGarage() -> String? {
-        AppModel.shared.garage.vehicle(settings.vehicleId)?.canaryDevice?.linkCode
-    }
-
-    private func received(_ kind: Character, _ payload: Data) {
-        switch kind {
-        case "p":
-            let r = LinkCodec.pairReply(payload)
-            if pairWaiter != nil { finishPair(r) } else if !r.ok {
-                state = .refused(reason: r.reason, needCode: true)
-                if let p = peripheral { central.cancelPeripheralConnection(p) }
-            }
-        case "a": finishApi(LinkCodec.apiReply(payload))
-        case "H": Task { await relay(LinkCodec.httpRequest(payload)) }
-        case "N": CriticalAlerts.post(payload)
-        default: break
-        }
-    }
-
-    /// Makes one of CANary's uploads for it, only to this phone's Glovebox server. Anything else is
-    /// answered as a failure, so CANary keeps the drive and tries again later.
-    private func relay(_ r: LinkCodec.HttpRequest) async {
-        let bg = UIApplication.shared.beginBackgroundTask(withName: "CANary upload")
-        defer { UIApplication.shared.endBackgroundTask(bg) }
-        var reply = LinkCodec.httpReply(status: 0, serverTime: 0, location: "", body: Data())
-        if ["GET", "POST", "PUT"].contains(r.method), LinkCodec.sameServer(r.url, base: settings.server), let url = URL(string: r.url) {
-            var req = URLRequest(url: url, timeoutInterval: 30)
-            req.httpMethod = r.method
-            req.setValue("application/json", forHTTPHeaderField: "Accept")
-            req.setValue("CANary via the Glovebox app", forHTTPHeaderField: "User-Agent")
-            if !r.apiKey.isEmpty { req.setValue(r.apiKey, forHTTPHeaderField: "x-api-key") }
-            if r.method != "GET" {
-                req.httpBody = r.body
-                req.setValue(r.contentType.isEmpty ? "application/octet-stream" : r.contentType, forHTTPHeaderField: "Content-Type")
-            }
-            if let result = try? await NoRedirect.session.data(for: req), let h = result.1 as? HTTPURLResponse {
-                let data = result.0
-                var time: Int64 = 0
-                if let date = h.value(forHTTPHeaderField: "Date") {
-                    let f = DateFormatter()
-                    f.locale = Locale(identifier: "en_US_POSIX")
-                    f.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
-                    time = Int64(f.date(from: date)?.timeIntervalSince1970 ?? 0)
-                }
-                let body = data.count > LinkCodec.maxMessage - 512 ? data.prefix(LinkCodec.maxMessage - 512) : data
-                reply = LinkCodec.httpReply(status: h.statusCode, serverTime: time, location: h.value(forHTTPHeaderField: "Location") ?? "", body: Data(body))
-            }
-        }
-        _ = await send("h", reply)
-    }
-
-    private func linkDown() {
-        rx = nil
-        tx = nil
-        assembler.reset()
-        writeWaiter?.resume(returning: false)
-        writeWaiter = nil
-        finishPair(nil)
-        finishApi(Self.error(503, "CANary disconnected"))
-    }
+    fileprivate func signedIn(_ id: String) { typed[id] = nil }
 }
 
 // MARK: - CoreBluetooth (callbacks come on the main queue)
 
-extension CanaryLink: CBCentralManagerDelegate, CBPeripheralDelegate {
+extension CanaryLink: CBCentralManagerDelegate {
     nonisolated func centralManagerDidUpdateState(_ c: CBCentralManager) {
         MainActor.assumeIsolated {
+            Trace.log("app", "Bluetooth \(c.state == .poweredOn ? "on" : "not on (\(c.state.rawValue))")")
             bluetoothOn = c.state == .poweredOn
+            allowed = c.state != .unauthorized
             if c.state == .poweredOn {
-                connectIfPaired()
+                connectAll()
                 if wantScan { c.scanForPeripherals(withServices: [Self.service]) }
-            } else if settings.canaryPeripheral != nil { state = .failed("Bluetooth is off") }
+            } else if c.state != .unknown && c.state != .resetting {
+                // iOS says nothing about connections that end this way, and its objects are no good afterwards
+                let all = links
+                links = [:]
+                for (id, l) in all {
+                    l.end()
+                    endings[id] = Self.bluetoothOff
+                    states[id] = .failed(Self.bluetoothOff, stuck: true)
+                }
+                show()
+            }
         }
     }
 
     nonisolated func centralManager(_ c: CBCentralManager, willRestoreState dict: [String: Any]) {
         MainActor.assumeIsolated {
-            if let p = (dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral])?.first {
-                peripheral = p
-                p.delegate = self
-                if p.state == .connected { p.discoverServices([Self.service]) }
+            for p in dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral] ?? [] {
+                let id = p.identifier.uuidString
+                Trace.log("app", "iOS brought the app back for CANary (\(p.state.rawValue))")
+                if settings.canaries.contains(where: { $0.id == id }) { links[id] = CanaryConnection(p, c, self) }
             }
         }
     }
@@ -310,78 +224,411 @@ extension CanaryLink: CBCentralManagerDelegate, CBPeripheralDelegate {
 
     nonisolated func centralManager(_ c: CBCentralManager, didConnect p: CBPeripheral) {
         MainActor.assumeIsolated {
-            state = .connecting
-            p.discoverServices([Self.service])
+            if let l = links[p.identifier.uuidString] { l.connected() } else { c.cancelPeripheralConnection(p) }
         }
     }
 
     nonisolated func centralManager(_ c: CBCentralManager, didFailToConnect p: CBPeripheral, error: Error?) {
-        MainActor.assumeIsolated {
-            linkDown()
-            state = .failed(error?.localizedDescription ?? "Couldn't connect to CANary")
-        }
+        MainActor.assumeIsolated { links[p.identifier.uuidString]?.down(error) }
     }
 
     nonisolated func centralManager(_ c: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
-        MainActor.assumeIsolated {
-            linkDown()
-            if case .refused = state { return }
-            // Wait for it again: the next time the car is on.
-            if settings.canaryPeripheral == p.identifier.uuidString {
-                state = .waiting
-                c.connect(p)
-            } else {
-                state = .off
+        MainActor.assumeIsolated { links[p.identifier.uuidString]?.down(error) }
+    }
+}
+
+// MARK: - one connection
+
+/// The link to one CANary, from the pending connection through sign-in to the courier's work, and back again when it ends.
+@MainActor
+final class CanaryConnection: NSObject {
+    let id: String
+    private let peripheral: CBPeripheral
+    private let central: CBCentralManager
+    private unowned let owner: CanaryLink
+
+    private(set) var state: LinkState = .off { didSet { if state != oldValue { owner.changed(self) } } }
+    private(set) var session: LinkSession?
+    private(set) var courier: Courier?
+    private(set) var collecting: Collecting? { didSet { if collecting != oldValue { owner.changed(self) } } }
+
+    private var pipe: BlePipe?
+    private var host: Host?
+    private var rx: CBCharacteristic?
+    private var tasks: [Task<Void, Never>] = []
+    private var over = false
+    private var slept = false
+    /// iOS was asked to connect and hasn't answered.
+    private var pending = false
+    private var connectedAt = Date.distantPast
+    /// Connections in a row that ended almost at once.
+    private var quick = 0
+    private var triedCode: String?
+
+    init(_ p: CBPeripheral, _ central: CBCentralManager, _ owner: CanaryLink) {
+        id = p.identifier.uuidString
+        peripheral = p
+        self.central = central
+        self.owner = owner
+        super.init()
+        p.delegate = self
+    }
+
+    // MARK: asking for it
+
+    /// Asks iOS to connect whenever the device is there. Changes nothing when it is asked or connected already, or
+    /// when the device wants a code nobody has.
+    func connect(after delay: Int = 0) {
+        if over { return }
+        switch state {
+        case .ready, .pairing: return
+        case .refused: if owner.code(id) == nil || owner.code(id) == triedCode { return }
+        default: break
+        }
+        if pending { return }
+        switch peripheral.state {
+        case .connected where session == nil && rx == nil && state == .off:
+            // kept by iOS from before the app was ended: what was said on it is lost, so it starts over
+            central.cancelPeripheralConnection(peripheral)
+            state = .connecting
+            return
+        case .connected: return
+        case .connecting: break // a pending one from before: asking again is harmless
+        default: break
+        }
+        pending = true
+        state = .connecting
+        central.connect(peripheral, options: delay > 0 ? [CBConnectPeripheralOptionStartDelayKey: delay] : nil)
+    }
+
+    /// Drops what there is and connects anew, now.
+    func again() {
+        quick = 0
+        triedCode = nil
+        let was = peripheral.state
+        state = .off
+        pending = false
+        central.cancelPeripheralConnection(peripheral)
+        // a live one says when it has ended, and is asked for again then; a pending one says nothing
+        if was != .connected { connect() } else { state = .connecting }
+    }
+
+    /// For good: forgotten, or Bluetooth is off.
+    func end() {
+        over = true
+        close()
+        pending = false
+        if peripheral.state != .disconnected { central.cancelPeripheralConnection(peripheral) }
+    }
+
+    // MARK: what iOS says
+
+    func connected() {
+        pending = false
+        slept = false
+        connectedAt = Date()
+        rx = nil
+        owner.ended(self, nil)
+        Trace.log("ble", "connected; services next")
+        if case .refused = state { state = .connecting }
+        if case .failed = state { state = .connecting }
+        peripheral.discoverServices([CanaryLink.service])
+        run { [weak self] in
+            try? await Task.sleep(nanoseconds: 20_000_000_000)
+            guard let self, !Task.isCancelled, self.session == nil, self.peripheral.state == .connected else { return }
+            self.drop("nothing came after connecting")
+        }
+    }
+
+    func down(_ error: Error?) {
+        pending = false
+        let words = slept ? "asleep" : Self.words(error)
+        Trace.log("ble", "state=0 status=\((error as? CBError)?.code.rawValue ?? 0) (\(words)) after \(Int(Date().timeIntervalSince(connectedAt).clamped(0, 1e6))) s")
+        let lived = Date().timeIntervalSince(connectedAt)
+        if state.isReady { EventLog.log("CANary: \(slept ? "asleep" : "connection lost (\(words))")") }
+        close()
+        if over { return }
+        owner.ended(self, words)
+        if let e = error as? CBError {
+            if e.code == .peerRemovedPairingInformation {
+                state = .failed("This phone remembers an old pairing that CANary has forgotten. In Settings › Bluetooth tap the ⓘ next to CANary, then Forget This Device, and try again here.", stuck: true)
+                return
+            }
+            if e.code == .encryptionTimedOut { return pairingRefused() }
+        }
+        if case .refused = state { return }
+        if case .failed(_, true) = state { return }
+        // Straight back. One that keeps ending at once gets longer and longer pauses, one that said it goes to sleep a
+        // moment to do so. iOS counts the pause itself, so this works with the app in the background too.
+        quick = !slept && lived < 8 ? quick + 1 : 0
+        state = .connecting
+        connect(after: slept ? 5 : quick == 0 ? 0 : min(60, 1 << min(quick, 6)))
+    }
+
+    private func pairingRefused() {
+        state = .failed("The iPhone's request to pair wasn't accepted. Try again and tap Pair when it asks.", stuck: true)
+        if peripheral.state == .connected { central.cancelPeripheralConnection(peripheral) }
+    }
+
+    private func drop(_ why: String) {
+        Trace.log("ble", "dropping the connection: \(why)")
+        central.cancelPeripheralConnection(peripheral)
+    }
+
+    /// Lets go of everything that belonged to the last connection.
+    private func close() {
+        session?.close()
+        session = nil
+        courier?.close()
+        courier = nil
+        pipe?.close()
+        pipe = nil
+        host = nil
+        rx = nil
+        tasks.forEach { $0.cancel() }
+        tasks = []
+        collecting = nil
+    }
+
+    private func run(_ work: @escaping @MainActor () async -> Void) { tasks.append(Task { await work() }) }
+
+    // MARK: the conversation
+
+    private func talk(_ rx: CBCharacteristic) {
+        let pipe = BlePipe(peripheral, rx), host = Host(self)
+        let s = LinkSession(pipe, host: host)
+        self.pipe = pipe
+        self.host = host
+        session = s
+        state = .pairing
+        Trace.log("ble", "ready after \(Int(Date().timeIntervalSince(connectedAt) * 1000)) ms, pieces of \(pipe.pieceSize) B")
+        let code = owner.code(id), key = AppSettings.shared.canaryKey()
+        triedCode = code
+        run { [weak self] in
+            let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+            let r = await s.signIn(key: key, code: code, me: ["phone": Carrier.phone, "app": version, "os": "ios", "courier": true])
+            guard let self, self.session === s else { return }
+            switch r {
+            case let .ok(device, name, hello): self.signedIn(s, pipe, device, name, hello)
+            case let .refused(reason):
+                self.state = .refused(reason: Self.friendly(reason), needCode: true)
+                EventLog.log("CANary turned this phone away: \(reason)")
+                self.drop("turned away: \(reason)")
+            case .noAnswer:
+                if pipe.pairingFailed { self.pairingRefused() } else { self.drop("no answer to the sign-in") }
             }
         }
     }
 
+    private func signedIn(_ s: LinkSession, _ pipe: BlePipe, _ device: String, _ name: String, _ hello: Hello?) {
+        quick = 0
+        owner.signedIn(id)
+        pipe.sendAgainWhenFull = hello != nil
+        AppSettings.shared.sawCanary(id: id, name: name, device: device)
+        let store = Carrier.shared.store
+        store.named(device, name)
+        state = .ready(deviceId: device, name: name, firmware: hello?.firmware ?? "", collects: hello != nil)
+        EventLog.log("CANary: connected to \(name.isEmpty ? "it" : name)\(hello.map { ", firmware \($0.firmware)" } ?? "")")
+        run { await Carrier.shared.settle(device) }
+        run { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                if Trace.on, let self, self.peripheral.state == .connected { self.peripheral.readRSSI() }
+            }
+        }
+        guard hello != nil else { return }
+        let c = Courier(store, s, me: Carrier.phone, room: { Files.freeBytes() }, changed: { [weak self] x in
+            DispatchQueue.main.async { if let self, self.session === s { self.collecting = x } }
+        }, arrived: {
+            DispatchQueue.main.async { Carrier.shared.arrived() }
+        })
+        courier = c
+        tasks.append(Task.detached { await c.run() })
+        tasks.append(Task.detached {
+            await DeviceTrace.follow(s, byUs: { DebugMode.canaryByUs == $0 }, setByUs: { DebugMode.canaryByUs = $0 ?? "" }, until: { Int(Date().timeIntervalSince1970) + DebugMode.autoOffDays * 86_400 })
+        })
+    }
+
+    fileprivate func event(_ ev: String, _ why: String) {
+        if ev == "bye" { slept = why != "restart" }
+        courier?.poke()
+    }
+
+    fileprivate func signedOut(_ reason: String) {
+        state = .refused(reason: Self.friendly(reason), needCode: true)
+        drop("signed out: \(reason)")
+    }
+
+    fileprivate func broken(_ s: LinkSession?, _ why: String) { if s === session { drop(why) } }
+
+    /// What the device calls "no", in words that say what to do.
+    private static func friendly(_ reason: String) -> String {
+        if reason.contains("too many wrong codes") { return "Too many wrong codes. Wait a minute, then try again" }
+        if reason.contains("wrong pairing code") { return "That isn't CANary's code" }
+        if reason.contains("already paired") || reason.contains("isn't paired") { return "This CANary already belongs to a phone, so it wants its code" }
+        if reason.contains("15 minutes") { return "This CANary wants its code, or a restart" }
+        if reason.contains("just forgotten") { return "CANary was told to forget its phones, so it wants its code" }
+        return reason.prefix(1).uppercased() + reason.dropFirst()
+    }
+
+    /// Why a connection ended, in words.
+    private static func words(_ error: Error?) -> String {
+        guard let error else { return "ended by the phone" }
+        guard let e = error as? CBError else { return error.localizedDescription }
+        switch e.code {
+        case .connectionTimeout: return "out of range, or CANary's radio went quiet"
+        case .peripheralDisconnected: return "ended by CANary"
+        case .connectionFailed: return "the connection could not be made"
+        case .connectionLimitReached: return "the phone has too many Bluetooth connections"
+        case .peerRemovedPairingInformation: return "CANary has forgotten the pairing"
+        case .encryptionTimedOut: return "the pairing was not finished"
+        default: return e.localizedDescription
+        }
+    }
+
+    // MARK: -
+
+    /// Hands what the session says over to the connection, on the main queue.
+    private final class Host: LinkHost, @unchecked Sendable {
+        private weak var link: CanaryConnection?
+        init(_ l: CanaryConnection) { link = l }
+        private func main(_ f: @escaping @MainActor (CanaryConnection) -> Void) {
+            DispatchQueue.main.async { [weak link] in MainActor.assumeIsolated { if let link, link.host === self { f(link) } } }
+        }
+        func relay(_ request: LinkCodec.HttpRequest) async -> Data { await Carrier.relay(request) }
+        func critical(_ json: Data) { DispatchQueue.main.async { MainActor.assumeIsolated { CriticalAlerts.post(json) } } }
+        func event(_ event: [String: Any]) {
+            let ev = Json.str(event["ev"]), why = Json.str(event["why"])
+            main { $0.event(ev, why) }
+        }
+        func signedOut(_ reason: String) { main { $0.signedOut(reason) } }
+        func broken(_ why: String) { main { l in l.broken(l.session, why) } }
+    }
+}
+
+extension CanaryConnection: CBPeripheralDelegate {
     nonisolated func peripheral(_ p: CBPeripheral, didDiscoverServices error: Error?) {
         MainActor.assumeIsolated {
-            guard let s = p.services?.first(where: { $0.uuid == Self.service }) else {
-                state = .failed("No CANary service on this device. Is its firmware 0.3.0 or later?")
-                central.cancelPeripheralConnection(p)
-                return
+            guard let s = p.services?.first(where: { $0.uuid == CanaryLink.service }) else {
+                Trace.log("ble", "no CANary among \(p.services?.count ?? 0) services: \(error?.localizedDescription ?? "no error")")
+                if error == nil { state = .failed("This CANary's firmware is too old for the phone. Update it on its own page to 0.8 or later.", stuck: true) }
+                return drop("no phone link")
             }
-            p.discoverCharacteristics([Self.rxUUID, Self.txUUID], for: s)
+            p.discoverCharacteristics([CanaryLink.rxUUID, CanaryLink.txUUID], for: s)
         }
     }
 
     nonisolated func peripheral(_ p: CBPeripheral, didDiscoverCharacteristicsFor s: CBService, error: Error?) {
         MainActor.assumeIsolated {
-            rx = s.characteristics?.first { $0.uuid == Self.rxUUID }
-            tx = s.characteristics?.first { $0.uuid == Self.txUUID }
-            guard let tx, rx != nil else {
-                state = .failed("CANary's Bluetooth service is incomplete")
-                return
+            guard let tx = s.characteristics?.first(where: { $0.uuid == CanaryLink.txUUID }), let rx = s.characteristics?.first(where: { $0.uuid == CanaryLink.rxUUID }) else {
+                return drop("the phone link is not complete: \(error?.localizedDescription ?? "no error")")
             }
-            // CANary only allows this over an encrypted link; iOS bonds the first time (it may ask to pair).
+            self.rx = rx
             p.setNotifyValue(true, for: tx)
         }
     }
 
     nonisolated func peripheral(_ p: CBPeripheral, didUpdateNotificationStateFor ch: CBCharacteristic, error: Error?) {
         MainActor.assumeIsolated {
-            guard ch.uuid == Self.txUUID else { return }
-            if error != nil || !ch.isNotifying {
-                state = .failed("CANary's notifications could not be turned on" + (error.map { ": \($0.localizedDescription)" } ?? ""))
-                return
-            }
-            Task { await signIn() }
+            guard ch.uuid == CanaryLink.txUUID, session == nil else { return }
+            if let error, BlePipe.wantsPairing(error) { return pairingRefused() }
+            guard error == nil, ch.isNotifying, let rx else { return drop("notifications: \(error?.localizedDescription ?? "not on")") }
+            // CANary only talks over an encrypted link: the first thing written makes iOS pair, and ask the person once
+            talk(rx)
         }
     }
 
     nonisolated func peripheral(_ p: CBPeripheral, didWriteValueFor ch: CBCharacteristic, error: Error?) {
-        MainActor.assumeIsolated {
-            writeWaiter?.resume(returning: error == nil)
-            writeWaiter = nil
-        }
+        MainActor.assumeIsolated { pipe?.wrote(error) }
     }
 
     nonisolated func peripheral(_ p: CBPeripheral, didUpdateValueFor ch: CBCharacteristic, error: Error?) {
         MainActor.assumeIsolated {
-            guard ch.uuid == Self.txUUID, let v = ch.value, let m = assembler.feed(v) else { return }
-            received(m.0, m.1)
+            guard ch.uuid == CanaryLink.txUUID, let v = ch.value else { return }
+            session?.feed(v)
         }
     }
+
+    nonisolated func peripheral(_ p: CBPeripheral, didReadRSSI rssi: NSNumber, error: Error?) {
+        MainActor.assumeIsolated {
+            if error == nil { Trace.log("ble", "signal=\(rssi) dBm in=\(session?.received ?? 0) out=\(session?.sent ?? 0)") }
+        }
+    }
+
+    nonisolated func peripheral(_ p: CBPeripheral, didModifyServices gone: [CBService]) {
+        MainActor.assumeIsolated {
+            // CANary was updated: what the phone knew about it is out of date
+            if gone.contains(where: { $0.uuid == CanaryLink.service }) { drop("CANary's services changed") }
+        }
+    }
+}
+
+/// The radio's side of a conversation: one piece at a time, each acknowledged by CANary. Its state is touched on the
+/// main queue only, where CoreBluetooth calls back.
+private final class BlePipe: LinkPipe, @unchecked Sendable {
+    private let peripheral: CBPeripheral
+    private let rx: CBCharacteristic
+    /// What fits one packet: longer writes go in several and are slower.
+    let pieceSize: Int
+    /// CANary 0.8 says "full" for a piece it didn't take; before that the same answer came for pieces it did.
+    var sendAgainWhenFull = false
+    private(set) var pairingFailed = false
+    private var waiting: CheckedContinuation<Bool, Never>?
+    private var piece = Data()
+    private var tries = 0
+    private var closed = false
+
+    init(_ p: CBPeripheral, _ rx: CBCharacteristic) {
+        peripheral = p
+        self.rx = rx
+        pieceSize = min(max(20, p.maximumWriteValueLength(for: .withoutResponse)), 512)
+    }
+
+    func write(_ piece: Data) async -> Bool {
+        await withCheckedContinuation { c in
+            DispatchQueue.main.async {
+                if self.closed || self.peripheral.state != .connected { return c.resume(returning: false) }
+                self.waiting = c
+                self.piece = piece
+                self.tries = 0
+                self.peripheral.writeValue(piece, for: self.rx, type: .withResponse)
+            }
+        }
+    }
+
+    static func wantsPairing(_ error: Error) -> Bool {
+        guard let e = error as? CBATTError else { return false }
+        return e.code == .insufficientAuthentication || e.code == .insufficientEncryption || e.code == .insufficientEncryptionKeySize
+    }
+
+    func wrote(_ error: Error?) {
+        guard waiting != nil else { return }
+        if let error {
+            if (error as? CBATTError)?.code == .insufficientResources, sendAgainWhenFull, tries < 40 {
+                tries += 1
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                    if self.waiting != nil, !self.closed { self.peripheral.writeValue(self.piece, for: self.rx, type: .withResponse) }
+                }
+                return
+            }
+            Trace.log("ble", "a write failed: \(error.localizedDescription)")
+            if Self.wantsPairing(error) { pairingFailed = true }
+        }
+        done(error == nil)
+    }
+
+    func close() {
+        closed = true
+        done(false)
+    }
+
+    private func done(_ ok: Bool) {
+        let c = waiting
+        waiting = nil
+        c?.resume(returning: ok)
+    }
+}
+
+private extension Double {
+    func clamped(_ low: Double, _ high: Double) -> Double { min(max(self, low), high) }
 }

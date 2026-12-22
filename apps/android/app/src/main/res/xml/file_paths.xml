@@ -5,4 +5,6 @@
     <files-path name="outbox" path="outbox-files/" />
     <!-- Copies under the document's own name, for sharing and "open with". -->
     <cache-path name="shared" path="shared/" />
+    <!-- Debug reports made on the phone, to share or attach. -->
+    <cache-path name="reports" path="reports/" />
 </paths>

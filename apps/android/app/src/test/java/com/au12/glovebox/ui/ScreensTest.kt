@@ -5,16 +5,22 @@ import android.app.Application
 import android.bluetooth.BluetoothManager
 import android.companion.CompanionDeviceManager
 import android.graphics.Bitmap
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.graphics.Canvas
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.test.core.app.ActivityScenario
+import com.au12.glovebox.canary.Carrier
+import com.au12.glovebox.canary.Listed
+import com.au12.glovebox.canary.Outbox
 import com.au12.glovebox.data.DongleState
 import com.au12.glovebox.data.EventLog
 import com.au12.glovebox.data.Garage
@@ -33,6 +39,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowNetworkCapabilities
 import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -68,7 +75,9 @@ class ScreensTest {
                                 """{"id":2,"year":2018,"make":"Volkswagen","model":"Tiguan","licensePlate":""}]"""
                         path.startsWith("/api/vehicle/odometerrecords/latest") -> "61207"
                         path.startsWith("/api/app/sync") -> SYNC
+                        path.startsWith("/api/app/canary/status") -> STATUS
                         path.startsWith("/api/app/canary") -> CANARY
+                        path.startsWith("/api/canary") -> """{"ok":true,"have_profile":true,"received":0}"""
                         path.startsWith("/api/app/vehicles/1/records/service") -> SERVICE
                         path.startsWith("/api/app/vehicles/1/records/note") -> NOTES
                         path.startsWith("/api/app/vehicles/") -> "{\"ok\":true,\"records\":[]}"
@@ -88,6 +97,10 @@ class ScreensTest {
             Manifest.permission.POST_NOTIFICATIONS,
         )
         val adapter = app.getSystemService(BluetoothManager::class.java).adapter
+        shadowOf(adapter).setEnabled(true)
+        val cm = app.getSystemService(ConnectivityManager::class.java)
+        shadowOf(cm).setNetworkCapabilities(cm.activeNetwork, ShadowNetworkCapabilities.newInstance().also { shadowOf(it).addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) })
+        Settings.get(app).current.canaries.forEach { Settings.get(app).dropCanary(it.mac) }
         val car = adapter.getRemoteDevice("00:1A:7D:DA:71:13").also { shadowOf(it).setName("BMW 41733") }
         val aa = adapter.getRemoteDevice("54:2B:57:0C:44:10").also { shadowOf(it).setName("MMI-BOX AA") }
         val buds = adapter.getRemoteDevice("F4:7B:09:31:9C:02").also { shadowOf(it).setName("Pixel Buds Pro") }
@@ -96,6 +109,7 @@ class ScreensTest {
         app.getSystemService(CompanionDeviceManager::class.java)
             .let { shadowOf(it).addAssociation("8C:DE:52:A1:07:3F") }
         Settings.get(app).update {
+            remove("debugUntil")
             putString("baseUrl", "http://127.0.0.1:${server.localPort}")
             putString("apiKey", "3f757919f42548cebec90a692815e048")
             putInt("vehicleId", 1)
@@ -165,12 +179,45 @@ class ScreensTest {
 
     @Test fun activity() = shoot("activity", tab = "Activity")
 
+    /** A CANary that slept off with one drive on the phone (no internet yet) and one half copied. */
+    private fun canaryPaired() {
+        Settings.get(app).sawCanary("34:85:18:00:00:01", "CANary", "canary-demo01")
+        app.getSystemService(CompanionDeviceManager::class.java).let { shadowOf(it).addAssociation("34:85:18:00:00:01") }
+        val store = Carrier.store(app)
+        store.forget("canary-demo01")
+        val now = System.currentTimeMillis() / 1000
+        fun listed(hoursAgo: Double, km: Double, minutes: Int, size: Int) = (now - (hoursAgo * 3600).toLong()).let { at ->
+            val body = ByteArray(size) { (it * 31 + size).toByte() }
+            Listed("2026d${at % 100000}-demo", at, minutes * 60L, km, size * 6L, "ready", "cnz", size.toLong(), true,
+                "%08x".format(java.util.zip.CRC32().apply { update(body) }.value), "00000000", "", 0, false, 100) to body
+        }
+        val drives = listOf(listed(1.2, 18.4, 24, 40_000), listed(9.5, 18.1, 26, 60_000), listed(27.0, 6.2, 11, 9_000), listed(33.0, 7.0, 13, 9_100), listed(50.0, 112.6, 81, 200_000))
+        store.listed(Outbox("canary-demo01", "0.8.0", now, 5, "WBA4B3C50GG000000", "off", false, true, "", false, "", false, true, drives.map { it.first }))
+        store.belongsTo("canary-demo01", 1, "2016 BMW 435i xDrive Gran Coupe", false)
+        store.append("canary-demo01", drives[0].first.id, 0, drives[0].second.copyOf(26_000))
+        store.append("canary-demo01", drives[1].first.id, 0, drives[1].second)
+        check(store.finish("canary-demo01", drives[1].first.id))
+        store.failed("canary-demo01", drives[1].first.id, "", 3_600_000)
+        drives.drop(2).forEach { store.delivered("canary-demo01", it.first.id) }
+        store.checkin("canary-demo01", "{}", now - 1800)
+        store.checkinDelivered("canary-demo01", now - 1800, true)
+    }
+
+    @Test fun canaryConnection() { canaryPaired(); shoot("canary-connection", tab = "Settings", then = "CANary", waitFor = "The car it's in") }
+
+    @Test fun check() { canaryPaired(); shoot("check", tab = "Settings", scrollTo = "Help and support", then = "Help and support", then2 = "Check everything", waitFor = "In the background") }
+
+    @Test fun help() {
+        Settings.get(app).update { putLong("debugUntil", System.currentTimeMillis() / 1000 + 7 * 86_400) }
+        shoot("help", tab = "Settings", scrollTo = "Help and support", then = "Help and support", waitFor = "Mark this moment")
+    }
+
     @Test fun settings() = shoot("settings", tab = "Settings", waitFor = "This phone's car")
 
     @Test @Config(qualifiers = "+night")
     fun settingsDark() = shoot("settings-dark", tab = "Settings", waitFor = "This phone's car")
 
-    private fun shoot(name: String, tab: String? = null, waitFor: String? = null, open: String? = null, tile: String? = null, then: String? = null) {
+    private fun shoot(name: String, tab: String? = null, waitFor: String? = null, open: String? = null, tile: String? = null, then: String? = null, scrollTo: String? = null, then2: String? = null) {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             compose.waitForIdle()
             if (open != null) {
@@ -184,12 +231,16 @@ class ScreensTest {
                 compose.onAllNodesWithText(tile)[0].performClick()
                 compose.waitForIdle()
             }
-            if (then != null) {
-                compose.waitUntil(10_000) { compose.onAllNodes(hasText(then)).fetchSemanticsNodes().isNotEmpty() }
-                compose.onAllNodesWithText(then)[0].performClick()
+            if (tab != null) {
+                compose.onAllNodesWithText(tab)[0].performClick()
                 compose.waitForIdle()
             }
-            if (tab != null) compose.onAllNodesWithText(tab)[0].performClick()
+            if (scrollTo != null) compose.onAllNodesWithText(scrollTo)[0].performScrollTo()
+            for (tap in listOfNotNull(then, then2)) {
+                compose.waitUntil(10_000) { compose.onAllNodes(hasText(tap)).fetchSemanticsNodes().isNotEmpty() }
+                compose.onAllNodesWithText(tap)[0].performClick()
+                compose.waitForIdle()
+            }
             if (waitFor != null) compose.waitUntil(10_000) {
                 compose.onAllNodes(hasText(waitFor)).fetchSemanticsNodes().isNotEmpty()
             }
@@ -211,6 +262,9 @@ class ScreensTest {
 
     companion object {
         const val CAR = "BMW 435i xDrive Gran Coupe"
+
+        /** Glovebox 0.12's /api/app/canary/status. */
+        val STATUS = """{"ok":true,"enabled":true,"canEnable":true,"serverTime":1797800000,"device":{"id":"canary-demo01","name":"CANary","drives":47,"seenAt":${System.currentTimeMillis() / 1000 - 1800},"driveIds":[]}}"""
 
         /** Made-up data in the shape Glovebox 0.7's /api/app/sync returns. */
         val SYNC = """{"version":"3f2a9c01aa77b0de","server":{"glovebox":"0.7.0","canary":true,"locale":"en-US","currency":"$"},

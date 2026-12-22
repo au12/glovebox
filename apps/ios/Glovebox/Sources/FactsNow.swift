@@ -1,0 +1,123 @@
+import CoreBluetooth
+import Foundation
+import UIKit
+
+/// How things stand on this phone, on CANary and on the server right now: what `Checkup` judges.
+///
+/// The same as the Android app's `debug/FactsNow.kt`.
+@MainActor
+enum FactsNow {
+    /// What the server and CANary say when asked; kept between looks, since asking takes a moment.
+    struct Asked: Equatable {
+        var serverMs: Int?
+        var serverError = ""
+        var serverVersion = ""
+        var canaryOn: Bool?
+        var canEnable = false
+        var inGlovebox: Int?
+        var heardAt = 0
+        var clockOff: Int?
+        var storage: Bool?
+        var storageFreePct: Int?
+        var canaryError = ""
+        var waiting: Int?
+        /// Room on the phone; finding out takes a moment too.
+        var freeMb = 1000
+    }
+
+    static var permission: Bool { CBManager.authorization != .denied && CBManager.authorization != .restricted }
+
+    /// Asks the server and, when it is connected, CANary.
+    static func ask() async -> Asked {
+        let s = AppSettings.shared, store = Carrier.shared.store
+        let device = s.canary?.device ?? ""
+        let known = store.get(device)?.vehicleId ?? 0
+        let car = known > 0 ? known : s.vehicleId
+        var a = Asked()
+        a.freeMb = await Task.detached { Files.freeBytes() / (1024 * 1024) }.value
+        if s.signedIn {
+            let started = Date()
+            let r = await GloveboxClient().send("GET", "/api/app/canary/status?vehicleId=\(car)")
+            let ms = Int(Date().timeIntervalSince(started) * 1000), o = r.json
+            if r.status == 0 {
+                a.serverError = r.text
+            } else if r.status == 401 {
+                a.serverError = "it doesn't know this phone any more"
+            } else if o.isEmpty {
+                a.serverError = "something else answers in its place (HTTP \(r.status)), such as a Wi-Fi's sign-in page"
+            } else if r.status == 200 || (r.status == 404 && car <= 0) {
+                let d = o["device"] as? [String: Any]
+                a.serverMs = ms
+                a.serverVersion = AppModel.shared.garage.serverVersion
+                a.canaryOn = o["enabled"] == nil ? nil : Json.bool(o["enabled"])
+                a.canEnable = Json.bool(o["canEnable"])
+                a.inGlovebox = d.map { Json.int($0["drives"]) }
+                a.heardAt = Json.int(d?["seenAt"])
+                // drives that came another way: neither the phone nor CANary has to bring those
+                if !device.isEmpty, let ids = d?["driveIds"] as? [Any] { store.serverHas(device, Set(ids.compactMap { $0 as? String })) }
+            } else {
+                a.serverMs = ms
+                a.serverError = "HTTP \(r.status)"
+            }
+        }
+        guard CanaryLink.shared.state.isReady else { return a }
+        let r = await CanaryLink.shared.api(method: "GET", path: "/api/status")
+        guard r.status == 200, let st = Json.object(r.body) else { return a }
+        let storage = st["storage"] as? [String: Any], sync = st["sync"] as? [String: Any]
+        let time = Json.int((st["device"] as? [String: Any])?["time"]), total = Json.int(storage?["total"])
+        if time > 0 { a.clockOff = time - Int(Date().timeIntervalSince1970) }
+        a.storage = storage.map { Json.bool($0["present"]) }
+        if total > 0 { a.storageFreePct = 100 * Json.int(storage?["free"]) / total }
+        a.canaryError = CanarySetup.friendly(Json.str(sync?["last_error"]))
+        a.waiting = sync.map { Json.int($0["pending_trips"]) }
+        return a
+    }
+
+    /// Everything there is to know without asking anyone, with the last answers put in.
+    static func now(_ asked: Asked = Asked()) -> Facts {
+        let s = AppSettings.shared, link = CanaryLink.shared, carrier = Carrier.shared
+        let now = Date().timeIntervalSince1970
+        let c = carrier.carried(s.canary?.device)
+        let ready = link.state.isReady, collects = link.state.collects
+        func ago(_ t: Double) -> Int? { t > 0 ? Int(max(0, now - t)) : nil }
+        var f = Facts()
+        f.permission = permission && link.allowed
+        f.bluetooth = link.bluetoothOn || !link.started
+        f.paired = s.canary != nil
+        f.link = link.state
+        f.ended = s.canaryPeripheral.flatMap { link.endings[$0] } ?? ""
+        f.seenAgo = ready ? 0 : c.flatMap { ago($0.seenAt) }
+        if case let .ready(_, _, firmware, _) = link.state, !firmware.isEmpty { f.firmware = firmware } else { f.firmware = ready && !collects ? "Before 0.8" : c?.firmware ?? "" }
+        f.copying = link.collecting
+        f.car = link.collecting?.car ?? ""
+        f.awake = link.collecting?.awake ?? ""
+        if ready {
+            f.clockOff = asked.clockOff
+            f.storage = asked.storage
+            f.storageFreePct = asked.storageFreePct
+        }
+        f.canaryError = asked.canaryError
+        f.onCanary = ready && !collects ? asked.waiting ?? 0 : c?.waiting ?? 0
+        f.packing = link.collecting?.packing ?? 0
+        f.onPhone = c?.here ?? 0
+        f.phoneFreeMb = asked.freeMb
+        f.delivery = carrier.delivery
+        f.lastDeliveredAgo = c.flatMap { ago(max($0.checkinDeliveredAt, $0.drives.map(\.deliveredAt).max() ?? 0)) }
+        f.online = carrier.online
+        f.signedIn = s.signedIn
+        f.serverMs = asked.serverMs
+        f.serverError = asked.serverError
+        f.serverVersion = asked.serverVersion
+        f.canaryOn = asked.canaryOn
+        f.canEnable = asked.canEnable
+        if let c, c.vehicleId > 0 {
+            f.carName = AppModel.shared.garage.vehicle(c.vehicleId)?.name ?? (c.vehicleName.isEmpty ? "car \(c.vehicleId)" : c.vehicleName)
+        } else if ready && !collects {
+            f.carName = AppModel.shared.garage.vehicle(s.vehicleId)?.name ?? ""
+        }
+        f.inGlovebox = asked.inGlovebox
+        f.heardAgo = ago(Double(asked.heardAt))
+        f.backgroundRefresh = UIApplication.shared.backgroundRefreshStatus == .available
+        return f
+    }
+}

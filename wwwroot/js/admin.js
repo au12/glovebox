@@ -702,3 +702,24 @@ function adminSaveServerAddress() {
         setTimeout(adminRefresh, 1500);
     }).catch(function () { });
 }
+
+/* ───────────── help and diagnostics ───────────── */
+
+function adminSetDebug(input) {
+    var wanted = input.checked;
+    input.disabled = true;
+    adminPost('/Admin/Debug/Set', { on: wanted }).then(function () {
+        gbShowSaved(wanted ? 'Debug mode is on' : 'Debug mode is off');
+        adminRefresh();
+    }).catch(function () { input.checked = !wanted; }).finally(function () { input.disabled = false; });
+}
+function adminCopySummary(btn) {
+    $.get('/Admin/Debug/Summary', function (text) { adminCopy(text, btn); }, 'text').fail(function () { errorToast(genericErrorMessage()); });
+}
+function adminClearDebug() {
+    Swal.fire({ title: 'Delete what was recorded?', text: 'Debug mode itself stays as it is.', showCancelButton: true, confirmButtonText: 'Delete', cancelButtonText: 'Keep', confirmButtonColor: '#c0392b' })
+        .then(function (r) { if (r.isConfirmed) adminPost('/Admin/Debug/Clear').then(function () { gbShowSaved('Deleted'); adminRefresh(); }).catch(function () { }); });
+}
+function adminDeletePhoneReport(id) {
+    adminPost('/Admin/Debug/DeletePhoneReport', { id: id }).then(function () { gbShowSaved('Deleted'); adminRefresh(); }).catch(function () { adminRefresh(); });
+}

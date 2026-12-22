@@ -166,6 +166,17 @@ namespace CarCareTracker.Logic
             }
         }
 
+        /// <summary>The name of the phone whose token this is ("Pixel 9"), or null when it isn't a phone's.</summary>
+        public string? PhoneName(string? plainKey)
+        {
+            if (string.IsNullOrWhiteSpace(plainKey))
+            {
+                return null;
+            }
+            var record = _keys.GetAPIKeyByKey(StaticHelper.GetHash(plainKey.Trim()));
+            return record != null && record.Id != default && AppTokens.KindOf(record.Name) == AppTokens.Kind.Phone ? AppTokens.DisplayName(record.Name) : null;
+        }
+
         /// <summary>The vehicle's keys, without those that were deleted elsewhere (the API keys list, a deleted user).</summary>
         public CanaryKeyState State(int vehicleId)
         {

@@ -44,9 +44,10 @@ Glovebox runs on the same code base and reads and writes exactly the same data, 
 - **Settings that make sense.** Grouped into Appearance, Vehicles, Notifications, Units, Costs, Records, Automation and About, and every change saves on its own.
 - **An admin page that does what it says.** Add your family with a password and the cars they see, or invite them by link; set a new password when someone forgets theirs; link someone's phone with a QR code; see every phone, CANary device and key with when it was last used, and sign one out; set the address phones use; back up. Anything that needs doing is listed at the top. See [Admin](docs/admin.md).
 - **No search.** The global search, garage search and per-table search are gone. Tag filters remain.
-- **Android and iPhone apps.** Your garage, what's due, notes and documents offline, quick add that works without signal, and CANary in the car over Bluetooth. The Android app is attached to every release; the iPhone app is in TestFlight. See [Phone apps](docs/apps.md).
+- **Android and iPhone apps.** Your garage, what's due, notes and documents offline, quick add that works without signal, and CANary in the car over Bluetooth: the phone collects the drives by itself and brings them home. The Android app is attached to every release; the iPhone app is in TestFlight. See [Phone apps](docs/apps.md).
 - **An API that is the same on every server.** Everything Glovebox keeps about a car can be read and written under `/api/app` with real dates, numbers and flags, whatever language the server runs in; LubeLogger's `/api/vehicle` routes are all still there. See [Phone apps](docs/apps.md#the-full-api-records-vehicles-files).
 - **It tells you when the database is down** instead of showing an empty garage, and dates stay on the day you entered when the server's time zone changes.
+- **Help that helps.** "Check everything" in the apps goes through each step from the car to the server and has a button for what can be put right. When that isn't enough, one report file says where things get stuck, and a debug mode (off unless you switch it on) records the phone, the CANary and the server in one timeline, with everything personal left out. See [Help, debug mode and reports](docs/debug.md).
 - **Engine health straight from the car** (optional, off until you switch it on). A [CANary](https://github.com/au12/CANary) device in the diagnostic port keeps the odometer current and uploads every drive; Glovebox turns them into a weekly report. See [CANary diagnostics](#canary-diagnostics).
 
 Smaller fixes along the way:
@@ -133,7 +134,7 @@ Every account sets up its own notifications. Tokens and passwords are stored on 
 
 > CANary is optional and **off by default**. Until the owner account turns it on under **Admin > CANary**, Glovebox shows no trace of it: no tab, no extra scripts, nothing in the data folder. If you ran the earlier `ghcr.io/au12/glovebox:canary` image, switch the container to `latest`; your data is picked up and the switch is already on.
 
-[CANary](https://github.com/au12/CANary) is open firmware for the MeatPi WiCAN Pro, a small device that stays plugged into the car's OBD-II port. It watches the engine on every drive and, each time the car is back on your Wi-Fi, checks in with Glovebox. Every vehicle gets a **CANary** section under **Diagnostics**:
+[CANary](https://github.com/au12/CANary) is open firmware for the MeatPi WiCAN Pro, a small device that stays plugged into the car's OBD-II port. It watches the engine on every drive, and your phone (or your Wi-Fi) brings what it records to Glovebox. Every vehicle gets a **CANary** section under **Diagnostics**:
 
 ![Weekly report](docs/screenshots/canary-desktop-light.png)
 
@@ -167,7 +168,7 @@ Every account sets up its own notifications. Tokens and passwords are stored on 
 
 ### Connecting a device
 
-The easy way is the [Glovebox app](docs/apps.md): in the car with the ignition on, open **Settings > CANary > Set up CANary**. It finds the device over Bluetooth, picks the car, gives it this server's address and a key of its own (switching CANary on first if you're the owner account), and checks that Glovebox hears from it. After that, drives reach Glovebox through the phone when the car has no Wi-Fi.
+The easy way is the [Glovebox app](docs/apps.md#canary-and-the-phone): in the car with the ignition on, open **Settings > CANary > Look for CANary** and tap the one it finds. The app works out which car it is in and shows "It works" once Glovebox has heard from it (switching CANary on first if you're the owner account). From then on the phone connects by itself in the car, collects every drive and delivers it, now or when it's next online. Nothing has to be set on the device.
 
 Without the app:
 
@@ -197,6 +198,7 @@ If the package page on GitHub shows the image as private after the first build, 
 ## More
 
 - [CANary in Glovebox](docs/canary.md): the switch, the device API, what is kept and how a week of drives becomes a report
+- [Help, debug mode and reports](docs/debug.md): checking each step, the one file to send, what debug mode records and what it never does
 - [Phone apps](docs/apps.md): the Android and iPhone apps, signing a phone in, linking one with a QR code, CANary over Bluetooth, and the routes the apps use
 - [Development](docs/development.md): building, tests, releases and continuous integration
 - [Roadmap](ROADMAP.md): what shipped, what is planned (the iPhone and Android apps among it) and what was decided against

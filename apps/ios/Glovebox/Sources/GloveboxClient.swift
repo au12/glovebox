@@ -212,8 +212,29 @@ struct GloveboxClient {
         return r
     }
 
+    /// With debug mode on, each request gets a number the server's own record shows too.
+    private static func numbered(_ r: inout URLRequest) -> String {
+        guard Trace.on else { return "" }
+        let id = "i-" + String(format: "%06x", Int.random(in: 0..<(1 << 24)))
+        r.setValue(id, forHTTPHeaderField: "X-Request-Id")
+        return id
+    }
+
     private func request(_ method: String, _ path: String, body: Data? = nil, auth: Bool = true) async throws -> Data {
-        let r = try urlRequest(method, path, body: body, auth: auth)
+        var r = try urlRequest(method, path, body: body, auth: auth)
+        let id = Self.numbered(&r), started = Date()
+        func ms() -> Int { Int(Date().timeIntervalSince(started) * 1000) }
+        do {
+            let data = try await answer(r)
+            Trace.log("http", "id=\(id) \(method) \(path) -> ok, \(data.count) B in \(ms()) ms")
+            return data
+        } catch {
+            Trace.log("http", "id=\(id) \(method) \(path) -> \((error as? HttpError)?.code ?? 0) \(error.localizedDescription) in \(ms()) ms")
+            throw error
+        }
+    }
+
+    private func answer(_ r: URLRequest) async throws -> Data {
         let (data, resp) = try await NoRedirect.session.data(for: r)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         if (300..<400).contains(code) { throw HttpError(code: 401, message: "Signed out on the server. Sign in again.") }
@@ -246,6 +267,35 @@ struct GloveboxClient {
         while s.hasSuffix("0") { s.removeLast() }
         if s.hasSuffix(".") { s.removeLast() }
         return s
+    }
+}
+
+extension GloveboxClient: GloveboxServer {
+    /// One request, whatever comes of it: the answer's status and body, or 0 and why when the server couldn't be
+    /// reached. Being sent to the sign-in page means this phone's sign-in no longer works (401). Any other web page or
+    /// redirect is somebody else's: a hotel's Wi-Fi, a proxy.
+    func send(_ method: String, _ path: String, contentType: String? = nil, body: Data? = nil) async -> ServerAnswer {
+        let started = Date()
+        var id = ""
+        let a: ServerAnswer
+        do {
+            var r = try urlRequest(method, path, auth: true)
+            r.timeoutInterval = 90 // the last piece of a drive is answered once the server has unpacked and analysed it
+            id = Self.numbered(&r)
+            if let body, method != "GET" {
+                r.httpBody = body
+                r.setValue(contentType ?? "application/octet-stream", forHTTPHeaderField: "Content-Type")
+            }
+            let (data, resp) = try await NoRedirect.session.data(for: r)
+            let h = resp as? HTTPURLResponse
+            let code = h?.statusCode ?? 0
+            let toSignIn = (300..<400).contains(code) && (h?.value(forHTTPHeaderField: "Location") ?? "").lowercased().contains("/login")
+            a = toSignIn ? ServerAnswer(401, "") : ServerAnswer(code, data)
+        } catch {
+            a = ServerAnswer(0, error.localizedDescription)
+        }
+        Trace.log("http", "id=\(id) \(method) \(path) out=\(body?.count ?? 0) -> \(a.status) in \(Int(Date().timeIntervalSince(started) * 1000)) ms \(String(decoding: a.body.prefix(300), as: UTF8.self))")
+        return a
     }
 }
 

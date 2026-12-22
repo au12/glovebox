@@ -95,6 +95,10 @@ namespace CarCareTracker.Models
         public long FirstSeenAt { get; set; }
         public int Checkins { get; set; }
         public int PendingTrips { get; set; }
+        /// <summary>The phone that brought its last check-in; empty when it came over Wi-Fi.</summary>
+        public string SeenThrough { get; set; } = string.Empty;
+        /// <summary>Unix seconds of when the last drive came in; 0 for none yet.</summary>
+        public long LastDriveArrived { get; set; }
         public int Drives { get; set; }
         public long RawBytes { get; set; }
         public string? LinkCode { get; set; }

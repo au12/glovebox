@@ -3,6 +3,7 @@ package com.au12.glovebox.ui
 import android.annotation.SuppressLint
 import android.content.Context
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -20,10 +21,14 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -32,12 +37,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.au12.glovebox.canary.LinkState
 import com.au12.glovebox.canary.PhoneCanary
+import com.au12.glovebox.data.DueStatus
 import com.au12.glovebox.data.EventLog
 import com.au12.glovebox.data.Outbox
 import com.au12.glovebox.data.Settings
 import com.au12.glovebox.service.CanaryLinkService
 import com.au12.glovebox.sync.SyncWorker
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.text.DateFormat
@@ -75,12 +87,34 @@ fun CanaryDeviceScreen(onExit: () -> Unit) {
         onDispose { CanaryLinkService.send(ctx, CanaryLinkService.ACTION_VIEW) { putExtra(CanaryLinkService.EXTRA_ON, false) } }
     }
     val state by CanaryLinkService.state.collectAsState()
-    when (val st = state) {
-        is LinkState.Ready -> CanaryPages(onExit) { m, p, q, b ->
-            val r = runBlocking { CanaryLinkService.api(m, p, q, b) }
-            if (r == null) Triple(503, "application/json", "{\"ok\":false,\"error\":\"CANary isn't connected\"}".toByteArray())
-            else Triple(r.status, r.contentType.ifBlank { "application/json" }, r.body)
+    var opened by remember(settings.canaryMac) { mutableStateOf(false) }
+    var away by remember { mutableStateOf(false) }
+    LaunchedEffect(state) {
+        when (state) {
+            is LinkState.Ready -> { opened = true; away = false }
+            is LinkState.Refused -> opened = false
+            else -> { delay(2_500); away = true } // a short drop isn't worth a word
         }
+    }
+    // The pages stay up when the connection drops: whatever someone was reading, typing or installing goes on a
+    // moment later, once the phone has connected again.
+    if (opened || state is LinkState.Ready) {
+        Column(Modifier.fillMaxSize()) {
+            if (away) Notice((state as? LinkState.Failed)?.takeIf { it.stuck }?.reason ?: "Connecting to CANary again. It's out of range, or asleep with the car off.",
+                Modifier.padding(horizontal = 16.dp, vertical = 8.dp), tone = DueStatus.SOON)
+            CanaryPages(onExit, modifier = Modifier.weight(1f)) { m, p, q, b ->
+                val r = runBlocking {
+                    // a request made during a short drop waits for the connection to come back
+                    withTimeoutOrNull(8_000) { CanaryLinkService.state.first { it is LinkState.Ready } }
+                    CanaryLinkService.api(m, p, q, b)
+                }
+                if (r == null) Triple(503, "application/json", "{\"ok\":false,\"error\":\"CANary isn't connected\"}".toByteArray())
+                else Triple(r.status, r.contentType.ifBlank { "application/json" }, r.body)
+            }
+        }
+        return
+    }
+    when (val st = state) {
         is LinkState.Refused -> CodeEntry(st.reason) { code -> CanaryPairing.retry(ctx, code) }
         is LinkState.Failed -> Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Hint(st.reason)
@@ -98,7 +132,7 @@ fun CanaryDeviceScreen(onExit: () -> Unit) {
 private fun CodeEntry(reason: String, onCode: (String) -> Unit) {
     var code by remember { mutableStateOf("") }
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Hint("$reason. Enter the 6-digit code from CANary's page under Settings › Phone app. Glovebox fills it in by itself once CANary has checked in over Wi-Fi.")
+        Hint("$reason. Enter the 6-digit code from CANary's page under Settings › Phone app. Glovebox fills it in by itself once it has heard from CANary.")
         OutlinedTextField(code, { v -> code = v.filter(Char::isDigit).take(6) }, label = { Text("Pairing code") },
             singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), modifier = Modifier.fillMaxWidth())
         Button(onClick = { onCode(code) }, enabled = code.length == 6) { Text("Pair") }
@@ -107,18 +141,22 @@ private fun CodeEntry(reason: String, onCode: (String) -> Unit) {
 
 @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
 @Composable
-private fun CanaryPages(onExit: () -> Unit, onPhone: Boolean = false, api: CanaryApi) {
+private fun CanaryPages(onExit: () -> Unit, onPhone: Boolean = false, modifier: Modifier = Modifier.fillMaxSize(), api: CanaryApi) {
     val ctx = LocalContext.current
-    var view: WebView? = null
+    val scope = rememberCoroutineScope()
+    var view by remember { mutableStateOf<WebView?>(null) }
+    var crashes by remember { mutableIntStateOf(0) }
     BackHandler { val w = view; if (w != null && w.canGoBack()) w.goBack() else onExit() }
-    AndroidView(modifier = Modifier.fillMaxSize(), factory = { c ->
+    key(crashes) { AndroidView(modifier = modifier, onRelease = { it.destroy() }, factory = { c ->
         WebView(c).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.allowFileAccess = false
             settings.allowContentAccess = false
-            addJavascriptInterface(Bridge(ctx.applicationContext, api), "CanaryBridge")
+            addJavascriptInterface(Bridge(ctx.applicationContext, api, scope, this), "CanaryBridge")
             webViewClient = object : WebViewClient() {
+                /** Android may end the page's process to save memory; without this the whole app would go with it. */
+                override fun onRenderProcessGone(v: WebView, detail: RenderProcessGoneDetail): Boolean { crashes++; return true }
                 override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest) = !r.url.toString().startsWith(ORIGIN)
                 override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest): WebResourceResponse? {
                     val url = r.url
@@ -147,13 +185,21 @@ private fun CanaryPages(onExit: () -> Unit, onPhone: Boolean = false, api: Canar
             loadUrl("$ORIGIN/index.html")
             view = this
         }
-    })
+    }) }
 }
 
 /** Sends the pages' changes (POST and the like); GETs come through shouldInterceptRequest. */
-private class Bridge(private val context: Context, private val api: CanaryApi) {
+private class Bridge(private val context: Context, private val api: CanaryApi, private val scope: CoroutineScope, private val view: WebView) {
+    /** Starts a request; its answer goes back into the page when it is there, and the page stays alive meanwhile. */
     @JavascriptInterface
-    fun api(method: String, url: String, body: String?): String {
+    fun start(id: Int, method: String, url: String, body: String?) {
+        scope.launch(Dispatchers.IO) {
+            val answer = runCatching { ask(method, url, body) }.getOrElse { "500\n{\"ok\":false}" }
+            view.post { view.evaluateJavascript("window.__canaryAnswer($id, ${JSONObject.quote(answer)})", null) }
+        }
+    }
+
+    private fun ask(method: String, url: String, body: String?): String {
         if (!url.startsWith(ORIGIN) && !url.startsWith("/")) return "403\n{\"ok\":false,\"error\":\"not allowed\"}"
         val u = android.net.Uri.parse(url)
         val path = u.path ?: "/"
@@ -186,11 +232,15 @@ private class Bridge(private val context: Context, private val api: CanaryApi) {
 
 /** Routes the pages' non-GET API calls through the bridge, since WebView can't see request bodies. */
 private fun inject(html: String, onPhone: Boolean): String {
-    val script = """<script>window.CANARY_APP=true;window.CANARY_APP_FEATURES=${CanaryAppCalls.FEATURES};${if (onPhone) "window.CANARY_APP_ENGINE=true;" else ""}(function(){const f=window.fetch.bind(window);window.fetch=function(input,init){init=init||{};
+    val script = """<script>window.CANARY_APP=true;window.CANARY_APP_FEATURES=${CanaryAppCalls.FEATURES};${if (onPhone) "window.CANARY_APP_ENGINE=true;" else ""}(function(){const f=window.fetch.bind(window);const asked={};let n=0;
+window.__canaryAnswer=(id,r)=>{const w=asked[id];delete asked[id];if(w)w(r);};window.fetch=function(input,init){init=init||{};
 const m=(init.method||'GET').toUpperCase();const url=typeof input==='string'?input:input.url;
 if(m==='GET'||!/^(\/|https:\/\/canary\.phone\/)api\//.test(url))return f(input,init);
-const r=CanaryBridge.api(m,url,typeof init.body==='string'?init.body:null);const i=r.indexOf('\n');
-return Promise.resolve(new Response(r.slice(i+1),{status:parseInt(r.slice(0,i),10)||500,headers:{'Content-Type':'application/json'}}));};})();</script>"""
+return new Promise((ok,no)=>{const id=++n,s=init.signal,stop=()=>{delete asked[id];no(new DOMException('Aborted','AbortError'));};
+if(s){if(s.aborted)return stop();s.addEventListener('abort',stop);}
+asked[id]=r=>{if(s)s.removeEventListener('abort',stop);const i=r.indexOf('\n');
+ok(new Response(r.slice(i+1),{status:parseInt(r.slice(0,i),10)||500,headers:{'Content-Type':'application/json'}}));};
+CanaryBridge.start(id,m,url,typeof init.body==='string'?init.body:null);});};})();</script>"""
     val i = html.indexOf("<head>")
     return if (i >= 0) html.substring(0, i + 6) + script + html.substring(i + 6) else script + html
 }

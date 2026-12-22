@@ -1,0 +1,182 @@
+package com.au12.glovebox.canary
+
+/** What someone can tap to put a check right. */
+enum class Fix { NONE, PERMISSION, BLUETOOTH, PAIR, CODE, CONNECT, SET_UP, ENABLE, SIGN_IN, CHOOSE_CAR, BATTERY, UPDATE, RETRY }
+
+enum class Verdict { GOOD, BUSY, WARN, BAD, UNKNOWN }
+
+/** One step of a drive's way from the car to Glovebox: whether it works, in plain words, and what to do when it doesn't. */
+data class Check(val title: String, val verdict: Verdict, val text: String, val fix: Fix = Fix.NONE)
+
+/** Everything the checks look at. Gathered by the app; null is "not known". */
+data class Facts(
+    val permission: Boolean = true,
+    val bluetooth: Boolean = true,
+    val paired: Boolean = true,
+    /** Android still lets the app start in the background for this CANary (its companion link). */
+    val companion: Boolean = true,
+    val link: LinkState = LinkState.Off,
+    /** Why the last connection ended. */
+    val ended: String = "",
+    /** Seconds since the phone last talked to CANary. */
+    val seenAgoS: Long? = null,
+    val firmware: String = "",
+    val car: String = "",
+    val awake: String = "",
+    /** CANary's clock against the phone's, in seconds. */
+    val clockOffS: Long? = null,
+    val storage: Boolean? = null,
+    val storageFreePct: Int? = null,
+    /** CANary's own last failed upload, when it sends by itself. */
+    val canaryError: String = "",
+    val onCanary: Int = 0,
+    val packing: Int = 0,
+    val copying: Collecting? = null,
+    val onPhone: Int = 0,
+    val phoneFreeMb: Long = 1000,
+    val delivery: Delivery = Delivery(),
+    val lastDeliveredAgoS: Long? = null,
+    val online: Boolean = true,
+    val signedIn: Boolean = true,
+    /** Null: not asked, or no answer. */
+    val serverMs: Long? = null,
+    val serverError: String = "",
+    val serverVersion: String = "",
+    val canaryOn: Boolean? = null,
+    val canEnable: Boolean = false,
+    val carName: String = "",
+    val inGlovebox: Int? = null,
+    val heardAgoS: Long? = null,
+    val battery: Boolean = true,
+)
+
+/**
+ * "Why isn't it working?", answered step by step along the way a drive takes: the phone, CANary, the copy on the
+ * phone, the server. The screen shows it with a button beside what can be fixed; a debug report starts with it.
+ *
+ * Plain Kotlin. The same in the iPhone app (`Checkup.swift`); change both together.
+ */
+object Checkup {
+    private fun ago(s: Long) = when {
+        s < 90 -> "just now"
+        s < 5400 -> "${(s + 30) / 60} min ago"
+        s < 129_600 -> "${(s + 1800) / 3600} h ago"
+        else -> "${(s + 43_200) / 86_400} days ago"
+    }
+    private fun n(count: Int, one: String, many: String = one + "s") = "$count ${if (count == 1) one else many}"
+    private fun older(version: String, than: String): Boolean {
+        val a = version.split('.').map { it.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }
+        val b = than.split('.').map { it.toIntOrNull() ?: 0 }
+        for (i in 0 until maxOf(a.size, b.size)) { val d = a.getOrElse(i) { 0 } - b.getOrElse(i) { 0 }; if (d != 0) return d < 0 }
+        return false
+    }
+
+    fun run(f: Facts): List<Check> = listOfNotNull(phone(f), canary(f), firmware(f), clock(f), storage(f), copying(f), car(f), server(f), delivered(f), background(f))
+
+    /** The first thing in the way, or null when nothing is. */
+    fun problem(f: Facts): Check? = run(f).let { all -> all.firstOrNull { it.verdict == Verdict.BAD } ?: all.firstOrNull { it.verdict == Verdict.WARN } }
+
+    private fun phone(f: Facts) = when {
+        !f.permission -> Check("This phone", Verdict.BAD, "Glovebox isn't allowed to use Bluetooth. Allow Nearby devices.", Fix.PERMISSION)
+        !f.bluetooth -> Check("This phone", Verdict.BAD, "Bluetooth is off.", Fix.BLUETOOTH)
+        else -> Check("This phone", Verdict.GOOD, "Bluetooth is on and Glovebox may use it.")
+    }
+
+    private fun canary(f: Facts): Check {
+        val t = "CANary"
+        val link = f.link
+        val seen = f.seenAgoS?.let { "Last connected ${ago(it)}." }.orEmpty()
+        return when {
+            !f.paired -> Check(t, Verdict.BAD, "No CANary is paired with this phone.", Fix.PAIR)
+            link is LinkState.Ready -> Check(t, Verdict.GOOD, "Connected" + when (f.car) { "running" -> ", the engine is running."; "ignition_on" -> ", the ignition is on."; "" -> "."; else -> ". The car is off" + (if (f.awake.isBlank()) " and CANary is about to sleep." else ".") })
+            link is LinkState.Refused -> Check(t, Verdict.BAD, "${link.reason}.", Fix.CODE)
+            link is LinkState.Failed && link.stuck -> Check(t, Verdict.BAD, link.reason, if (link.reason == "Bluetooth is off") Fix.BLUETOOTH else Fix.CONNECT)
+            f.ended == "asleep" -> Check(t, Verdict.GOOD, "Asleep, as it should be with the car off. It connects by itself on the next drive. $seen".trim())
+            link == LinkState.Pairing || link == LinkState.Connecting && (f.seenAgoS == null || f.seenAgoS < 15 * 60) -> Check(t, Verdict.BUSY, "Looking for it. It's awake while the car is on and a few minutes after. $seen".trim())
+            f.seenAgoS == null -> Check(t, Verdict.WARN, "The phone hasn't connected to it yet. Switch the ignition on and stay near the car.", Fix.CONNECT)
+            f.seenAgoS > 14 * 86_400 -> Check(t, Verdict.WARN, "Not seen for a while. $seen Is it still plugged in?", Fix.CONNECT)
+            else -> Check(t, Verdict.UNKNOWN, "Not in range, or asleep with the car off. It connects by itself on the next drive. $seen".trim(), Fix.CONNECT)
+        }
+    }
+
+    private fun firmware(f: Facts): Check? = when {
+        f.firmware.isBlank() -> null
+        older(f.firmware, "0.8.0") -> Check("CANary's firmware", Verdict.WARN,
+            "${f.firmware} sends its drives through the phone, which only works while both are connected and online. From 0.8.0 the phone collects them and delivers them whenever it can. Update it from its page: Settings, Update CANary.", Fix.UPDATE)
+        else -> Check("CANary's firmware", Verdict.GOOD, f.firmware)
+    }
+
+    private fun clock(f: Facts): Check? = when {
+        f.clockOffS == null -> null
+        kotlin.math.abs(f.clockOffS) > 120 -> Check("CANary's clock", Verdict.WARN, "It is ${kotlin.math.abs(f.clockOffS) / 60} minutes off. The phone sets it whenever they connect.", Fix.RETRY)
+        else -> Check("CANary's clock", Verdict.GOOD, "Right.")
+    }
+
+    private fun storage(f: Facts): Check? = when {
+        f.storage == null -> null
+        f.storage == false -> Check("CANary's storage", Verdict.BAD, "It has no SD card it can use, so drives are checked but not recorded.")
+        (f.storageFreePct ?: 100) < 5 -> Check("CANary's storage", Verdict.WARN, "Nearly full (${f.storageFreePct}% free). It makes room as drives reach Glovebox.")
+        else -> Check("CANary's storage", Verdict.GOOD, "Recording" + (f.storageFreePct?.let { ", $it% free." } ?: "."))
+    }
+
+    private fun copying(f: Facts): Check? {
+        val t = "Drives, from CANary to the phone"
+        val c = f.copying
+        return when {
+            !f.paired -> null
+            c?.shares == false -> Check(t, Verdict.WARN, "CANary keeps its drives to itself: \"Upload recorded drives\" is off on its Glovebox page.", Fix.UPDATE)
+            f.link is LinkState.Ready && !f.link.collects && f.canaryError.isNotBlank() -> Check(t, Verdict.WARN, f.canaryError, Fix.SET_UP)
+            f.phoneFreeMb < 200 -> Check(t, Verdict.BAD, "This phone is nearly full (${f.phoneFreeMb} MB free), so nothing is copied. Make some room.")
+            c != null && c.drive.isNotEmpty() && c.have < c.size && !c.recording -> Check(t, Verdict.BUSY, "Copying one now, ${100 * c.have / c.size.coerceAtLeast(1)}%" + (if (f.onCanary > 1) ", ${f.onCanary - 1} more to go." else "."))
+            c != null && c.driving -> Check(t, Verdict.GOOD, "This drive is copied as you go." + if (f.onCanary > 0) " ${n(f.onCanary, "earlier drive")} still to copy." else "")
+            f.link is LinkState.Ready && f.packing > 0 -> Check(t, Verdict.BUSY, "CANary is getting ${n(f.packing, "drive")} ready to copy.")
+            f.onCanary > 0 && f.link is LinkState.Ready && !f.link.collects -> Check(t, Verdict.BUSY, "${n(f.onCanary, "drive")} on CANary. This firmware sends them itself, one at a time; keep the phone near.")
+            f.onCanary > 0 -> Check(t, if (f.link is LinkState.Ready) Verdict.BUSY else Verdict.UNKNOWN, "${n(f.onCanary, "drive")} still on CANary. ${if (f.link is LinkState.Ready) "Copying them now." else "Copied the next time they connect."}")
+            f.seenAgoS == null -> null
+            else -> Check(t, Verdict.GOOD, "The phone has every drive.")
+        }
+    }
+
+    private fun car(f: Facts): Check? = when {
+        f.seenAgoS == null -> null
+        f.carName.isBlank() -> Check("The car", Verdict.BAD, "Which car is this CANary in? Glovebox can't tell from its VIN.", Fix.CHOOSE_CAR)
+        else -> Check("The car", Verdict.GOOD, f.carName)
+    }
+
+    private fun server(f: Facts): Check {
+        val t = "Glovebox"
+        return when {
+            !f.signedIn || f.delivery.blocked == Blocked.SIGNED_OUT -> Check(t, Verdict.BAD, "This phone is signed out of Glovebox. Sign in again.", Fix.SIGN_IN)
+            !f.online -> Check(t, Verdict.WARN, "This phone is offline. Drives wait on it and go as soon as it's back.")
+            f.serverMs == null && f.serverError.isNotBlank() -> Check(t, Verdict.BAD, "The server doesn't answer: ${f.serverError}. Drives wait on the phone meanwhile.", Fix.RETRY)
+            f.canaryOn == false -> Check(t, Verdict.BAD, if (f.canEnable) "CANary is switched off on your server. You can switch it on from here." else "CANary is switched off on this server. Ask whoever runs it to switch it on (Admin, CANary).", if (f.canEnable) Fix.ENABLE else Fix.NONE)
+            f.delivery.blocked == Blocked.NOT_ALLOWED -> Check(t, Verdict.BAD, "Your account can see ${f.carName.ifBlank { "this car" }} but not add to it. Ask for the Editor role.")
+            f.serverMs == null -> Check(t, Verdict.UNKNOWN, "Not checked yet.")
+            else -> Check(t, Verdict.GOOD, "Answers in ${f.serverMs} ms" + (if (f.serverVersion.isBlank()) "." else ", version ${f.serverVersion}."))
+        }
+    }
+
+    private fun delivered(f: Facts): Check? {
+        val t = "Drives, from the phone to Glovebox"
+        val d = f.delivery
+        val there = f.inGlovebox?.let { "${n(it, "drive")} in Glovebox" }
+        return when {
+            d.busy -> Check(t, Verdict.BUSY, "Sending one now" + (if (d.size > 0) ", ${100 * d.sent / d.size}%." else "."))
+            f.onPhone > 0 && d.blocked == Blocked.NOTHING -> Check(t, Verdict.BUSY, "${n(f.onPhone, "drive")} on the phone, about to go.", Fix.RETRY)
+            f.onPhone > 0 -> Check(t, Verdict.WARN, "${n(f.onPhone, "drive")} on the phone, waiting" + when (d.blocked) {
+                Blocked.OFFLINE -> " for the server" + (if (d.detail.isBlank()) "." else " (${d.detail}).")
+                Blocked.NO_CAR -> " to know which car."
+                else -> "."
+            }, if (d.blocked == Blocked.NO_CAR) Fix.CHOOSE_CAR else Fix.RETRY)
+            there == null && f.heardAgoS == null -> null
+            else -> Check(t, Verdict.GOOD, listOfNotNull(there, (f.lastDeliveredAgoS ?: f.heardAgoS)?.let { "last heard from CANary ${ago(it)}" }).joinToString(", ").replaceFirstChar { it.uppercase() } + ".")
+        }
+    }
+
+    private fun background(f: Facts): Check? = when {
+        !f.paired -> null
+        !f.companion -> Check("In the background", Verdict.WARN, "Android has lost the link between the app and CANary, so it only connects while the app is open. Pair it again.", Fix.PAIR)
+        !f.battery -> Check("In the background", Verdict.WARN, "Android may stop Glovebox to save power, and then it doesn't connect by itself in the car. Allow it to run.", Fix.BATTERY)
+        else -> Check("In the background", Verdict.GOOD, "Connects by itself in the car, with the app closed.")
+    }
+}

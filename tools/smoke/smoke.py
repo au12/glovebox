@@ -16,6 +16,9 @@ What it checks:
   - a server that already holds CANary data starts with the switch on (the upgrade path)
   - the phone apps' API: sign-in, sync, and /api/app's typed records, vehicles, summary and uploads,
     for every record kind, including on a server whose language writes decimals with a comma
+  - what a phone brings for CANary: a check-in taken hours ago, a drive in pieces, another car's drive
+  - debug mode: off by default and without a trace, who may switch it on, what it records and what it
+    leaves out, reports from phones, the one file to download
   - service goals: starters, nesting, logging a goal, inspections, changing and deleting goals, the
     service type list and suggestions, and both in the backup
   - the Unraid template's two copies are identical
@@ -319,6 +322,43 @@ def main():
         token = (reply or {}).get("token") or ""
         check("a phone can sign in and gets a token of its own", status == 200 and reply.get("ok") and len(token) >= 20 and reply["server"]["canary"] is True, f"{status} {reply}")
         app = {"x-api-key": token}
+
+        print("What a phone brings for CANary (0.12)")
+        device_path = data / "canary" / f"v{vehicle}" / "device.json"
+        aj = dict(app, **{"Content-Type": "application/json"})
+        fresh = int(time.time())
+        status, reply = srv.json("POST", f"/api/canary/checkin?vehicleId={vehicle}&via=phone&at={fresh}&phone=whatever", body=json.dumps(dict(checkin2, time=fresh)).encode(), headers=aj)
+        known = json.loads(device_path.read_text())
+        check("a phone's own token is enough to deliver a check-in, and it is noted which phone", status == 200 and reply.get("ok") and "have_profile" in reply
+              and known.get("seenThrough") == "Smoke phone", f"{status} {reply} {known.get('seenThrough')}")
+        status, reply = srv.json("POST", f"/api/canary/checkin?vehicleId={vehicle}&via=phone&at={fresh - 7200}", body=json.dumps(dict(checkin2, fw="0.0.1", time=fresh - 7200)).encode(), headers=aj)
+        known = json.loads(device_path.read_text())
+        check("one it took two hours ago and brings now doesn't undo what is newer", status == 200 and reply.get("ok") and known.get("fw") != "0.0.1" and known.get("seenAt", 0) >= fresh - 5, f"{status} {known.get('fw')} {known.get('seenAt')}")
+        carried = "20261216T230406Z-smoke"
+        qc = f"vehicleId={vehicle}&enc=cnz&rawsize={len(raw3)}&rawcrc={zlib.crc32(raw3) & 0xFFFFFFFF:08x}&device=canary-smoke&start={start2 + 9000}"
+
+        def bring(off, piece, total=len(packed)):
+            return srv.json("POST", f"/api/canary/trips/{carried}/chunk?{qc}&offset={off}&total={total}&crc={zlib.crc32(piece) & 0xFFFFFFFF:08x}", body=piece, headers=dict(app, **{"Content-Type": "application/octet-stream"}))
+
+        bring(0, packed[:half])
+        status, reply = srv.json("GET", f"/api/canary/trips/{carried}/status?vehicleId={vehicle}&enc=cnz", headers=app)
+        status2, again = bring(0, packed[:half])
+        check("a drive the phone brings goes on from where the server says it stopped, however often a piece comes", status == 200 and reply.get("received") == half
+              and again.get("received") == half and again.get("complete") is not True, f"{status} {reply} / {status2} {again}")
+        status, reply = bring(half, packed[half:])
+        check("and is complete with the last piece", status == 200 and reply.get("complete") is True and reply.get("kept", True) is True, f"{status} {reply}")
+        carried = "20261216T233406Z-smoke"
+        qc = f"vehicleId={vehicle}&device=canary-smoke&start={now - 500}"
+        status, reply = bring(0, other, len(other))
+        check("a drive of another car is said to be done with but not kept, so the phone lets go of it", status == 200 and reply.get("complete") is True and reply.get("kept") is False, f"{status} {reply}")
+        status, view = srv.json("GET", f"/api/app/canary/status?vehicleId={vehicle}", headers=app)
+        dev = (view or {}).get("device") or {}
+        check("the phone can ask which drives are here, so it doesn't collect them again", status == 200 and {trip, trip_packed} <= set(dev.get("driveIds") or []) and carried not in dev["driveIds"]
+              and dev.get("lastDriveArrived", 0) >= fresh - 5 and dev.get("seenThrough") == "Smoke phone", f"{status} {str(dev)[:300]}")
+        status, view = srv.json("GET", "/api/app/debug", headers=app)
+        check("debug mode is off unless someone switches it on, and leaves nothing behind", status == 200 and view.get("on") is False and not (data / "glovebox" / "debug").exists()
+              and "debug.js" not in srv.get("/Home/Index")[1].decode("utf-8", "replace"), f"{status} {view}")
+
         status, sync = srv.json("GET", "/api/app/sync", headers=app)
         v1 = next((v for v in (sync or {}).get("vehicles", []) if v["id"] == vehicle), None)
         check("the sync lists the garage with what's due, notes and documents", status == 200 and v1 is not None and isinstance(v1["due"], list) and v1["canary"] is True
@@ -803,6 +843,72 @@ def main():
         time.sleep(1)
         status, page = web("GET", "/Admin#keys")
         check("the admin page shows when each key was last used", status == 200 and "used just now" in page, str(status))
+
+        print("Debug mode and reports (0.12)")
+        record = secure / "data" / "glovebox" / "debug"
+        status, view = srv.json("GET", "/api/app/debug", headers=sh)
+        status2, reply = srv.json("POST", "/api/app/debug", body=b'{"on":true}', headers=sh)
+        check("only an admin switches the server's debug mode on", status == 200 and view.get("on") is False and view.get("canChange") is False and status2 == 403 and not record.exists(), f"{status} {view} / {status2} {reply}")
+        status, reply = srv.json("POST", "/api/debug/client", body=b'["before it is on"]', headers=oh)
+        check("a page's errors go nowhere while it is off", status == 200 and reply.get("on") is False and not record.exists(), f"{status} {reply}")
+        status, reply = srv.json("POST", "/api/app/debug", body=b'{"on":true}', headers=oh)
+        check("the owner's phone switches it on, for a week", status == 200 and reply.get("on") is True and 6 * 86400 < reply.get("until", 0) - time.time() < 8 * 86400, f"{status} {reply}")
+        status, page = web("GET", "/Admin")
+        check("the pages say so to the browser, and the admin page shows the record", status == 200 and "debug.js" in page and "Help and diagnostics" in page, str(status))
+        srv.json("GET", "/api/app/sync", headers=dict(oh, **{"X-Request-Id": "a-5m0ke1"}))
+        srv.json("GET", "/api/app/canary/vehicle?vin=WBA4B3C51GG123456&token=hunter2hunter2", headers=dict(oh, **{"X-Request-Id": "a-5m0ke2"}))
+        srv.json("POST", f"/api/canary/checkin?vehicleId={car}&via=phone&at={int(time.time())}", body=json.dumps(checkin).encode(), headers=dict(sh, **{"X-Request-Id": "a-5m0ke3"}))
+        srv.json("GET", "/api/app/vehicles/987654/summary", headers=dict(oh, **{"X-Request-Id": "not a number!"}))
+        srv.json("POST", "/api/debug/client", body=json.dumps(["error TypeError: x is undefined at gb.js:12", "a mail to sarah@example.com"]).encode(), headers=oh)
+        status, _ = srv.json("GET", "/api/app/debug/server", headers=sh)
+        status2, part = srv.json("GET", "/api/app/debug/server", headers=oh)
+        files = {f["name"]: f["text"] for f in (part or {}).get("files", [])}
+        lines = files.get("server.log", "").splitlines()
+        by_id = {i: next((l for l in lines if f"id={i} " in l), "") for i in ("a-5m0ke1", "a-5m0ke2", "a-5m0ke3")}
+        check("an admin's phone gets the server's part for its report; others don't", status == 403 and status2 == 200 and {"summary.md", "server.json", "canary.json", "keys.json", "problems.txt", "server.log"} <= set(files), f"{status} {status2} {list(files)}")
+        check("every request is there with the phone's own number for it, its answer and its time", "GET /api/app/sync 200 ms=" in by_id["a-5m0ke1"] and "through=someone's iPhone" in by_id["a-5m0ke3"], str(by_id))
+        check("a request number that isn't one gets the server's own", "not a number" not in files.get("server.log", "") and any("/987654/" in l and "id=s-" in l and " 404 " in l for l in lines), str([l for l in lines if "987654" in l])[:300])
+        check("what a page reported is there", any(" web " in l and "TypeError" in l for l in lines), str(lines[-5:]))
+        everything = "\n".join(files.values())
+        everything_lower = everything.lower()
+        named = [w for w in ("sarah", "brother", "cousin") if w in everything_lower]
+        check("nobody's name is in it: accounts are numbers, phones are someone's", not named and "someone's iPhone" in everything.replace("\\u0027", "'"), str(named) + str([l for l in everything.splitlines() if "sarah" in l.lower()][:2]))
+        leaks = [w for w in ("hunter2", "GG123456", "sarah@example.com", "owner-pass", owner_token, sarah_token, key2 or "none", "246810", "glovebox.example.com") if w in everything]
+        check("no key, code, password, address, e-mail address or whole VIN is in it", not leaks and "WBA4B3C51GG" in everything, str(leaks))
+        check("the summary names the CANary and what the requests did", "# Glovebox server report" in files.get("summary.md", "") and "## CANary devices" in files.get("summary.md", "") and "GET /api/app/sync" in files.get("summary.md", ""), files.get("summary.md", "")[:300])
+        made = __import__("io").BytesIO()
+        with zipfile.ZipFile(made, "w") as z:
+            z.writestr("summary.md", "# a phone's report\n" * 20)
+        status, reply = srv.json("POST", "/api/app/debug/report", body=made.getvalue(), headers=dict(sh, **{"Content-Type": "application/zip"}))
+        report_id = (reply or {}).get("id") or ""
+        status2, reply2 = srv.json("POST", "/api/app/debug/report", body=b"<html>" * 50, headers=dict(sh, **{"Content-Type": "application/zip"}))
+        check("anyone's phone can send its report here; something else is refused", status == 200 and report_id.endswith(".zip") and status2 == 400, f"{status} {reply} / {status2} {reply2}")
+        status, page = web("GET", "/Admin")
+        help_part = page.split('data-admin-part="help"', 1)[-1]
+        check("the admin page lists it with the phone's name", report_id != "" and report_id in help_part and "Sarah&#x27;s iPhone" in help_part.split("Reports from phones", 1)[-1], report_id)
+        with browser.open(srv.base + "/Admin/Debug/Report", timeout=60) as r:
+            whole = zipfile.ZipFile(__import__("io").BytesIO(r.read()))
+        check("the one file to download holds the server's side and the phone's", {"README.txt", "summary.md", "server.log", f"phones/{report_id}"} <= set(whole.namelist()), str(whole.namelist()))
+        codes = []
+        for path in ("/Admin/Debug/Report", "/Admin/Debug/Summary", f"/Admin/Debug/PhoneReport?id={report_id}"):
+            try:
+                r = other.open(srv.base + path, timeout=60)
+                codes.append(r.status if "/Admin/Debug" in r.url else 403) # sent elsewhere is a no as well
+            except urllib.error.HTTPError as e:
+                codes.append(e.code)
+        check("someone who isn't an admin gets none of it", codes == [403, 403, 403], str(codes))
+        status, reply = web("POST", "/Admin/Debug/DeletePhoneReport", {"id": "../../config/serverConfig.json"})
+        status2, reply2 = web("POST", "/Admin/Debug/DeletePhoneReport", {"id": report_id})
+        check("a phone's report can be deleted, and nothing but a report", status == 404 and status2 == 200 and (secure / "data" / "config" / "serverConfig.json").exists(), f"{status} {status2}")
+        status, reply = web("POST", "/Admin/Debug/Set", {"on": "false"})
+        time.sleep(0.6)
+        before = sum(f.stat().st_size for f in record.glob("server-*"))
+        srv.json("GET", "/api/app/sync", headers=oh)
+        time.sleep(0.6)
+        after = sum(f.stat().st_size for f in record.glob("server-*"))
+        check("switched off, nothing more is written and what was recorded stays", status == 200 and reply.get("on") is False and before > 0 and after == before, f"{status} {reply} {before} {after}")
+        status, _ = web("POST", "/Admin/Debug/Clear", {})
+        check("deleting the record deletes it", status == 200 and not list(record.glob("server-*")), str(list(record.glob("*"))))
     finally:
         srv.stop()
 

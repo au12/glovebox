@@ -1,0 +1,464 @@
+package com.au12.glovebox.canary
+
+import com.au12.glovebox.debug.DeviceTrace
+import com.au12.glovebox.debug.Trace
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.util.zip.CRC32
+import kotlin.random.Random
+
+private fun crc(b: ByteArray) = "%08x".format(CRC32().apply { update(b) }.value)
+
+/** A CANary that never was: speaks the link as the device does, and misbehaves on request. */
+private class FakeCanary(val drives: MutableMap<String, ByteArray>, val old: Boolean = false) {
+    var hangUpAfterPieces = Int.MAX_VALUE
+    var lateMs = 0L
+    var swallow: (String) -> Boolean = { false }
+    var damageOnce = false
+    val held = HashMap<String, String>()
+    val copying = HashMap<String, String>()
+    val askedBy = LinkedHashSet<String>()
+    val delivered = LinkedHashSet<String>()
+    val asked = ArrayList<String>()
+    var growing: String? = null
+    var grown = 0
+    var clock = 0L
+    val profile = """{"id":"fake","monitors":[]}""".toByteArray()
+    private val scope = CoroutineScope(Dispatchers.IO)
+
+    /** One connection to it. */
+    inner class Line : LinkPipe {
+        lateinit var session: LinkSession
+        private val toDevice = Channel<ByteArray>(Channel.UNLIMITED)
+        private val assembler = LinkCodec.Assembler()
+        private var pieces = 0
+        @Volatile var up = true
+        override val pieceSize = 100
+        init { scope.launch { for (p in toDevice) assembler.feed(p)?.let { (k, b) -> handle(k, b) } } }
+
+        override suspend fun write(piece: ByteArray): Boolean { if (!up) return false; toDevice.send(piece); return true }
+
+        private fun say(kind: Char, payload: ByteArray) {
+            for (p in LinkCodec.pieces(kind, payload, 244)) {
+                if (!up) return
+                if (++pieces > hangUpAfterPieces) { hangUpAfterPieces = Int.MAX_VALUE; up = false; session.close(); return }
+                session.feed(p)
+            }
+        }
+
+        private suspend fun handle(kind: Char, b: ByteArray) {
+            val text = String(b, Charsets.UTF_8)
+            when (kind) {
+                'P' -> say('p', if (text.startsWith("setup\n") || text.startsWith("code 123456")) "ok canary-fake01\nFake".toByteArray() else "no wrong pairing code".toByteArray())
+                'A' -> { val (m, p, q, body) = parts(text); answer(m, p, q, body).let { (s, t, d) -> say('a', "$s\n$t\n\n".toByteArray() + d) } }
+                'Q' -> {
+                    val id = text.substringBefore('\n')
+                    val (m, p, q, body) = parts(text.substringAfter('\n'))
+                    if (swallow(p)) return
+                    val r = answer(m, p, q, body)
+                    if (lateMs > 0) { val ms = lateMs; lateMs = 0; scope.launch { delay(ms); say('q', "$id\n${r.first}\n${r.second}\n\n".toByteArray() + r.third) } }
+                    else say('q', "$id\n${r.first}\n${r.second}\n\n".toByteArray() + r.third)
+                }
+            }
+        }
+    }
+
+    private fun parts(s: String): List<String> { val l = s.split("\n", limit = 5); return listOf(l[0], l[1], l[2], l.getOrElse(4) { "" }) }
+    private fun json(o: Any, status: Int = 200) = Triple(status, "application/json", o.toString().toByteArray())
+
+    private fun answer(method: String, path: String, query: String, body: String): Triple<Int, String, ByteArray> {
+        asked += "$method $path"
+        val q = query.split('&').filter { it.contains('=') }.associate { it.substringBefore('=') to it.substringAfter('=') }
+        if (old && (path.startsWith("/api/outbox") || path == "/api/link/hello" || path == "/api/checkin")) return json("""{"ok":false}""", 404)
+        return when (path) {
+            "/api/link/hello" -> json(JSONObject().put("ok", true).put("v", 2).put("device", "canary-fake01").put("name", "Fake").put("fw", "0.8.0").put("boot", 3).put("uptime_s", 40).put("debug", false))
+            "/api/outbox" -> {
+                val list = JSONArray()
+                drives.filterKeys { it !in delivered }.forEach { (id, bytes) ->
+                    val now = id == growing
+                    list.put(JSONObject().put("id", id).put("start", 1_797_800_000L).put("duration_s", 600).put("distance_km", 12.5).put("raw", bytes.size * 6L).put("state", if (now) "recording" else "ready")
+                        .put("enc", "cnz").put("size", if (now) grown else bytes.size).put("final", !now).apply { if (!now) put("crc", crc(bytes)).put("rawcrc", "0badcafe"); held[id]?.let { put("held_by", it).put("held_at", 1_797_800_000L) }; copying[id]?.let { put("copying_by", it) } })
+                }
+                json(JSONObject().put("device", "canary-fake01").put("fw", "0.8.0").put("time", clock).put("rev", 1).put("vin", "3VV2B7AX5JM012345").put("car", "running").put("driving", growing != null)
+                    .put("can_sleep", false).put("awake_because", "vehicle is awake").put("profile", fnv(profile)).put("share", true).put("drives", list).put("more", 0))
+            }
+            "/api/outbox/file" -> {
+                val bytes = drives[q["id"]] ?: return json("""{"ok":false}""", 404)
+                askedBy += q["by"].orEmpty()
+                val from = q.getValue("from").toInt()
+                val to = minOf(from + q.getValue("max").toInt(), if (q["id"] == growing) grown else bytes.size)
+                var part = bytes.copyOfRange(from, to)
+                if (damageOnce && from == 0) { damageOnce = false; part = part.copyOf().also { it[0] = (it[0] + 1).toByte() } }
+                Triple(200, "application/octet-stream; enc=cnz", part)
+            }
+            "/api/outbox/ack" -> {
+                val o = JSONObject(body)
+                o.getJSONArray("drives").let { a -> (0 until a.length()).map { a.getJSONObject(it) } }.forEach { if (it.getString("state") == "delivered") delivered += it.getString("id") else held[it.getString("id")] = o.getString("by") }
+                json("""{"ok":true}""")
+            }
+            "/api/checkin" -> json("""{"device":"canary-fake01","fw":"0.8.0","profile":{"hash":"${fnv(profile)}"}}""")
+            "/api/profile" -> Triple(200, "application/json; total=${profile.size}", profile)
+            "/api/time" -> { clock = JSONObject(body).getLong("unix"); json("""{"ok":true}""") }
+            else -> json("""{"ok":true}""")
+        }
+    }
+
+    companion object {
+        fun fnv(b: ByteArray): String { var h = 2166136261L.toInt(); for (x in b) { h = h xor (x.toInt() and 0xFF); h *= 16777619 }; return "%08x".format(h) }
+    }
+}
+
+/** A server that keeps what it is sent, and says no on request. */
+private class FakeServer : GloveboxServer {
+    val got = HashMap<String, ByteArray>()
+    val done = LinkedHashSet<String>()
+    val log = ArrayList<String>()
+    var offline = false
+    var takesAtMost = Int.MAX_VALUE
+    var refuse: ((String) -> GloveboxServer.Answer?) = { null }
+    var profiles = 0
+    override fun send(method: String, path: String, contentType: String?, body: ByteArray?): GloveboxServer.Answer {
+        log += "$method $path"
+        if (offline) return GloveboxServer.Answer(0, "no network")
+        refuse(path)?.let { return it }
+        if ((body?.size ?: 0) > takesAtMost) return GloveboxServer.Answer(413, "too big")
+        val q = path.substringAfter('?', "").split('&').associate { it.substringBefore('=') to it.substringAfter('=') }
+        val id = path.substringAfter("/trips/", "").substringBefore('/')
+        return when {
+            path.startsWith("/api/canary/checkin") -> GloveboxServer.Answer(200, """{"ok":true,"have_profile":${profiles > 0}}""")
+            path.startsWith("/api/canary/profile") -> { profiles++; GloveboxServer.Answer(200, """{"ok":true}""") }
+            path.contains("/status") -> GloveboxServer.Answer(200, """{"ok":true,"received":${got[id]?.size ?: 0},"complete":${id in done}}""")
+            else -> {
+                val have = got[id] ?: ByteArray(0)
+                if (q.getValue("offset").toInt() == have.size) got[id] = have + body!!
+                val complete = got.getValue(id).size.toString() == q["total"]
+                if (complete) done += id
+                GloveboxServer.Answer(200, """{"ok":true,"received":${got.getValue(id).size},"complete":$complete}""")
+            }
+        }
+    }
+}
+
+private object Quiet : LinkHost {
+    override suspend fun relay(request: LinkCodec.HttpRequest) = ByteArray(0)
+    override fun critical(json: String) = Unit
+    override fun event(event: JSONObject) = Unit
+    override fun signedOut(reason: String) = Unit
+    override fun broken(why: String) = Unit
+}
+
+class CourierTest {
+    private val dir = File.createTempFile("courier", "").let { it.delete(); it.mkdirs(); it }
+    private val rnd = Random(7)
+    private fun drive(size: Int) = rnd.nextBytes(size)
+    private val key = "phonekey0123456789"
+    private val me = JSONObject().put("phone", "Test").put("courier", true)
+
+    @After fun clean() { dir.deleteRecursively() }
+
+    /** Connects again and again, as the service does, until [until] or it takes too long. */
+    private fun carry(d: FakeCanary, store: CourierStore, until: () -> Boolean) = runBlocking {
+        var connections = 0
+        withTimeout(30_000) {
+            while (!until()) {
+                connections++
+                val scope = CoroutineScope(Dispatchers.IO)
+                val line = d.Line()
+                val s = LinkSession(line, scope, Quiet)
+                line.session = s
+                val r = s.signIn(key, null, me)
+                if (r is SignIn.Ok) {
+                    val c = Courier(store, s, "Test")
+                    val run = scope.launch { c.run() }
+                    while (run.isActive && !until()) { delay(20); c.poke() }
+                    c.close()
+                }
+                s.close()
+                line.up = false
+                scope.cancel()
+            }
+        }
+        connections
+    }
+
+    @Test fun drivesReachThePhoneWholeAndInOrder() {
+        val d = FakeCanary(linkedMapOf("20261221T170000Z-aaaa" to drive(90_000), "20261220T170000Z-bbbb" to drive(30_000)))
+        val store = CourierStore(File(dir, "a"))
+        carry(d, store) { store.get("canary-fake01")?.here == 2 }
+        val c = store.get("canary-fake01")!!
+        assertEquals(listOf("20261221T170000Z-aaaa", "20261220T170000Z-bbbb"), c.drives.map { it.id })
+        c.drives.forEach { assertArrayEquals(d.drives[it.id], store.file(c.device, it.id).readBytes()) }
+        assertEquals("CANary knows who holds them", setOf("Test"), d.held.values.toSet())
+        assertEquals("3VV2B7AX5JM012345", c.vin)
+        assertTrue("the check-in and the profile came along", store.checkinText(c.device)!!.contains("0.8.0") && store.hasProfile(c.device, FakeCanary.fnv(d.profile)))
+        assertTrue("a clock that was off is set", kotlin.math.abs(d.clock - System.currentTimeMillis() / 1000) < 5)
+        // a new start of the app finds everything where it was
+        val again = CourierStore(File(dir, "a"))
+        assertEquals(c.drives.map { it.copy(told = false) }, again.get("canary-fake01")!!.drives.map { it.copy(told = false) })
+    }
+
+    @Test fun goesOnWhereItWasAfterEveryDrop() {
+        val d = FakeCanary(linkedMapOf("20261221T170000Z-aaaa" to drive(120_000)))
+        val store = CourierStore(File(dir, "b"))
+        var drops = 0
+        val n = carry(d, store) { if (d.hangUpAfterPieces == Int.MAX_VALUE && drops < 6) { drops++; d.hangUpAfterPieces = 40 + 45 * drops }; store.get("canary-fake01")?.here == 1 }
+        assertTrue("it dropped a few times ($n connections)", n > 3)
+        assertArrayEquals(d.drives.values.first(), store.file("canary-fake01", "20261221T170000Z-aaaa").readBytes())
+    }
+
+    @Test fun aDamagedCopyIsMadeAgain() {
+        val d = FakeCanary(linkedMapOf("20261221T170000Z-aaaa" to drive(20_000))).apply { damageOnce = true }
+        val store = CourierStore(File(dir, "c"))
+        carry(d, store) { store.get("canary-fake01")?.here == 1 }
+        assertArrayEquals(d.drives.values.first(), store.file("canary-fake01", "20261221T170000Z-aaaa").readBytes())
+    }
+
+    @Test fun aDriveIsCopiedWhileItIsRecorded() {
+        val bytes = drive(60_000)
+        val d = FakeCanary(linkedMapOf("20261221T170000Z-aaaa" to bytes)).apply { growing = "20261221T170000Z-aaaa"; grown = 25_000 }
+        val store = CourierStore(File(dir, "d"))
+        // all but the last few KB, which aren't worth a request of their own while it grows
+        carry(d, store) { store.have("canary-fake01", "20261221T170000Z-aaaa") > 25_000L - 4096 }
+        assertTrue(store.get("canary-fake01")!!.drives.single().recording)
+        assertEquals("nothing to deliver before it is over", 0, store.get("canary-fake01")!!.here)
+        d.growing = null
+        val before = d.asked.count { it == "GET /api/outbox/file" }
+        carry(d, store) { store.get("canary-fake01")?.here == 1 }
+        assertArrayEquals(bytes, store.file("canary-fake01", "20261221T170000Z-aaaa").readBytes())
+        assertTrue("only the rest was fetched", d.asked.count { it == "GET /api/outbox/file" } - before <= 6)
+    }
+
+    @Test fun whatAnotherPhoneHoldsIsLeftToIt() {
+        val d = FakeCanary(linkedMapOf("20261221T170000Z-aaaa" to drive(9_000), "20261220T170000Z-bbbb" to drive(9_000))).apply { held["20261221T170000Z-aaaa"] = "Other"; clock = 1_797_800_000L + 3600 }
+        val store = CourierStore(File(dir, "e"), clock = { (1_797_800_000L + 3600) * 1000 })
+        val scope = CoroutineScope(Dispatchers.IO)
+        runBlocking {
+            val line = d.Line()
+            val s = LinkSession(line, scope, Quiet).also { line.session = it }
+            s.signIn(key, null, me)
+            val c = Courier(store, s, "Test", clock = { (1_797_800_000L + 3600) * 1000 })
+            val run = scope.launch { c.run() }
+            withTimeout(10_000) { while (store.get("canary-fake01")?.here != 1) delay(20) }
+            delay(200)
+            run.cancel()
+        }
+        scope.cancel()
+        assertEquals("20261220T170000Z-bbbb", store.get("canary-fake01")!!.drives.single { it.stage == Stage.HERE }.id)
+    }
+
+    @Test fun twoPhonesAtOnceTakeDifferentDrives() {
+        val d = FakeCanary(linkedMapOf("20261221T170000Z-aaaa" to drive(9_000), "20261220T170000Z-bbbb" to drive(9_000))).apply { copying["20261221T170000Z-aaaa"] = "Other" }
+        val store = CourierStore(File(dir, "e2"))
+        carry(d, store) { store.get("canary-fake01")?.here == 1 }
+        assertEquals("20261220T170000Z-bbbb", store.get("canary-fake01")!!.drives.single { it.stage == Stage.HERE }.id)
+        assertTrue("it says who is asking", d.askedBy.all { it == "Test" })
+        d.copying.clear() // the other one went away
+        carry(d, store) { store.get("canary-fake01")?.here == 2 }
+    }
+
+    // ───────── the conversation ─────────
+
+    @Test fun aLateAnswerIsNeverTakenForAnother() = runBlocking {
+        val d = FakeCanary(linkedMapOf())
+        val scope = CoroutineScope(Dispatchers.IO)
+        val line = d.Line()
+        val s = LinkSession(line, scope, Quiet).also { line.session = it }
+        assertNotNull((s.signIn(key, null, me) as SignIn.Ok).hello)
+        d.lateMs = 1_500
+        assertEquals("given up on", 504, s.api("GET", "/api/checkin", quiet = 300).status)
+        val next = s.api("GET", "/api/outbox")
+        assertEquals(200, next.status)
+        assertTrue("the answer is its own", String(next.body).contains("\"drives\""))
+        delay(1_600)
+        assertTrue(String(s.api("GET", "/api/outbox").body).contains("\"drives\""))
+        scope.cancel()
+    }
+
+    @Test fun beforeProtocolTwoAMissedAnswerStartsOver() = runBlocking {
+        val d = FakeCanary(linkedMapOf(), old = true)
+        val scope = CoroutineScope(Dispatchers.IO)
+        var broken = 0
+        val line = d.Line()
+        val s = LinkSession(line, scope, object : LinkHost by Quiet { override fun broken(why: String) { broken++ } }).also { line.session = it }
+        assertNull("an older CANary has no protocol 2", (s.signIn(key, null, me) as SignIn.Ok).hello)
+        assertEquals(200, s.api("GET", "/api/status").status)
+        line.up = true
+        val silent = object : LinkPipe { override val pieceSize = 100; override suspend fun write(piece: ByteArray) = true }
+        val s2 = LinkSession(silent, scope, object : LinkHost by Quiet { override fun broken(why: String) { broken++ } })
+        assertEquals(504, s2.api("GET", "/api/status", quiet = 200).status)
+        assertEquals(1, broken)
+        scope.cancel()
+    }
+
+    @Test fun signsInWithTheCodeWhenTheKeyIsUnknown() = runBlocking {
+        val scope = CoroutineScope(Dispatchers.IO)
+        val d = FakeCanary(linkedMapOf())
+        val line = d.Line()
+        val s = LinkSession(line, scope, Quiet).also { line.session = it }
+        assertTrue(s.signIn(key, "123456", me) is SignIn.Ok)
+        scope.cancel()
+    }
+
+    /** A CANary before 0.8 sends its 146 KB vehicle profile through the phone in one message. Thrown away as too big, it held up every drive. */
+    @Test fun aBigUploadThroughThePhoneArrives() {
+        val body = drive(200_000)
+        val a = LinkCodec.Assembler()
+        var got: Pair<Char, ByteArray>? = null
+        LinkCodec.pieces('H', "PUT\nhttps://g.example/api/canary/profile\nkey\napplication/json\n\n".toByteArray() + body, 244).forEach { p -> a.feed(p)?.let { got = it } }
+        assertEquals('H', got!!.first)
+        assertArrayEquals(body, LinkCodec.httpRequest(got!!.second).body)
+    }
+
+    // ───────── to Glovebox ─────────
+
+    private fun filled(name: String, vararg drives: Pair<String, ByteArray>): CourierStore {
+        val store = CourierStore(File(dir, name))
+        store.listed(Outbox("canary-fake01", "0.8.0", 0, 1, "", "off", false, true, "", false, "", false, true,
+            drives.map { (id, b) -> Listed(id, 1_797_800_000, 600, 12.5, b.size * 6L, "ready", "cnz", b.size.toLong(), true, crc(b), "0badcafe", "", 0, false, 100) }))
+        drives.forEach { (id, b) -> store.append("canary-fake01", id, 0, b); assertTrue(store.finish("canary-fake01", id)) }
+        store.checkin("canary-fake01", "{}", 1_797_800_000)
+        store.belongsTo("canary-fake01", 3, "Tiguan", false)
+        return store
+    }
+
+    @Test fun drivesArriveAndResumeWhereTheServerStopped() = runBlocking {
+        val a = drive(2_000_000)
+        val b = drive(5_000)
+        val store = filled("f", "20261221T170000Z-aaaa" to a, "20261220T170000Z-bbbb" to b)
+        val server = FakeServer().apply { got["20261221T170000Z-aaaa"] = a.copyOf(1_000_000) }
+        val r = Deliverer(store, server, "Test").run()
+        assertEquals(Blocked.NOTHING, r.blocked)
+        assertArrayEquals(a, server.got["20261221T170000Z-aaaa"])
+        assertArrayEquals(b, server.got["20261220T170000Z-bbbb"])
+        assertEquals("the check-in first, then the newest drive", listOf("20261221T170000Z-aaaa", "20261220T170000Z-bbbb"), server.done.toList())
+        assertTrue(server.log.first().startsWith("POST /api/canary/checkin?vehicleId=3&via=phone&at=1797800000"))
+        assertFalse("no copy stays behind", store.file("canary-fake01", "20261221T170000Z-aaaa").exists())
+        assertFalse(Deliverer(store, server, "Test").hasWork(store.get("canary-fake01")!!))
+    }
+
+    @Test fun aServerThatTakesLittleAtOnceGetsSmallerPieces() = runBlocking {
+        val a = drive(900_000)
+        val store = filled("g", "20261221T170000Z-aaaa" to a)
+        val server = FakeServer().apply { takesAtMost = 200_000 }
+        assertEquals(Blocked.NOTHING, Deliverer(store, server, "Test").run().blocked)
+        assertArrayEquals(a, server.got["20261221T170000Z-aaaa"])
+    }
+
+    @Test fun nothingIsLostWhileTheServerIsAway() = runBlocking {
+        val a = drive(50_000)
+        val store = filled("h", "20261221T170000Z-aaaa" to a)
+        val server = FakeServer().apply { offline = true }
+        assertEquals(Blocked.OFFLINE, Deliverer(store, server, "Test").run().blocked)
+        assertEquals(1, store.get("canary-fake01")!!.here)
+        server.offline = false
+        assertEquals(Blocked.NOTHING, Deliverer(store, server, "Test").run().blocked)
+        assertArrayEquals(a, server.got["20261221T170000Z-aaaa"])
+    }
+
+    @Test fun saysWhyItIsStuck() = runBlocking {
+        fun why(answer: GloveboxServer.Answer, name: String) = runBlocking { Deliverer(filled(name, "20261221T170000Z-aaaa" to drive(900)), FakeServer().apply { refuse = { answer } }, "Test").run().blocked }
+        assertEquals(Blocked.SIGNED_OUT, why(GloveboxServer.Answer(401, ""), "i1"))
+        assertEquals(Blocked.NOT_ALLOWED, why(GloveboxServer.Answer(403, """{"success":false,"message":"Access Denied"}"""), "i2"))
+        assertEquals(Blocked.CANARY_OFF, why(GloveboxServer.Answer(404, """{"ok":false,"error":"CANary is switched off on this server"}"""), "i3"))
+        assertEquals(Blocked.NO_CAR, why(GloveboxServer.Answer(404, """{"ok":false,"error":"no such vehicle"}"""), "i4"))
+        assertEquals(Blocked.OFFLINE, why(GloveboxServer.Answer(502, "<html>"), "i5"))
+        assertEquals("a firewall's no is not the account's", Blocked.OFFLINE, why(GloveboxServer.Answer(403, "<html>Blocked</html>"), "i7"))
+        assertEquals("a hotel's Wi-Fi is not Glovebox", Blocked.OFFLINE, why(GloveboxServer.Answer(200, "<html>Welcome</html>"), "i9"))
+        assertEquals(Blocked.OFFLINE, why(GloveboxServer.Answer(302, ""), "i10"))
+        assertEquals("nor is a proxy that has lost it", Blocked.OFFLINE, why(GloveboxServer.Answer(404, "<html>nginx</html>"), "i11"))
+        filled("i8", "20261221T170000Z-aaaa" to drive(900)).let { s ->
+            Deliverer(s, FakeServer().apply { refuse = { GloveboxServer.Answer(200, "OK") } }, "Test").run()
+            assertFalse("only Glovebox's own answer counts as delivered", s.get("canary-fake01")!!.checkinDelivered)
+            assertEquals(1, s.get("canary-fake01")!!.here)
+        }
+        val noCar = filled("i6").also { it.belongsTo("canary-fake01", 0, "", false) }
+        assertEquals(Blocked.NO_CAR, Deliverer(noCar, FakeServer(), "Test").run().blocked)
+    }
+
+    @Test fun oneThatDoesNotUnpackIsCollectedAgain() = runBlocking {
+        val store = filled("j", "20261221T170000Z-aaaa" to drive(5_000))
+        val server = FakeServer().apply { refuse = { if (it.contains("/chunk")) GloveboxServer.Answer(422, """{"ok":false}""") else null } }
+        Deliverer(store, server, "Test").run()
+        store.get("canary-fake01")!!.drives.single().let { assertEquals(Stage.COLLECTING, it.stage); assertEquals(0L, it.have) }
+    }
+
+    @Test fun whatTheServerHasAlreadyIsNotCollected() {
+        val store = CourierStore(File(dir, "k"))
+        store.listed(Outbox("canary-fake01", "0.8.0", 0, 1, "", "off", false, true, "", false, "", false, true,
+            listOf("20261221T170000Z-aaaa", "20261220T170000Z-bbbb").map { Listed(it, 1, 1, 1.0, 10, "ready", "cnz", 10, true, "00000000", "", "", 0, false, 100) }))
+        store.serverHas("canary-fake01", setOf("20261220T170000Z-bbbb"))
+        assertEquals(listOf(Stage.COLLECTING, Stage.DELIVERED), store.get("canary-fake01")!!.drives.map { it.stage })
+    }
+
+    // ───────── which car, and the record ─────────
+
+    @Test fun aVinFindsItsCarOnlyWhenItIsCertain() {
+        val tiguan = VinGuess.Car(1, 2018, "Volkswagen")
+        val bmw = VinGuess.Car(2, 2016, "BMW")
+        assertEquals(tiguan, VinGuess.match("3VV2B7AX5JM012345", listOf(tiguan, bmw)))
+        assertEquals(bmw, VinGuess.match("WBA4B3C50GG012345", listOf(tiguan, bmw)))
+        assertNull("another make", VinGuess.match("1HGCM82633A004352", listOf(tiguan, bmw)))
+        assertNull("two of the same", VinGuess.match("3VV2B7AX5JM012345", listOf(tiguan, tiguan.copy(id = 3))))
+        assertEquals("the right year of two", 4, VinGuess.match("3VV2B7AX5JM012345", listOf(tiguan.copy(id = 4), VinGuess.Car(5, 2021, "VW")))!!.id)
+        assertNull("the wrong year", VinGuess.match("3VV2B7AX5JM012345", listOf(VinGuess.Car(5, 2021, "VW"))))
+        assertNull(VinGuess.match("", listOf(tiguan)))
+    }
+
+    @Test fun canarysRecordGetsThePhonesTime() {
+        val now = 1_797_800_000_000L
+        val (lines, next, total) = DeviceTrace.parse("# from=0 next=138 total=400 boot=1 now=+90000 wall=0 on=1\n+80000 ble slot=0 mtu=247\n+89999 link rx 4 GET\n", now)!!
+        assertEquals(listOf("2026-12-20T17:19:50.000Z ble slot=0 mtu=247".substring(24), "x link rx 4 GET".substring(1)), lines.map { it.substring(24) })
+        assertEquals(now - 10_000, java.time.Instant.parse(lines[0].take(24)).toEpochMilli())
+        assertEquals(138L, next)
+        assertEquals(400L, total)
+        assertNull(DeviceTrace.parse("{\"ok\":false}", now))
+    }
+
+    @Test fun nothingSecretIsWrittenDown() {
+        Trace.secrets = listOf("glovebox.example.com", "s3cr3tt0k3n")
+        val s = Trace.clean("POST https://glovebox.example.com/x?apiKey=abc123&vin=3VV2B7AX5JM012345 \"api_key\":\"zzz\" s3cr3tt0k3n sam@example.org\n34:85:18:AB:CD:EF")
+        listOf("glovebox.example.com", "abc123", "JM012345", "zzz", "s3cr3tt0k3n", "sam@", "34:85:18", "\n").forEach { assertFalse("$it in $s", s.contains(it)) }
+        assertTrue(s.contains("3VV2B7AX5JM……".dropLast(2).take(11)))
+        Trace.names = listOf("max", "home")
+        assertEquals("<account> took a maximum of 5 home drives; signed in as <account>.", Trace.clean("Max took a maximum of 5 home drives; signed in as max."))
+        Trace.secrets = emptyList()
+        Trace.names = emptyList()
+    }
+
+    // ───────── what the checks say ─────────
+
+    @Test fun theChecksNameTheOneThingInTheWay() {
+        val good = Facts(link = LinkState.Ready("d", "CANary", "0.8.0", true), firmware = "0.8.0", seenAgoS = 0, carName = "2018 VW Tiguan", serverMs = 40, canaryOn = true, inGlovebox = 14, heardAgoS = 60)
+        assertNull(Checkup.problem(good))
+        assertTrue(Checkup.run(good).all { it.verdict == Verdict.GOOD })
+        fun fix(f: Facts) = Checkup.problem(f)?.fix
+        assertEquals(Fix.PERMISSION, fix(good.copy(permission = false)))
+        assertEquals(Fix.BLUETOOTH, fix(good.copy(bluetooth = false)))
+        assertEquals(Fix.PAIR, fix(good.copy(paired = false)))
+        assertEquals(Fix.CODE, fix(good.copy(link = LinkState.Refused("It wants its code", true))))
+        assertEquals(Fix.CHOOSE_CAR, fix(good.copy(carName = "")))
+        assertEquals(Fix.ENABLE, fix(good.copy(canaryOn = false, canEnable = true)))
+        assertEquals(Fix.SIGN_IN, fix(good.copy(signedIn = false)))
+        assertEquals(Fix.UPDATE, fix(good.copy(firmware = "0.7.0")))
+        assertEquals("parked is not a problem", null, fix(good.copy(link = LinkState.Off, ended = "asleep", seenAgoS = 7200)))
+        assertEquals("nor is a copy under way", null, fix(good.copy(copying = Collecting("x", 10, 100), onCanary = 3)))
+        assertEquals("offline with drives on the phone", Verdict.WARN, Checkup.problem(good.copy(online = false, onPhone = 2, delivery = Delivery(blocked = Blocked.OFFLINE)))!!.verdict)
+    }
+}

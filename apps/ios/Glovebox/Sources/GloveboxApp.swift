@@ -3,8 +3,14 @@ import SwiftUI
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         AppModel.registerBackground()
-        // Also when iOS relaunches the app for the CANary link (Bluetooth state restoration).
-        Task { @MainActor in CanaryLink.shared.start() }
+        Carrier.registerBackground()
+        // Also when iOS relaunches the app for the CANary link (Bluetooth state restoration), which has to be ready
+        // before this returns. Without a CANary, Bluetooth isn't touched: it would ask for the permission.
+        MainActor.assumeIsolated {
+            DebugMode.start()
+            if !AppSettings.shared.canaries.isEmpty { CanaryLink.shared.start() }
+            Carrier.shared.arrived()
+        }
         return true
     }
 }
@@ -15,6 +21,7 @@ struct GloveboxApp: App {
     @StateObject private var settings = AppSettings.shared
     @StateObject private var model = AppModel.shared
     @StateObject private var link = CanaryLink.shared
+    @StateObject private var carrier = Carrier.shared
     @Environment(\.scenePhase) private var phase
     @State private var pendingLink: Links.Link?
 
@@ -30,6 +37,7 @@ struct GloveboxApp: App {
             .environmentObject(settings)
             .environmentObject(model)
             .environmentObject(link)
+            .environmentObject(carrier)
             .tint(GB.text)
             .onOpenURL { url in
                 // glovebox://link?server=…&token=… from "Link a phone"
@@ -39,7 +47,15 @@ struct GloveboxApp: App {
             }
         }
         .onChange(of: phase) { _, p in
-            if p == .active { Task { await model.sync() } }
+            Trace.log("app", p == .active ? "on screen" : p == .background ? "in the background" : "not active")
+            Crashes.onScreen(p == .active)
+            if p == .active {
+                settings.readAgain()
+                DebugMode.endIfOver()
+                link.connectAll()
+                carrier.retry()
+                Task { await model.sync() }
+            }
             if p == .background { AppModel.scheduleBackground() }
         }
     }

@@ -17,10 +17,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.IntentCompat
-import com.au12.glovebox.canary.CanaryLink
+import com.au12.glovebox.canary.BleConnection
 import com.au12.glovebox.data.EventLog
 import com.au12.glovebox.data.Settings
 import com.au12.glovebox.service.CanaryLinkService
+import com.au12.glovebox.service.PresenceService
 
 /**
  * Finds the car's CANary device (a WiCAN Pro with CANary 0.3.0 or later) by its Bluetooth service
@@ -54,7 +55,7 @@ class CanaryPairing(private val activity: ComponentActivity) {
         handled = null
         code = typedCode
         val filter = BluetoothLeDeviceFilter.Builder()
-            .setScanFilter(ScanFilter.Builder().setServiceUuid(ParcelUuid(CanaryLink.SERVICE)).build())
+            .setScanFilter(ScanFilter.Builder().setServiceUuid(ParcelUuid(BleConnection.SERVICE)).build())
             .build()
         val request = AssociationRequest.Builder().addDeviceFilter(filter).setSingleDevice(true).build()
         val cb = object : CompanionDeviceManager.Callback() {
@@ -78,11 +79,9 @@ class CanaryPairing(private val activity: ComponentActivity) {
     private fun saved(mac: String, name: String?) {
         if (handled == mac) return
         handled = mac
-        Settings.get(activity).update {
-            putString("canaryMac", mac)
-            putString("canaryName", name ?: "CANary")
-        }
-        EventLog.log("CANary found: ${name ?: "?"} ($mac)")
+        Settings.get(activity).sawCanary(mac.uppercase(), name ?: "CANary", "")
+        PresenceService.watch(activity, mac.uppercase(), true)
+        EventLog.log("CANary found: ${name ?: "?"}")
         CanaryLinkService.send(activity, CanaryLinkService.ACTION_START) { code?.let { putExtra(CanaryLinkService.EXTRA_CODE, it) } }
     }
 
@@ -95,12 +94,14 @@ class CanaryPairing(private val activity: ComponentActivity) {
             val settings = Settings.get(context)
             val mac = settings.current.canaryMac ?: return
             CanaryLinkService.send(context, CanaryLinkService.ACTION_STOP)
+            PresenceService.watch(context, mac, false)
             val cdm = context.getSystemService(CompanionDeviceManager::class.java)
             runCatching {
                 if (Build.VERSION.SDK_INT >= 33) cdm.myAssociations.filter { it.deviceMacAddress?.toString().equals(mac, true) }.forEach { cdm.disassociate(it.id) }
                 else @Suppress("DEPRECATION") cdm.disassociate(mac)
             }
-            settings.update { remove("canaryMac"); remove("canaryName") }
+            // what it still carries from it is delivered all the same
+            settings.dropCanary(mac)
             EventLog.log("CANary forgotten on this phone")
         }
     }

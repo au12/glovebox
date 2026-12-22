@@ -5,7 +5,7 @@ Everything that affects everyone on a Glovebox server is on one page: **Admin**,
 add someone was an invite code, and gathers the server settings that used to sit at the bottom of
 Settings.
 
-Admins see **Overview**, **People**, **Phones & keys** and **CANary**. The owner account (the one made
+Admins see **Overview**, **People**, **Phones & keys**, **CANary** and **Help and diagnostics**. The owner account (the one made
 when sign-in was turned on) also sees **Sign-in** and **Server**, can switch CANary on and off, and
 manages its own keys. With sign-in off there are no accounts, so whoever opens the page is the owner.
 
@@ -82,8 +82,9 @@ its name and firmware, when Glovebox last heard from it, the drives on file and 
 the space they take, its pairing code for a phone, its VIN, and its key (whose it is, where it was
 made, whether the device uses it yet), with **Open the report** and **Remove its key**.
 
-A device gets a key of its own when it's set up from the app (or from the car's CANary settings on
-the web). Setting it up again makes a new key and keeps the old one until the device checks in with
+With CANary 0.8 a phone brings the drives with its own sign-in, and "Last heard from" says through which
+one. A device needs a key of its own only for sending them itself, over its own Wi-Fi: it gets one when a
+Wi-Fi network is added from the app, or from the car's CANary settings on the web. Setting it up again makes a new key and keeps the old one until the device checks in with
 the new one; then the old one is deleted. A setup that never reached the device can't leave it
 without a working key. Which key each device has is kept in `data/canary/v<car>/keys.json`.
 
@@ -111,6 +112,14 @@ without a working key. Which key each device has is kept in `data/canary/v<car>/
 
 The server address and **Who can join** are written to `data/config/serverConfig.json`, the file
 Advanced server settings writes, changing only those values; Glovebox reads it again at once.
+
+## Help and diagnostics
+
+For when something doesn't work: what stands out at the top, one report file to download, **debug mode**
+(off unless switched on; it records what the server does in detail and ends by itself after a week), and
+the reports phones have sent here. What it records and what never goes in is in [debug.md](debug.md).
+
+![Help and diagnostics](screenshots/desktop-admin-help.jpg)
 
 ## Under the hood
 

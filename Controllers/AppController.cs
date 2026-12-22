@@ -793,6 +793,10 @@ namespace CarCareTracker.Controllers
                     checkins = device.Checkins,
                     pendingTrips = device.PendingTrips,
                     drives = trips.Count,
+                    /* the newest drives this server holds: a phone doesn't collect those again, and tells the device they are here */
+                    driveIds = canEdit ? trips.OrderByDescending(t => t.ReceivedAt).Take(400).Select(t => t.Id).ToList() : null,
+                    lastDriveArrived = trips.Select(t => t.ReceivedAt).DefaultIfEmpty(0).Max(),
+                    seenThrough = device.SeenThrough,
                     lastDrive = trips.Where(t => t.Start > 0).Select(t => (long?)t.Start).DefaultIfEmpty(null).Max(),
                     linkCode = canEdit ? device.LinkCode : null,
                     odometer = device.LastOdometerRecorded,

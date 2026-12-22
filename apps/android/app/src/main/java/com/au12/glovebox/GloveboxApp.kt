@@ -17,6 +17,7 @@ class GloveboxApp : Application(), Configuration.Provider {
     override fun onCreate() {
         super.onCreate()
         EventLog.init(this)
+        com.au12.glovebox.debug.DebugMode.start(this)
         val nm = getSystemService(NotificationManager::class.java)
         // MIN importance: no sound, no heads-up, no status-bar icon, never mirrored to Android Auto.
         nm.createNotificationChannel(
@@ -52,6 +53,9 @@ class GloveboxApp : Application(), Configuration.Provider {
             Settings.get(this).current.dongleMac?.let { DonglePairing.stopObservingPresence(this, it) }
             prefs.edit().putBoolean("presenceOff", true).apply()
         }
+        com.au12.glovebox.service.PresenceService.watch(this)
+        // drives that reached the phone but not Glovebox yet
+        if (com.au12.glovebox.canary.Carrier.store(this).all().isNotEmpty()) com.au12.glovebox.canary.Carrier.arrived(this)
     }
 
     companion object {

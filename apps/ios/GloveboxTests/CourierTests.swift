@@ -1,0 +1,577 @@
+import XCTest
+
+/// A CANary that never was: speaks the link as the device does, and misbehaves on request. The same tests as the
+/// Android app's `CourierTest.kt`.
+private final class FakeCanary: @unchecked Sendable {
+    let lock = NSRecursiveLock()
+    var drives: [(id: String, bytes: Data)]
+    let old: Bool
+    var hangUpAfterPieces = Int.max
+    var lateFor = 0.0
+    var damageOnce = false
+    var held: [String: String] = [:]
+    var copying: [String: String] = [:]
+    var askedBy = Set<String>()
+    var delivered = Set<String>()
+    var asked: [String] = []
+    var growing: String?
+    var grown = 0
+    var clock = 0
+    let profile = Data(#"{"id":"fake","monitors":[]}"#.utf8)
+
+    init(_ drives: [(String, Data)], old: Bool = false) {
+        self.drives = drives.map { (id: $0.0, bytes: $0.1) }
+        self.old = old
+    }
+
+    func with<T>(_ f: () -> T) -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return f()
+    }
+
+    /// One connection to it.
+    final class Line: LinkPipe, @unchecked Sendable {
+        let canary: FakeCanary
+        weak var session: LinkSession?
+        private let queue = DispatchQueue(label: "fake canary")
+        private let assembler = LinkCodec.Assembler()
+        private var pieces = 0
+        private var _up = true
+        let pieceSize = 100
+        init(_ c: FakeCanary) { canary = c }
+        var up: Bool {
+            get { canary.with { _up } }
+            set { canary.with { _up = newValue } }
+        }
+
+        func write(_ piece: Data) async -> Bool {
+            guard up else { return false }
+            queue.async { if let (k, b) = self.assembler.feed(piece) { self.handle(k, b) } }
+            return true
+        }
+
+        private func say(_ kind: Character, _ payload: Data) {
+            for p in LinkCodec.pieces(kind: kind, payload: payload, pieceSize: 244) {
+                guard up else { return }
+                pieces += 1
+                if pieces > canary.with({ canary.hangUpAfterPieces }) {
+                    canary.with { canary.hangUpAfterPieces = Int.max }
+                    up = false
+                    session?.close()
+                    return
+                }
+                session?.feed(p)
+            }
+        }
+
+        private func handle(_ kind: Character, _ b: Data) {
+            let text = String(decoding: b, as: UTF8.self)
+            switch kind {
+            case "P": say("p", Data((text.hasPrefix("setup\n") || text.hasPrefix("code 123456") ? "ok canary-fake01\nFake" : "no wrong pairing code").utf8))
+            case "A":
+                let r = canary.answer(text)
+                say("a", Data("\(r.0)\n\(r.1)\n\n".utf8) + r.2)
+            case "Q":
+                let nl = text.firstIndex(of: "\n")!
+                let r = canary.answer(String(text[text.index(after: nl)...]))
+                let reply = Data("\(text[..<nl])\n\(r.0)\n\(r.1)\n\n".utf8) + r.2
+                let late = canary.with { () -> Double in let l = canary.lateFor; canary.lateFor = 0; return l }
+                if late > 0 { queue.asyncAfter(deadline: .now() + late) { self.say("q", reply) } } else { say("q", reply) }
+            default: break
+            }
+        }
+    }
+
+    private func json(_ o: Any, _ status: Int = 200) -> (Int, String, Data) { (status, "application/json", Json.data(o)) }
+
+    fileprivate func answer(_ request: String) -> (Int, String, Data) {
+        let l = request.split(separator: "\n", maxSplits: 4, omittingEmptySubsequences: false).map(String.init)
+        let method = l[0], path = l[1], body = l.count > 4 ? l[4] : ""
+        var q: [String: String] = [:]
+        for kv in l[2].split(separator: "&") { let p = kv.split(separator: "=", maxSplits: 1).map(String.init); if p.count == 2 { q[p[0]] = p[1] } }
+        return with {
+            asked.append("\(method) \(path)")
+            if old && (path.hasPrefix("/api/outbox") || path == "/api/link/hello" || path == "/api/checkin") { return json(["ok": false], 404) }
+            switch path {
+            case "/api/link/hello": return json(["ok": true, "v": 2, "device": "canary-fake01", "name": "Fake", "fw": "0.8.0", "boot": 3, "uptime_s": 40, "debug": false] as [String: Any])
+            case "/api/outbox":
+                let list: [[String: Any]] = drives.filter { !delivered.contains($0.id) }.map { d in
+                    let now = d.id == growing
+                    var o: [String: Any] = ["id": d.id, "start": 1_797_800_000, "duration_s": 600, "distance_km": 12.5, "raw": d.bytes.count * 6, "state": now ? "recording" : "ready", "enc": "cnz",
+                                            "size": now ? grown : d.bytes.count, "final": !now]
+                    if !now { o["crc"] = Crc32.hex(Crc32.of(d.bytes)); o["rawcrc"] = "0badcafe" }
+                    if let h = held[d.id] { o["held_by"] = h; o["held_at"] = 1_797_800_000 }
+                    if let c = copying[d.id] { o["copying_by"] = c }
+                    return o
+                }
+                return json(["device": "canary-fake01", "fw": "0.8.0", "time": clock, "rev": 1, "vin": "3VV2B7AX5JM012345", "car": "running", "driving": growing != nil, "can_sleep": false,
+                             "awake_because": "vehicle is awake", "profile": CourierStore.fnv(profile), "share": true, "drives": list, "more": 0] as [String: Any])
+            case "/api/outbox/file":
+                guard let d = drives.first(where: { $0.id == q["id"] }) else { return json(["ok": false], 404) }
+                askedBy.insert(q["by"] ?? "")
+                let from = Int(q["from"]!)!, to = min(from + Int(q["max"]!)!, d.id == growing ? grown : d.bytes.count)
+                var part = Data(d.bytes[from..<max(from, to)])
+                if damageOnce && from == 0 { damageOnce = false; part[0] = part[0] &+ 1 }
+                return (200, "application/octet-stream; enc=cnz", part)
+            case "/api/outbox/ack":
+                let o = Json.object(Data(body.utf8))!
+                for d in o["drives"] as! [[String: Any]] {
+                    if Json.str(d["state"]) == "delivered" { delivered.insert(Json.str(d["id"])) } else { held[Json.str(d["id"])] = Json.str(o["by"]) }
+                }
+                return json(["ok": true])
+            case "/api/checkin": return json(["device": "canary-fake01", "fw": "0.8.0", "profile": ["hash": CourierStore.fnv(profile)]] as [String: Any])
+            case "/api/profile": return (200, "application/json; total=\(profile.count)", profile)
+            case "/api/time":
+                clock = Json.int(Json.object(Data(body.utf8))!["unix"])
+                return json(["ok": true])
+            default: return json(["ok": true])
+            }
+        }
+    }
+}
+
+/// A server that keeps what it is sent, and says no on request.
+private final class FakeServer: GloveboxServer, @unchecked Sendable {
+    var got: [String: Data] = [:]
+    var done: [String] = []
+    var log: [String] = []
+    var offline = false
+    var takesAtMost = Int.max
+    var refuse: (String) -> ServerAnswer? = { _ in nil }
+    var profiles = 0
+
+    func send(_ method: String, _ path: String, contentType: String?, body: Data?) async -> ServerAnswer {
+        log.append("\(method) \(path)")
+        if offline { return ServerAnswer(0, "no network") }
+        if let r = refuse(path) { return r }
+        if (body?.count ?? 0) > takesAtMost { return ServerAnswer(413, "too big") }
+        var q: [String: String] = [:]
+        for kv in path.split(separator: "?").dropFirst().first?.split(separator: "&") ?? [] { let p = kv.split(separator: "=", maxSplits: 1).map(String.init); if p.count == 2 { q[p[0]] = p[1] } }
+        let id = String(path.components(separatedBy: "/trips/").dropFirst().first?.split(separator: "/").first ?? "")
+        if path.hasPrefix("/api/canary/checkin") { return ServerAnswer(200, #"{"ok":true,"have_profile":\#(profiles > 0)}"#) }
+        if path.hasPrefix("/api/canary/profile") { profiles += 1; return ServerAnswer(200, #"{"ok":true}"#) }
+        if path.contains("/status") { return ServerAnswer(200, #"{"ok":true,"received":\#(got[id]?.count ?? 0),"complete":\#(done.contains(id))}"#) }
+        if Int(q["offset"]!) == got[id]?.count ?? 0 { got[id, default: Data()].append(body!) }
+        let complete = got[id]!.count == Int(q["total"]!)
+        if complete { done.append(id) }
+        return ServerAnswer(200, #"{"ok":true,"received":\#(got[id]!.count),"complete":\#(complete)}"#)
+    }
+}
+
+private final class Quiet: LinkHost, @unchecked Sendable {
+    var broken = 0
+    func relay(_ request: LinkCodec.HttpRequest) async -> Data { Data() }
+    func critical(_ json: Data) {}
+    func event(_ event: [String: Any]) {}
+    func signedOut(_ reason: String) {}
+    func broken(_ why: String) { broken += 1 }
+}
+
+final class CourierTests: XCTestCase {
+    private var dir: URL!
+    private let key = "phonekey0123456789"
+    private let me: [String: Any] = ["phone": "Test", "courier": true]
+    private let quietHost = Quiet()
+
+    override func setUp() { dir = FileManager.default.temporaryDirectory.appendingPathComponent("courier-\(UUID().uuidString)") }
+    override func tearDown() { try? FileManager.default.removeItem(at: dir) }
+
+    private func drive(_ size: Int) -> Data { var g = SystemRandomNumberGenerator(); return Data((0..<size).map { _ in UInt8.random(in: 0...255, using: &g) }) }
+    private func sleep(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1e9)) }
+
+    /// Connects again and again, as the app does, until `until` or it takes too long.
+    @discardableResult
+    private func carry(_ d: FakeCanary, _ store: CourierStore, _ until: () -> Bool) async -> Int {
+        var connections = 0
+        let end = Date().addingTimeInterval(30)
+        while !until() {
+            if Date() > end { XCTFail("took too long"); return connections }
+            connections += 1
+            let line = FakeCanary.Line(d)
+            let s = LinkSession(line, host: quietHost)
+            line.session = s
+            if case .ok = await s.signIn(key: key, code: nil, me: me) {
+                let c = Courier(store, s, me: "Test")
+                let ended = Nudge()
+                Task { await c.run(); ended.send() }
+                while !until(), !ended.take(), Date() < end { await sleep(0.02); c.poke() }
+                c.close()
+            }
+            s.close()
+            line.up = false
+        }
+        return connections
+    }
+
+    private let a1 = "20261221T170000Z-aaaa", b1 = "20261220T170000Z-bbbb", device = "canary-fake01"
+
+    func testDrivesReachThePhoneWholeAndInOrder() async throws {
+        let d = FakeCanary([(a1, drive(90_000)), (b1, drive(30_000))])
+        let store = CourierStore(dir.appendingPathComponent("a"))
+        await carry(d, store) { store.get(device)?.here == 2 }
+        let c = try XCTUnwrap(store.get(device))
+        XCTAssertEqual([a1, b1], c.drives.map(\.id))
+        for x in d.drives { XCTAssertEqual(x.bytes, try? Data(contentsOf: store.file(device, x.id))) }
+        XCTAssertEqual(["Test"], Set(d.held.values), "CANary knows who holds them")
+        XCTAssertEqual("3VV2B7AX5JM012345", c.vin)
+        XCTAssertTrue(String(decoding: store.checkinData(device)!, as: UTF8.self).contains("0.8.0") && store.hasProfile(device, CourierStore.fnv(d.profile)), "the check-in and the profile came along")
+        XCTAssertLessThan(abs(d.clock - Int(Date().timeIntervalSince1970)), 5, "a clock that was off is set")
+        // a new start of the app finds everything where it was
+        let again = CourierStore(dir.appendingPathComponent("a"))
+        XCTAssertEqual(c.drives, again.get(device)!.drives)
+        XCTAssertEqual(c.vin, again.get(device)!.vin)
+    }
+
+    func testGoesOnWhereItWasAfterEveryDrop() async {
+        let d = FakeCanary([(a1, drive(120_000))])
+        let store = CourierStore(dir.appendingPathComponent("b"))
+        var drops = 0
+        let n = await carry(d, store) {
+            d.with { if d.hangUpAfterPieces == Int.max && drops < 6 { drops += 1; d.hangUpAfterPieces = 40 + 45 * drops } }
+            return store.get(device)?.here == 1
+        }
+        XCTAssertGreaterThan(n, 3, "it dropped a few times")
+        XCTAssertEqual(d.drives[0].bytes, try? Data(contentsOf: store.file(device, a1)))
+    }
+
+    func testADamagedCopyIsMadeAgain() async {
+        let d = FakeCanary([(a1, drive(20_000))])
+        d.damageOnce = true
+        let store = CourierStore(dir.appendingPathComponent("c"))
+        await carry(d, store) { store.get(device)?.here == 1 }
+        XCTAssertEqual(d.drives[0].bytes, try? Data(contentsOf: store.file(device, a1)))
+    }
+
+    func testADriveIsCopiedWhileItIsRecorded() async {
+        let bytes = drive(60_000)
+        let d = FakeCanary([(a1, bytes)])
+        d.growing = a1
+        d.grown = 25_000
+        let store = CourierStore(dir.appendingPathComponent("d"))
+        await carry(d, store) { store.have(device, a1) > 25_000 - 4096 }
+        XCTAssertEqual(true, store.get(device)?.drives.first?.recording)
+        XCTAssertEqual(0, store.get(device)?.here, "nothing to deliver before it is over")
+        d.with { d.growing = nil }
+        let before = d.with { d.asked.filter { $0 == "GET /api/outbox/file" }.count }
+        await carry(d, store) { store.get(device)?.here == 1 }
+        XCTAssertEqual(bytes, try? Data(contentsOf: store.file(device, a1)))
+        XCTAssertLessThanOrEqual(d.with { d.asked.filter { $0 == "GET /api/outbox/file" }.count } - before, 6, "only the rest was fetched")
+    }
+
+    func testWhatAnotherPhoneHoldsIsLeftToIt() async {
+        let now = Double(1_797_800_000 + 3600)
+        let d = FakeCanary([(a1, drive(9_000)), (b1, drive(9_000))])
+        d.held[a1] = "Other"
+        d.clock = Int(now)
+        let store = CourierStore(dir.appendingPathComponent("e"), clock: { now })
+        let line = FakeCanary.Line(d)
+        let s = LinkSession(line, host: quietHost)
+        line.session = s
+        _ = await s.signIn(key: key, code: nil, me: me)
+        let c = Courier(store, s, me: "Test", clock: { now })
+        Task { await c.run() }
+        for _ in 0..<400 where store.get(device)?.here != 1 { await sleep(0.02) }
+        await sleep(0.2)
+        c.close()
+        s.close()
+        XCTAssertEqual([b1], store.get(device)?.drives.filter { $0.stage == .here }.map(\.id))
+    }
+
+    func testTwoPhonesAtOnceTakeDifferentDrives() async {
+        let d = FakeCanary([(a1, drive(9_000)), (b1, drive(9_000))])
+        d.copying[a1] = "Other"
+        let store = CourierStore(dir.appendingPathComponent("e2"))
+        await carry(d, store) { store.get(device)?.here == 1 }
+        XCTAssertEqual([b1], store.get(device)?.drives.filter { $0.stage == .here }.map(\.id))
+        XCTAssertEqual(["Test"], d.with { d.askedBy }, "it says who is asking")
+        d.with { d.copying = [:] } // the other one went away
+        await carry(d, store) { store.get(device)?.here == 2 }
+    }
+
+    // MARK: the conversation
+
+    func testALateAnswerIsNeverTakenForAnother() async {
+        let d = FakeCanary([])
+        let line = FakeCanary.Line(d)
+        let s = LinkSession(line, host: quietHost)
+        line.session = s
+        guard case let .ok(_, _, hello) = await s.signIn(key: key, code: nil, me: me), hello != nil else { return XCTFail("no protocol 2") }
+        d.with { d.lateFor = 1.5 }
+        let first = await s.api("GET", "/api/checkin", quiet: 0.3)
+        XCTAssertEqual(504, first.status, "given up on")
+        let next = await s.api("GET", "/api/outbox")
+        XCTAssertEqual(200, next.status)
+        XCTAssertTrue(String(decoding: next.body, as: UTF8.self).contains("\"drives\""), "the answer is its own")
+        await sleep(1)
+        let last = await s.api("GET", "/api/outbox")
+        XCTAssertTrue(String(decoding: last.body, as: UTF8.self).contains("\"drives\""))
+    }
+
+    func testBeforeProtocolTwoAMissedAnswerStartsOver() async {
+        let line = FakeCanary.Line(FakeCanary([], old: true))
+        let s = LinkSession(line, host: quietHost)
+        line.session = s
+        guard case let .ok(_, _, hello) = await s.signIn(key: key, code: nil, me: me) else { return XCTFail("not signed in") }
+        XCTAssertNil(hello, "an older CANary has no protocol 2")
+        let r = await s.api("GET", "/api/status")
+        XCTAssertEqual(200, r.status)
+        final class Silent: LinkPipe { let pieceSize = 100; func write(_ piece: Data) async -> Bool { true } }
+        let host = Quiet(), silent = Silent()
+        let s2 = LinkSession(silent, host: host)
+        let r2 = await s2.api("GET", "/api/status", quiet: 0.2)
+        XCTAssertEqual(504, r2.status)
+        XCTAssertEqual(1, host.broken)
+    }
+
+    func testSignsInWithTheCodeWhenTheKeyIsUnknown() async {
+        let line = FakeCanary.Line(FakeCanary([]))
+        let s = LinkSession(line, host: quietHost)
+        line.session = s
+        guard case .ok = await s.signIn(key: key, code: "123456", me: me) else { return XCTFail("not signed in") }
+    }
+
+    func testARequestOnAClosedConnectionAnswersAtOnce() async {
+        let line = FakeCanary.Line(FakeCanary([]))
+        let s = LinkSession(line, host: quietHost)
+        line.session = s
+        _ = await s.signIn(key: key, code: nil, me: me)
+        line.canary.with { line.canary.lateFor = 5 }
+        let began = Date()
+        async let r = s.api("GET", "/api/checkin")
+        await sleep(0.2)
+        s.close()
+        let status = await r.status
+        XCTAssertEqual(503, status)
+        XCTAssertLessThan(Date().timeIntervalSince(began), 2)
+    }
+
+    /// A CANary before 0.8 sends its 146 KB vehicle profile through the phone in one message. Thrown away as too big, it held up every drive.
+    func testABigUploadThroughThePhoneArrives() {
+        let body = drive(200_000)
+        let a = LinkCodec.Assembler()
+        var got: (Character, Data)?
+        for p in LinkCodec.pieces(kind: "H", payload: Data("PUT\nhttps://g.example/api/canary/profile\nkey\napplication/json\n\n".utf8) + body, pieceSize: 244) { got = a.feed(p) ?? got }
+        XCTAssertEqual("H", got?.0)
+        XCTAssertEqual(body, LinkCodec.httpRequest(got!.1).body)
+    }
+
+    func testFindsThePathOnTheServer() {
+        XCTAssertEqual(LinkCodec.pathOn("https://g.example/api/canary/checkin?vehicleId=1", base: "https://g.example"), "/api/canary/checkin?vehicleId=1")
+        XCTAssertEqual(LinkCodec.pathOn("https://G.example:443/cars/api/canary/profile", base: "https://g.example/cars/"), "/api/canary/profile")
+        XCTAssertEqual(LinkCodec.pathOn("https://g.example", base: "https://g.example/"), "/")
+        XCTAssertNil(LinkCodec.pathOn("https://other.example/api/canary/checkin", base: "https://g.example"))
+    }
+
+    func testEveryPhoneHasANameOfItsOwn() {
+        XCTAssertEqual(LinkCodec.phoneName("Pixel 9", key: "abcdefghijkmnopqrstuvwxyz2345678"), "Pixel 9 a0d")
+        XCTAssertNotEqual(LinkCodec.phoneName("iPhone", key: "one key"), LinkCodec.phoneName("iPhone", key: "another"))
+        XCTAssertLessThanOrEqual(LinkCodec.phoneName("moto g power 5G - 2024 Édition", key: "k").utf8.count, 23) // what CANary has room for
+        XCTAssertTrue(LinkCodec.phoneName("", key: "k").hasPrefix("Phone "))
+    }
+
+    func testTheServersOwnAddressIsTheServer() {
+        XCTAssertTrue(LinkCodec.sameServer("https://g.example.com", base: "https://g.example.com"), "how CANary keeps it: no slash")
+        XCTAssertTrue(LinkCodec.sameServer("https://g.example.com/", base: "https://g.example.com/"))
+        XCTAssertTrue(LinkCodec.sameServer("https://g.example.com/api/canary/checkin", base: "https://g.example.com"))
+        XCTAssertTrue(LinkCodec.sameServer("https://x.example.com/glovebox", base: "https://x.example.com/glovebox/"))
+        XCTAssertFalse(LinkCodec.sameServer("https://x.example.com/other", base: "https://x.example.com/glovebox"))
+        XCTAssertFalse(LinkCodec.sameServer("https://evil.example.com", base: "https://g.example.com"))
+        XCTAssertFalse(LinkCodec.sameServer("http://g.example.com", base: "https://g.example.com"))
+        XCTAssertFalse(LinkCodec.sameServer("https://g.example.com@evil.example/", base: "https://g.example.com"))
+    }
+
+    // MARK: to Glovebox
+
+    private func filled(_ name: String, _ drives: [(String, Data)]) -> CourierStore {
+        let store = CourierStore(dir.appendingPathComponent(name))
+        store.listed(CanaryOutbox(device: device, firmware: "0.8.0", drives: drives.map { id, b in
+            Listed(id: id, start: 1_797_800_000, durationS: 600, km: 12.5, raw: b.count * 6, state: "ready", enc: "cnz", size: b.count, final: true, crc: Crc32.hex(Crc32.of(b)), rawCrc: "0badcafe")
+        }))
+        for (id, b) in drives {
+            _ = store.append(device, id, from: 0, b)
+            XCTAssertTrue(store.finish(device, id))
+        }
+        store.checkin(device, Data("{}".utf8), at: 1_797_800_000)
+        store.belongsTo(device, vehicleId: 3, name: "Tiguan", picked: false)
+        return store
+    }
+
+    func testDrivesArriveAndResumeWhereTheServerStopped() async {
+        let a = drive(2_000_000), b = drive(5_000)
+        let store = filled("f", [(a1, a), (b1, b)])
+        let server = FakeServer()
+        server.got[a1] = Data(a[..<1_000_000])
+        let r = await Deliverer(store, server, phone: "Test").run()
+        XCTAssertEqual(.nothing, r.blocked)
+        XCTAssertEqual(a, server.got[a1])
+        XCTAssertEqual(b, server.got[b1])
+        XCTAssertEqual([a1, b1], server.done, "newest first")
+        XCTAssertTrue(server.log[0].hasPrefix("POST /api/canary/checkin?vehicleId=3&via=phone&at=1797800000"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.file(device, a1).path), "no copy stays behind")
+        XCTAssertFalse(Deliverer(store, server, phone: "Test").hasWork(store.get(device)!))
+    }
+
+    func testAServerThatTakesLittleAtOnceGetsSmallerPieces() async {
+        let a = drive(900_000)
+        let store = filled("g", [(a1, a)])
+        let server = FakeServer()
+        server.takesAtMost = 200_000
+        let r = await Deliverer(store, server, phone: "Test").run()
+        XCTAssertEqual(.nothing, r.blocked)
+        XCTAssertEqual(a, server.got[a1])
+    }
+
+    func testNothingIsLostWhileTheServerIsAway() async {
+        let a = drive(50_000)
+        let store = filled("h", [(a1, a)])
+        let server = FakeServer()
+        server.offline = true
+        var r = await Deliverer(store, server, phone: "Test").run()
+        XCTAssertEqual(.offline, r.blocked)
+        XCTAssertEqual(1, store.get(device)!.here)
+        server.offline = false
+        r = await Deliverer(store, server, phone: "Test").run()
+        XCTAssertEqual(.nothing, r.blocked)
+        XCTAssertEqual(a, server.got[a1])
+    }
+
+    func testSaysWhyItIsStuck() async {
+        func why(_ status: Int, _ body: String, _ name: String) async -> Blocked {
+            let server = FakeServer()
+            server.refuse = { _ in ServerAnswer(status, body) }
+            return await Deliverer(filled(name, [(a1, drive(900))]), server, phone: "Test").run().blocked
+        }
+        for (status, body, blocked) in [
+            (401, "", Blocked.signedOut), (403, #"{"success":false,"message":"Access Denied"}"#, .notAllowed), (404, #"{"ok":false,"error":"CANary is switched off on this server"}"#, .canaryOff),
+            (404, #"{"ok":false,"error":"no such vehicle"}"#, .noCar), (502, "<html>", .offline), (403, "<html>Blocked</html>", .offline), (200, "OK", .offline),
+            (200, "<html>Welcome</html>", .offline), (302, "", .offline), (404, "<html>nginx</html>", .offline),
+        ] {
+            let got = await why(status, body, "i\(status)\(body.count)")
+            XCTAssertEqual(blocked, got, "\(status) \(body)")
+        }
+        let noCar = filled("i6", [])
+        noCar.belongsTo(device, vehicleId: 0, name: "", picked: false)
+        let r = await Deliverer(noCar, FakeServer(), phone: "Test").run()
+        XCTAssertEqual(.noCar, r.blocked)
+    }
+
+    func testOneThatDoesNotUnpackIsCollectedAgain() async {
+        let store = filled("j", [(a1, drive(5_000))])
+        let server = FakeServer()
+        server.refuse = { $0.contains("/chunk") ? ServerAnswer(422, #"{"ok":false}"#) : nil }
+        _ = await Deliverer(store, server, phone: "Test").run()
+        XCTAssertEqual(.collecting, store.get(device)!.drives[0].stage)
+        XCTAssertEqual(0, store.get(device)!.drives[0].have)
+    }
+
+    func testWhatTheServerHasAlreadyIsNotCollected() {
+        let store = CourierStore(dir.appendingPathComponent("k"))
+        store.listed(CanaryOutbox(device: device, drives: [a1, b1].map { Listed(id: $0, start: 1, size: 10, final: true) }))
+        XCTAssertEqual(2, store.get(device)?.waiting)
+        store.serverHas(device, [b1])
+        XCTAssertEqual([.collecting, .delivered], store.get(device)!.drives.map(\.stage))
+        XCTAssertEqual(1, store.get(device)?.waiting)
+    }
+
+    // MARK: which car, and the record
+
+    func testAVinFindsItsCarOnlyWhenItIsCertain() {
+        let tiguan = VinGuess.Car(id: 1, year: 2018, make: "Volkswagen"), bmw = VinGuess.Car(id: 2, year: 2016, make: "BMW")
+        XCTAssertEqual(tiguan, VinGuess.match("3VV2B7AX5JM012345", [tiguan, bmw]))
+        XCTAssertEqual(bmw, VinGuess.match("WBA4B3C50GG012345", [tiguan, bmw]))
+        XCTAssertNil(VinGuess.match("1HGCM82633A004352", [tiguan, bmw]), "another make")
+        XCTAssertNil(VinGuess.match("3VV2B7AX5JM012345", [tiguan, VinGuess.Car(id: 3, year: 2018, make: "Volkswagen")]), "two of the same")
+        XCTAssertEqual(4, VinGuess.match("3VV2B7AX5JM012345", [VinGuess.Car(id: 4, year: 2018, make: "Volkswagen"), VinGuess.Car(id: 5, year: 2021, make: "VW")])?.id, "the right year of two")
+        XCTAssertNil(VinGuess.match("3VV2B7AX5JM012345", [VinGuess.Car(id: 5, year: 2021, make: "VW")]), "the wrong year")
+        XCTAssertNil(VinGuess.match("", [tiguan]))
+    }
+
+    func testCanarysRecordGetsThePhonesTime() throws {
+        let now = 1_797_800_000.0
+        let p = try XCTUnwrap(DeviceTrace.parse("# from=0 next=138 total=400 boot=1 now=+90000 wall=0 on=1\n+80000 ble slot=0 mtu=247\n+89999 link rx 4 GET\n", phoneNow: now))
+        XCTAssertEqual([" ble slot=0 mtu=247", " link rx 4 GET"], p.lines.map { String($0.dropFirst(24)) })
+        XCTAssertEqual(Trace.time(now - 10), String(p.lines[0].prefix(24)))
+        XCTAssertEqual(138, p.next)
+        XCTAssertEqual(400, p.total)
+        XCTAssertNil(DeviceTrace.parse("{\"ok\":false}", phoneNow: now))
+    }
+
+    func testNothingSecretIsWrittenDown() {
+        Trace.hide(secrets: ["glovebox.example.com", "s3cr3tt0k3n"], names: ["max", "home"])
+        defer { Trace.hide(secrets: [], names: []) }
+        let s = Trace.clean("POST https://glovebox.example.com/x?apiKey=abc123&vin=3VV2B7AX5JM012345 \"api_key\":\"zzz\" s3cr3tt0k3n sam@example.org\n34:85:18:AB:CD:EF")
+        for x in ["glovebox.example.com", "abc123", "JM012345", "zzz", "s3cr3tt0k3n", "sam@", "34:85:18", "\n"] { XCTAssertFalse(s.contains(x), "\(x) in \(s)") }
+        XCTAssertTrue(s.contains("3VV2B7AX5JM"))
+        XCTAssertEqual("<account> took a maximum of 5 home drives; signed in as <account>.", Trace.clean("Max took a maximum of 5 home drives; signed in as max."))
+    }
+
+    func testTheRecordGoesToAFileOnlyWhileItIsOn() throws {
+        let folder = dir.appendingPathComponent("trace")
+        Trace.open(folder, enabled: false)
+        Trace.log("app", "not this")
+        Trace.flush()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+        Trace.set(true)
+        Trace.log("app", "but this")
+        Trace.device(["2026-12-21T00:00:00.000Z sys heap=1"])
+        Trace.set(false)
+        Trace.log("app", "nor this")
+        Trace.flush()
+        let phone = try String(contentsOf: try XCTUnwrap(Trace.files("phone").first), encoding: .utf8)
+        XCTAssertTrue(phone.contains(" app but this\n") && !phone.contains("not this") && !phone.contains("nor this"))
+        XCTAssertEqual(1, Trace.files("canary").count)
+        Trace.clear()
+        XCTAssertEqual(0, Trace.bytes())
+    }
+
+    // MARK: what the checks say
+
+    func testTheChecksNameTheOneThingInTheWay() {
+        let good = Facts(link: .ready(deviceId: "d", name: "CANary", firmware: "0.8.0", collects: true), seenAgo: 0, firmware: "0.8.0", serverMs: 40, canaryOn: true, carName: "2018 VW Tiguan", inGlovebox: 14, heardAgo: 60)
+        XCTAssertNil(Checkup.problem(good))
+        XCTAssertTrue(Checkup.run(good).allSatisfy { $0.verdict == .good })
+        func fix(_ change: (inout Facts) -> Void) -> Fix? { var f = good; change(&f); return Checkup.problem(f)?.fix }
+        XCTAssertEqual(.permission, fix { $0.permission = false })
+        XCTAssertEqual(.bluetooth, fix { $0.bluetooth = false })
+        XCTAssertEqual(.pair, fix { $0.paired = false })
+        XCTAssertEqual(.code, fix { $0.link = .refused(reason: "It wants its code", needCode: true) })
+        XCTAssertEqual(.chooseCar, fix { $0.carName = "" })
+        XCTAssertEqual(.enable, fix { $0.canaryOn = false; $0.canEnable = true })
+        XCTAssertEqual(.signIn, fix { $0.signedIn = false })
+        XCTAssertEqual(.update, fix { $0.firmware = "0.7.0" })
+        XCTAssertNil(fix { $0.link = .off; $0.ended = "asleep"; $0.seenAgo = 7200 }, "parked is not a problem")
+        XCTAssertNil(fix { $0.copying = Collecting(drive: "x", have: 10, size: 100); $0.onCanary = 3 }, "nor is a copy under way")
+        var f = good
+        f.online = false
+        f.onPhone = 2
+        f.delivery = Delivery(blocked: .offline)
+        XCTAssertEqual(.warn, Checkup.problem(f)?.verdict, "offline with drives on the phone")
+    }
+
+    func testAReportPutsThreeRecordsInOneOrderAndNamesTheTrouble() {
+        let phone = "2026-12-21T17:00:01.000Z ble ready after 812 ms, pieces of 244 B\n2026-12-21T17:00:09.500Z ble state=0 status=6 (out of range, or CANary's radio went quiet) after 8 s\n" +
+            "2026-12-21T17:00:03.000Z http id=ab12 POST /api/canary/checkin out=9 -> 502 in 80 ms \n2026-12-21T17:00:08.000Z link GET /api/outbox -> 200 90 B in 9100 ms"
+        let canary = "2026-12-21T17:00:02.000Z link Q 1 GET /api/outbox"
+        let t = ReportText.timeline([(who: "phone", text: phone), (who: "canary", text: canary), (who: "server", text: "2026-12-21T17:00:03.040Z http id=ab12 checkin 502\nshort")])
+        XCTAssertEqual(t.split(separator: "\n").map { String($0.dropFirst(17).prefix(14)) }, ["01.000Z phone ", "02.000Z canary", "03.000Z phone ", "03.040Z server", "08.000Z phone ", "09.500Z phone "])
+        let checks = [Check(title: "CANary", verdict: .good, text: "Connected."), Check(title: "Glovebox", verdict: .bad, text: "The server doesn't answer.", fix: .retry)]
+        var c = Carried(device: "canary-1")
+        c.vehicleId = 2
+        c.drives = [Drive(id: "20261221-170000", size: 90, stage: .here, have: 90, error: "HTTP 502")]
+        let s = ReportText.summary(head: ["Glovebox 1 on iPhone."], checks: checks, carried: [c], timeline: t, files: ["timeline.log"], now: 1_766_336_410)
+        for want in ["| Glovebox | **PROBLEM** | The server doesn't answer. |", "| 20261221-170000 | HERE | 90 of 90 B | 0 B | 0 | HTTP 502 |", "Connections made: 1; ended: 1 (1x out of range, or CANary's radio went quiet).",
+                     "Answers that took over 8 s: 1.", "Requests to the server: 1, failed: 1.", "- `timeline.log`"] {
+            XCTAssertTrue(s.contains(want), "\(want)\n\(s)")
+        }
+        XCTAssertEqual(ReportText.withoutCode(#"{"code": "123456","n":123456}"#), #"{"code": "······","n":123456}"#)
+    }
+
+    func testAReportIsAZipFile() {
+        let z = ZipFile.make([("summary.md", Data("# hello".utf8)), ("phone/state.json", Data("{}".utf8))])
+        XCTAssertEqual([0x50, 0x4B, 3, 4], [UInt8](z.prefix(4)))
+        XCTAssertEqual([0x50, 0x4B, 5, 6], [UInt8](z.suffix(22).prefix(4)))
+        XCTAssertNotNil(z.range(of: Data("phone/state.json".utf8)))
+        if let out = ProcessInfo.processInfo.environment["ZIP_OUT"] { try? z.write(to: URL(fileURLWithPath: out)) }
+    }
+}

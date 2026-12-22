@@ -35,6 +35,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.BatteryChargingFull
@@ -112,7 +113,7 @@ import kotlinx.coroutines.withContext
 enum class SettingsPage(val title: String) {
     HOME("Settings"), ACCOUNT("Glovebox account"), CANARY("CANary"), CANARY_SETUP("Set up CANary"),
     DONGLE("OBD dongle"), DRIVING("Knowing you're in the car"), ODOMETER("Odometer records"), PERMISSIONS("Permissions"),
-    ADVANCED("Advanced"),
+    ADVANCED("Advanced"), HELP("Help and support"), CHECK("Check everything"),
 }
 
 @Composable
@@ -120,7 +121,9 @@ fun SettingsScreen(activity: MainActivity, onOpenCanary: () -> Unit) {
     var page by rememberSaveable { mutableStateOf(SettingsPage.HOME) }
     val ctx = LocalContext.current
     val s by Settings.get(ctx).flow.collectAsStateWithLifecycle()
-    fun back() { page = if (page == SettingsPage.CANARY_SETUP && s.canaryMac != null) SettingsPage.CANARY else SettingsPage.HOME }
+    var checkFrom by rememberSaveable { mutableStateOf(SettingsPage.HELP) }
+    fun back() { page = when { page == SettingsPage.CANARY_SETUP && s.canaryMac != null -> SettingsPage.CANARY; page == SettingsPage.CHECK -> checkFrom; else -> SettingsPage.HOME } }
+    val account = { page = SettingsPage.ACCOUNT }
     BackHandler(enabled = page != SettingsPage.HOME) { back() }
     Column(Modifier.fillMaxSize()) {
         GbTopBar(page.title, onBack = if (page == SettingsPage.HOME) null else ::back)
@@ -141,13 +144,16 @@ fun SettingsScreen(activity: MainActivity, onOpenCanary: () -> Unit) {
                 when (p) {
                     SettingsPage.HOME -> HomePage(activity) { page = it }
                     SettingsPage.ACCOUNT -> AccountPage()
-                    SettingsPage.CANARY -> CanaryPage(onOpenCanary, onSetUp = { page = SettingsPage.CANARY_SETUP }, onForgotten = { page = SettingsPage.HOME })
+                    SettingsPage.CANARY -> CanaryPage(activity, onOpenCanary, onSetUp = { page = SettingsPage.CANARY_SETUP }, onForgotten = { page = SettingsPage.HOME },
+                        onCheck = { checkFrom = SettingsPage.CANARY; page = SettingsPage.CHECK }, onAccount = account)
                     SettingsPage.CANARY_SETUP -> CanarySetupFlow(activity, onOpenCanary, onDone = { page = SettingsPage.CANARY })
                     SettingsPage.DONGLE -> DonglePage(activity)
                     SettingsPage.DRIVING -> DrivingPage(activity)
                     SettingsPage.ODOMETER -> OdometerPage()
                     SettingsPage.PERMISSIONS -> PermissionsPage(activity)
                     SettingsPage.ADVANCED -> AdvancedPage()
+                    SettingsPage.HELP -> HelpPage { checkFrom = SettingsPage.HELP; page = SettingsPage.CHECK }
+                    SettingsPage.CHECK -> CheckPage(activity, onPair = { page = SettingsPage.CANARY_SETUP }, onOpenCanary, account, onChooseCar = { page = SettingsPage.CANARY })
                 }
             }
         }
@@ -166,7 +172,7 @@ private fun HomePage(activity: MainActivity, open: (SettingsPage) -> Unit) {
     val last by garage.lastSync.collectAsStateWithLifecycle()
     val error by garage.lastError.collectAsStateWithLifecycle()
     val outbox by Outbox.get(ctx).items.collectAsStateWithLifecycle()
-    val link by CanaryLinkService.state.collectAsStateWithLifecycle()
+    val facts = rememberFacts()
     val perms by activity.permissionsGranted
     val now = rememberNow()
 
@@ -207,7 +213,7 @@ private fun HomePage(activity: MainActivity, open: (SettingsPage) -> Unit) {
         // The owner account sees CANary even while it is off on the server: setting it up switches it on.
         if (data.canaryOnServer || s.canaryMac != null || data.account.owner) {
             RowLine()
-            val (text, tone) = canaryStatus(s, link)
+            val (text, tone) = if (s.canaryMac == null) "Set up" to Tone.IDLE else canaryLine(facts)
             NavRow(Icons.Outlined.MonitorHeart, "CANary", text, tone) {
                 open(if (s.canaryMac == null) SettingsPage.CANARY_SETUP else SettingsPage.CANARY)
             }
@@ -244,6 +250,11 @@ private fun HomePage(activity: MainActivity, open: (SettingsPage) -> Unit) {
         }
         RowLine()
         NavRow(Icons.Outlined.Tune, "Advanced", "For an OBD dongle: ignition voltage, which names count") { open(SettingsPage.ADVANCED) }
+    }
+
+    SettingsGroup("Help") {
+        val debug = s.debugUntil * 1000 > now
+        NavRow(Icons.AutoMirrored.Outlined.HelpOutline, "Help and support", if (debug) "Debug mode is on" else "Check everything, send a report, debug mode", if (debug) Tone.BUSY else null) { open(SettingsPage.HELP) }
     }
 
     Column(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -442,8 +453,7 @@ private fun DrivingPage(activity: MainActivity) {
     val store = Settings.get(ctx)
     val s by store.flow.collectAsStateWithLifecycle()
     val perms by activity.permissionsGranted
-    Hint("Glovebox only connects to the dongle and CANary once your phone joins the car, and lets go when it leaves. " +
-        "At home it doesn't scan or hold anything.")
+    Hint("How Glovebox knows a drive has started, for the OBD dongle. CANary needs none of this: Android tells the app when it's nearby and awake.")
     SettingsGroup("The car's Bluetooth") {
         BondedDevicePicker(s.carBtMacs, perms) { macs -> store.update { putStringSet("carBtMacs", macs) } }
     }

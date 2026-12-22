@@ -21,7 +21,8 @@ import kotlin.concurrent.thread
  * update to a device without internet. The pages learn these from window.CANARY_APP_FEATURES.
  */
 object CanaryAppCalls {
-    const val FEATURES = "['save','open','fetch']"
+    /** 'link': the app itself says when the connection to CANary is gone. */
+    const val FEATURES = "['save','open','fetch','link']"
     private const val MAX_FETCH = 8 * 1024 * 1024
 
     private class Job {

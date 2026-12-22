@@ -6,7 +6,8 @@ import UIKit
 /// window.CANARY_APP_FEATURES. Mirrors CanaryAppCalls.kt.
 @MainActor
 enum CanaryAppCalls {
-    nonisolated static let features = "['save','open','fetch']"
+    /// 'link': the app itself says when the connection to CANary is gone.
+    nonisolated static let features = "['save','open','fetch','link']"
     private static let maxFetch = 8 * 1024 * 1024
 
     private final class Job {

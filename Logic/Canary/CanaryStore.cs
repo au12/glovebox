@@ -431,6 +431,19 @@ namespace CarCareTracker.Canary
             return trips.Select(t => t.IsTrimmed && ReadJson<CanaryTrip>(SummaryPath(vehicleId, t.Id)) is { } full && full.Id == t.Id ? full : t).ToList();
         }
 
+        /// <summary>One drive fewer waits on the device: it came in. The device's own count follows with its next check-in.</summary>
+        public void DriveArrived(int vehicleId)
+        {
+            lock (LockFor(vehicleId))
+            {
+                if (GetDevice(vehicleId) is { PendingTrips: > 0 } device)
+                {
+                    device.PendingTrips--;
+                    SaveDevice(vehicleId, device);
+                }
+            }
+        }
+
         /// <summary>A snapshot that is safe to enumerate while uploads continue.</summary>
         public List<CanaryTrip> TripsSnapshot(int vehicleId)
         {
@@ -500,7 +513,7 @@ namespace CarCareTracker.Canary
             }
             lock (LockFor(vehicleId))
             {
-                foreach (var path in new[] { SummaryPath(vehicleId, tripId), RawPath(vehicleId, tripId), PartPath(vehicleId, tripId) })
+                foreach (var path in new[] { SummaryPath(vehicleId, tripId), RawPath(vehicleId, tripId), PartPath(vehicleId, tripId), PackedPartPath(vehicleId, tripId) })
                 {
                     if (File.Exists(path))
                     {
@@ -568,7 +581,10 @@ namespace CarCareTracker.Canary
                     foreach (var file in new DirectoryInfo(dir).EnumerateFiles())
                     {
                         var age = DateTime.UtcNow - file.LastWriteTimeUtc;
-                        bool stale = (file.Name.EndsWith(".cnl.part", StringComparison.Ordinal) && age > TimeSpan.FromDays(30))
+                        /* the other copy of a drive that is here in full (it came both ways at once) is of no use to anyone */
+                        bool finished = file.Name.EndsWith(".part", StringComparison.Ordinal) && age > TimeSpan.FromHours(1)
+                            && File.Exists(SummaryPath(vehicleId, file.Name.Split('.')[0]));
+                        bool stale = finished || (file.Name.EndsWith(".part", StringComparison.Ordinal) && age > TimeSpan.FromDays(30))
                             || (file.Name.EndsWith(".tmp", StringComparison.Ordinal) && age > TimeSpan.FromDays(1));
                         if (stale)
                         {

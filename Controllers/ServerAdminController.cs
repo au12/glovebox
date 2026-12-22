@@ -223,6 +223,8 @@ namespace CarCareTracker.Controllers
                         FirstSeenAt = device.FirstSeenAt,
                         Checkins = device.Checkins,
                         PendingTrips = device.PendingTrips,
+                        SeenThrough = device.SeenThrough,
+                        LastDriveArrived = _canary.TripsSnapshot(v.Id).Select(t => t.ReceivedAt).DefaultIfEmpty(0).Max(),
                         Drives = _canary.TripsSnapshot(v.Id).Count,
                         RawBytes = _canary.RawBytesOnDisk(v.Id),
                         LinkCode = device.LinkCode,
@@ -241,6 +243,10 @@ namespace CarCareTracker.Controllers
                     else if (device.SeenAt > 0 && now - device.SeenAt > 14 * 86400)
                     {
                         row.Problem = $"Glovebox hasn't heard from it in {(now - device.SeenAt) / 86400} days. It checks in when the car is driven and it has Wi-Fi or a phone with the Glovebox app.";
+                    }
+                    if (row.Problem == null && Diagnostics.DebugReport.DrivesNotArriving(device, row.LastDriveArrived) is { } stuck)
+                    {
+                        row.Problem = stuck;
                     }
                     m.Devices.Add(row);
                 }

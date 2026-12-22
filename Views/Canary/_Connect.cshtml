@@ -24,7 +24,7 @@
                     @if (key != null)
                     {
                         <span>@(state != null && state.InUse == key.KeyId ? "In use" : "Not used by the device yet")</span>
-                        <small>Made @(key.IssuedAt > 0 ? "on " + DateTimeOffset.FromUnixTimeMilliseconds(key.IssuedAt).ToLocalTime().ToString("MMM d, yyyy") : "before Glovebox 0.8")@(string.IsNullOrWhiteSpace(key.Via) || key.Via == "found in use" ? "" : ", from " + key.Via). Setting CANary up again from the app gives it a new key and removes this one once it's in use. All keys are under Admin > Phones &amp; keys.</small>
+                        <small>Made @(key.IssuedAt > 0 ? "on " + DateTimeOffset.FromUnixTimeMilliseconds(key.IssuedAt).ToLocalTime().ToString("MMM d, yyyy") : "before Glovebox 0.8")@(string.IsNullOrWhiteSpace(key.Via) || key.Via == "found in use" ? "" : ", from " + key.Via). The app gives it a new one when it needs one (when you add a Wi-Fi network to CANary), and this one goes once that is in use. All keys are under Admin > Phones &amp; keys.</small>
                     }
                     else if (state?.Keyless == true)
                     {
@@ -42,13 +42,13 @@
     <h3>@(Model.Device == null ? "Set it up with the Glovebox app" : "Set it up again")</h3>
     <ol class="cn-steps">
         <li>Plug CANary into the car's OBD port and switch the ignition on.</li>
-        <li>In the Glovebox app, choose this car as <em>This phone's car</em>, then open Settings &rsaquo; CANary &rsaquo; Set up CANary.</li>
-        <li>The app finds CANary over Bluetooth and gives it this server's address and a key of its own. It checks that Glovebox hears from it, so you know it worked. Nothing to type.</li>
+        <li>In the Glovebox app, open Settings &rsaquo; CANary, tap Look for CANary, then the one it finds.</li>
+        <li>The app works out which car it is in and says "It works" once Glovebox has heard from it. From then on the phone collects the drives in the car and brings them here by itself. Nothing to type.</li>
     </ol>
     <p class="cn-help">App not signed in yet? <em>Phones &amp; keys</em> in the account menu (Admin &rsaquo; Phones &amp; keys for admins) has <em>Link a phone</em>: it shows a code the app scans.</p>
     <details class="cn-manual" @(Model.Device == null ? "" : "")>
         <summary>Or enter it on CANary's own page</summary>
-        <p>Open CANary's page at <code>http://canary.local</code> while you're on the same network (or join its <code>CANary-…</code> Wi-Fi), choose Device, then Glovebox, and enter:</p>
+        <p>Open CANary's page at <code>http://canary.local</code> while you're on the same network (or join its <code>CANary-…</code> Wi-Fi), choose Settings, then Glovebox, and enter:</p>
         <dl>
             <dt>Glovebox address</dt>
             <dd><code id="cnServerUrl">@Model.ServerUrl</code><button type="button" class="btn btn-outline-secondary btn-sm" onclick="canaryCopy('cnServerUrl', this)"><i class="bi bi-clipboard"></i><span class="gb-btn-label">Copy</span></button>

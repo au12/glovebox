@@ -12,7 +12,21 @@ import java.net.URL
  * Plain Kotlin, no Android, so it is tested on the JVM against the same layout the device uses.
  */
 object LinkCodec {
+    /** The largest message a CANary takes. */
     const val MAX_MESSAGE = 64 * 1024 + 512
+    /**
+     * The largest one the phone takes. CANary before 0.8 sends an upload through the phone as one message however
+     * big it is, and a vehicle profile is 146 KB: thrown away here as "too big" with no answer, it stopped every
+     * drive behind it from ever being sent.
+     */
+    const val MAX_INCOMING = 4 * 1024 * 1024
+
+    /**
+     * What CANary calls a phone (23 characters at most): its model and three characters of its own. Without those,
+     * two phones of the same model in one car would pass for one, and an iPhone only ever says "iPhone".
+     */
+    fun phoneName(model: String, key: String): String =
+        model.filter { it in ' '..'~' }.take(19).trim().ifEmpty { "Phone" } + " " + CourierStore.fnv(key.toByteArray()).takeLast(3)
 
     /** Splits one message into pieces of at most [pieceSize] bytes, flags byte included. */
     fun pieces(kind: Char, payload: ByteArray, pieceSize: Int): List<ByteArray> {
@@ -55,7 +69,7 @@ object LinkCodec {
                     if (headLen == 5) {
                         want = ((head[1].toInt() and 0xFF) shl 24) or ((head[2].toInt() and 0xFF) shl 16) or
                             ((head[3].toInt() and 0xFF) shl 8) or (head[4].toInt() and 0xFF)
-                        if (want < 0 || want > MAX_MESSAGE) { reset(); return null }
+                        if (want < 0 || want > MAX_INCOMING) { reset(); return null }
                         if (want == 0) return done()
                     }
                     continue
@@ -84,15 +98,23 @@ object LinkCodec {
         val u = runCatching { URL(url) }.getOrNull() ?: return false
         val b = runCatching { URL(base.trimEnd('/') + "/") }.getOrNull() ?: return false
         fun port(x: URL) = if (x.port >= 0) x.port else x.defaultPort
+        // the address alone ("https://host", how a device keeps it) has an empty path: the same place as "/"
         return u.protocol.equals(b.protocol, true) && u.host.equals(b.host, true) && port(u) == port(b) &&
-            u.path.startsWith(b.path) && !u.path.contains("..") && u.userInfo == null
+            (u.path.trimEnd('/') + "/").startsWith(b.path) && !u.path.contains("..") && u.userInfo == null
+    }
+
+    /** What [url] asks of the server at [base]: the path there and the query. Null when it is somewhere else. */
+    fun pathOn(url: String, base: String): String? {
+        if (!sameServer(url, base)) return null
+        val p = URL(url).file.drop(URL(base.trimEnd('/') + "/").path.length - 1)
+        return if (p.startsWith("/")) p else "/$p"
     }
 
     // ───────── payloads ─────────
 
     fun pairWithCode(code: String, key: String) = "code $code\n$key".toByteArray()
     fun signIn(key: String) = "key $key".toByteArray()
-    /** First-time setup: CANary 0.4+ takes the first phone without a code for a while after it starts. */
+    /** First-time setup: a CANary with no phone yet takes the first one without a code (0.4 to 0.7: for 15 minutes after it starts). */
     fun pairSetup(key: String) = "setup\n$key".toByteArray()
 
     /** 'p': "ok <device id>\n<name>" or "no <reason>". */
@@ -115,6 +137,19 @@ object LinkCodec {
     fun apiReply(payload: ByteArray): ApiReply {
         val (lines, body) = split(payload, 3)
         return ApiReply(lines.getOrNull(0)?.toIntOrNull() ?: 500, lines.getOrNull(1).orEmpty(), body)
+    }
+
+    // ───────── protocol 2 (CANary 0.8): every request has a number, and its answer carries it back ─────────
+
+    /** 'Q': "<number>\n<method>\n<path>\n<query>\n\n<body>". */
+    fun numberedRequest(id: Int, method: String, path: String, query: String?, body: String?): ByteArray =
+        "$id\n".toByteArray() + apiRequest(method, path, query, body)
+
+    /** 'q': "<number>\n<status>\n<content type>\n\n<body>". The number is -1 for something that isn't an answer. */
+    fun numberedReply(payload: ByteArray): Pair<Int, ApiReply> {
+        val nl = payload.indexOf('\n'.code.toByte())
+        val id = if (nl in 1..9) String(payload, 0, nl, Charsets.UTF_8).toIntOrNull() ?: -1 else -1
+        return id to if (id < 0) ApiReply(500, "", ByteArray(0)) else apiReply(payload.copyOfRange(nl + 1, payload.size))
     }
 
     data class HttpRequest(val method: String, val url: String, val apiKey: String, val contentType: String, val body: ByteArray)

@@ -235,7 +235,8 @@ fun DashboardScreen(activity: MainActivity, onOpenSettings: () -> Unit, onOpenCa
                 Hint(
                     when {
                         hasDongle && live.serviceRunning -> "Connected while you're in the car; lets go when you leave"
-                        hasDongle || s.canaryMac != null -> "Connects by itself when your phone joins the car's Bluetooth, and lets go when you leave. Nothing runs at home."
+                        hasDongle -> "Connects by itself when your phone joins the car's Bluetooth, and lets go when you leave. Nothing runs at home."
+                        s.canaryMac != null -> "Connects by itself whenever CANary is awake nearby. Nothing runs while the car stands still."
                         else -> "Nothing to connect to yet"
                     },
                     Modifier.weight(1f),

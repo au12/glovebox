@@ -5,7 +5,19 @@ import Foundation
 ///     piece:    [flags][bytes...]          flags bit 7: first piece of a message
 ///     message:  [kind][length, 4 bytes, big endian][payload]
 enum LinkCodec {
+    /// The largest message a CANary takes.
     static let maxMessage = 64 * 1024 + 512
+    /// The largest one the phone takes. CANary before 0.8 sends an upload through the phone as one message however
+    /// big it is, and a vehicle profile is 146 KB: thrown away here as "too big" with no answer, it stopped every
+    /// drive behind it from ever being sent.
+    static let maxIncoming = 4 * 1024 * 1024
+
+    /// What CANary calls a phone (23 characters at most): its model and three characters of its own. Without those,
+    /// two phones of the same model in one car would pass for one, and an iPhone only ever says "iPhone".
+    static func phoneName(_ model: String, key: String) -> String {
+        let name = String(model.filter { $0.isASCII && $0 >= " " && $0 <= "~" }.prefix(19)).trimmingCharacters(in: .whitespaces)
+        return (name.isEmpty ? "Phone" : name) + " " + CourierStore.fnv(Data(key.utf8)).suffix(3)
+    }
 
     /// Splits one message into pieces of at most `pieceSize` bytes, flags byte included.
     static func pieces(kind: Character, payload: Data, pieceSize: Int) -> [Data] {
@@ -50,7 +62,7 @@ enum LinkCodec {
                     head.append(b)
                     if head.count == 5 {
                         want = Int(head[1]) << 24 | Int(head[2]) << 16 | Int(head[3]) << 8 | Int(head[4])
-                        if want < 0 || want > LinkCodec.maxMessage { reset(); return nil }
+                        if want < 0 || want > LinkCodec.maxIncoming { reset(); return nil }
                         if want == 0 { return done() }
                     }
                     continue
@@ -74,14 +86,23 @@ enum LinkCodec {
               let us = u.scheme?.lowercased(), let bs = b.scheme?.lowercased(), us == bs,
               let uh = u.host?.lowercased(), let bh = b.host?.lowercased(), uh == bh else { return false }
         func port(_ c: URLComponents, _ s: String) -> Int { c.port ?? (s == "https" ? 443 : 80) }
-        return port(u, us) == port(b, bs) && u.user == nil && u.path.hasPrefix(b.path) && !u.path.contains("..")
+        // the address alone ("https://host", how a device keeps it) has an empty path: the same place as "/"
+        let path = u.path.hasSuffix("/") ? u.path : u.path + "/"
+        return port(u, us) == port(b, bs) && u.user == nil && path.hasPrefix(b.path) && !u.path.contains("..")
+    }
+
+    /// What `url` asks of the server at `base`: the path there and the query. Nil when it is somewhere else.
+    static func pathOn(_ url: String, base: String) -> String? {
+        guard sameServer(url, base: base), let u = URLComponents(string: url), let b = URLComponents(string: base.hasSuffix("/") ? base : base + "/") else { return nil }
+        let p = u.percentEncodedPath.dropFirst(b.percentEncodedPath.count - 1) + (u.percentEncodedQuery.map { "?" + $0 } ?? "")
+        return p.hasPrefix("/") ? String(p) : "/" + p
     }
 
     // MARK: payloads
 
     static func pairWithCode(_ code: String, key: String) -> Data { Data("code \(code)\n\(key)".utf8) }
     static func signIn(_ key: String) -> Data { Data("key \(key)".utf8) }
-    /// First-time setup: CANary 0.4+ takes the first phone without a code for a while after it starts.
+    /// First-time setup: a CANary with no phone yet takes the first one without a code (0.4 to 0.7: for 15 minutes after it starts).
     static func pairSetup(_ key: String) -> Data { Data("setup\n\(key)".utf8) }
 
     struct PairReply { let ok: Bool; let deviceId: String; let name: String; let reason: String }
@@ -111,6 +132,22 @@ enum LinkCodec {
     static func apiReply(_ payload: Data) -> ApiReply {
         let (lines, body) = split(payload, 3)
         return ApiReply(status: Int(lines.first ?? "") ?? 500, contentType: lines.count > 1 ? lines[1] : "", body: body)
+    }
+
+    // Protocol 2 (CANary 0.8): every request has a number, and its answer carries it back.
+
+    /// 'Q': "<number>\n<method>\n<path>\n<query>\n\n<body>".
+    static func numberedRequest(_ id: Int, method: String, path: String, query: String?, body: Data?) -> Data {
+        Data("\(id)\n".utf8) + apiRequest(method: method, path: path, query: query, body: body)
+    }
+
+    /// 'q': "<number>\n<status>\n<content type>\n\n<body>". The number is -1 for something that isn't an answer.
+    static func numberedReply(_ payload: Data) -> (id: Int, reply: ApiReply) {
+        let bytes = [UInt8](payload.prefix(10))
+        guard let nl = bytes.firstIndex(of: 0x0A), nl > 0, let id = Int(String(decoding: bytes[..<nl], as: UTF8.self)), id >= 0 else {
+            return (-1, ApiReply(status: 500, contentType: "", body: Data()))
+        }
+        return (id, apiReply(Data(payload.dropFirst(nl + 1))))
     }
 
     struct HttpRequest { let method: String; let url: String; let apiKey: String; let contentType: String; let body: Data }

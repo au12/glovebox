@@ -83,6 +83,7 @@
                 <button type="button" data-settings-page="signin"><i class="bi bi-shield-lock"></i>@T("Sign-in")</button>
                 <button type="button" data-settings-page="server"><i class="bi bi-hdd-network"></i>@T("Server")</button>
             }
+            <button type="button" data-settings-page="help"><i class="bi bi-life-preserver"></i>@T("Help & diagnostics")</button>
         </nav>
 
         <div>
@@ -338,8 +339,8 @@
                         <h3>@T("Set up a device")</h3>
                         <ol>
                             <li>@T("Plug CANary into the car's OBD port and switch the ignition on.")</li>
-                            <li>@T("In the Glovebox app on your phone, open Settings, then CANary, and tap Set up CANary.")</li>
-                            <li>@T("The app finds CANary over Bluetooth, gives it this server's address and a key of its own, and checks that Glovebox hears from it. Nothing to type.")</li>
+                            <li>@T("In the Glovebox app on your phone, open Settings, then CANary, tap Look for CANary, then the one it finds.")</li>
+                            <li>@T("The app works out which car it is in. From then on the phone collects the drives in the car and brings them here by itself. Nothing to type.")</li>
                         </ol>
                         <p class="gb-admin-help">@T("Without the app: open the car in Glovebox, choose CANary, then Settings, for the address, car number and a key to enter on CANary's own page.") @T("Phones and CANary reach this server at") <code>@Model.ServerAddress</code>.</p>
                     </div>
@@ -357,7 +358,7 @@
                                     <a href="/Vehicle/Index?vehicleId=@d.VehicleId&tab=canary"><strong>@d.VehicleName</strong></a>
                                     <small>@(string.IsNullOrWhiteSpace(d.DeviceName) ? "CANary" : d.DeviceName)@(string.IsNullOrWhiteSpace(d.Firmware) ? "" : $" · {d.Firmware}")</small>
                                 </div>
-                                <span class="gb-pill gb-pill--@(d.Problem != null && d.Keyless ? "overdue" : Fresh(d.SeenAt, 14))" title="@Exact(d.SeenAt)">@(d.SeenAt > 0 ? $"Heard from {Ago(d.SeenAt)}" : "Never heard from")</span>
+                                <span class="gb-pill gb-pill--@(d.Problem != null && d.Keyless ? "overdue" : Fresh(d.SeenAt, 14))" title="@Exact(d.SeenAt)@(d.SeenThrough.Length > 0 ? $", through {d.SeenThrough}" : "")">@(d.SeenAt > 0 ? $"Heard from {Ago(d.SeenAt)}" : "Never heard from")</span>
                             </div>
                             @if (d.Problem != null)
                             {
@@ -365,7 +366,15 @@
                             }
                             <dl class="gb-admin-facts">
                                 <div><dt>@T("Drives on file")</dt><dd>@d.Drives</dd></div>
-                                <div><dt>@T("Waiting to upload")</dt><dd>@d.PendingTrips</dd></div>
+                                <div><dt>@T("Waiting on the device")</dt><dd>@d.PendingTrips</dd></div>
+                                @if (d.LastDriveArrived > 0)
+                                {
+                                    <div><dt>@T("Last drive arrived")</dt><dd title="@Exact(d.LastDriveArrived)">@Ago(d.LastDriveArrived)</dd></div>
+                                }
+                                @if (d.SeenThrough.Length > 0)
+                                {
+                                    <div><dt>@T("Comes through")</dt><dd>@d.SeenThrough</dd></div>
+                                }
                                 <div><dt>@T("Space used")</dt><dd>@CarCareTracker.Canary.CanaryFormat.Bytes(d.RawBytes)</dd></div>
                                 <div><dt>@T("Check-ins")</dt><dd>@d.Checkins</dd></div>
                                 @if (!string.IsNullOrWhiteSpace(d.LinkCode))
@@ -536,6 +545,9 @@
                     </div>
                 </section>
             }
+
+            <!-- Help and diagnostics -->
+            <partial name="~/Views/ServerAdmin/_Diagnostics.cshtml" />
         </div>
     </div>
 </div>

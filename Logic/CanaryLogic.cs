@@ -9,8 +9,12 @@ namespace CarCareTracker.Logic
 {
     public interface ICanaryLogic
     {
-        /// <summary>Handles a device check-in: remembers what it reported and records the odometer.</summary>
-        CanaryCheckinResult Checkin(int vehicleId, JsonElement payload, ClaimsPrincipal user, int userId);
+        /// <summary>
+        /// Handles a device check-in: remembers what it reported and records the odometer. A phone that brings one says
+        /// who it is (<paramref name="through"/>) and when it took it from the device (<paramref name="takenAt"/>, unix
+        /// seconds): it may deliver it hours later, when it is online again.
+        /// </summary>
+        CanaryCheckinResult Checkin(int vehicleId, JsonElement payload, ClaimsPrincipal user, int userId, string through = "", long takenAt = 0);
         /// <summary>Called when a drive has been received and analysed in full.</summary>
         Task TripReceivedAsync(int vehicleId, CanaryTrip trip);
         /// <summary>"mi" or "km": the unit this vehicle's odometer records are kept in.</summary>
@@ -25,6 +29,8 @@ namespace CarCareTracker.Logic
         public bool OdometerRecorded { get; set; }
         public int OdometerValue { get; set; }
         public string OdometerUnit { get; set; } = "mi";
+        /// <summary>Something newer was already known (two phones, or a phone and Wi-Fi): only the odometer was looked at.</summary>
+        public bool Older { get; set; }
     }
 
     public class CanaryLogic : ICanaryLogic
@@ -72,12 +78,15 @@ namespace CarCareTracker.Logic
             return _config.GetUserConfig(user).UseMPG ? "mi" : "km";
         }
 
-        public CanaryCheckinResult Checkin(int vehicleId, JsonElement payload, ClaimsPrincipal user, int userId)
+        public CanaryCheckinResult Checkin(int vehicleId, JsonElement payload, ClaimsPrincipal user, int userId, string through = "", long takenAt = 0)
         {
             var previous = _store.GetDevice(vehicleId);
             long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             var device = ReadDevice(payload);
-            device.SeenAt = now;
+            /* a phone's clock is believed for the last month; anything else counts as now */
+            device.SeenAt = takenAt > now - 31 * 86400 && takenAt < now ? takenAt : now;
+            device.SeenThrough = through;
+            bool older = previous != null && previous.SeenAt > device.SeenAt + 30;
             device.FirstSeenAt = previous?.FirstSeenAt > 0 ? previous.FirstSeenAt : now;
             device.Checkins = (previous?.Checkins ?? 0) + 1;
             device.LastOdometerRecorded = previous?.LastOdometerRecorded ?? 0;
@@ -111,7 +120,7 @@ namespace CarCareTracker.Logic
                 settings.OdometerUnit = OdometerUnit(vehicleId, user);
                 _store.SaveSettings(vehicleId, settings);
             }
-            var result = new CanaryCheckinResult { OdometerUnit = settings.OdometerUnit, HaveProfile = _store.HasProfile(device.ProfileHash) };
+            var result = new CanaryCheckinResult { OdometerUnit = settings.OdometerUnit, HaveProfile = _store.HasProfile(device.ProfileHash), Older = older };
             try
             {
                 if (settings.RecordOdometer && device.OdometerKm is > 0 && !visiting)
@@ -130,6 +139,17 @@ namespace CarCareTracker.Logic
             catch (Exception ex)
             {
                 _logger.LogError($"CANary: odometer for vehicle {vehicleId} could not be recorded: {ex.Message}");
+            }
+            if (older)
+            {
+                if (result.OdometerRecorded)
+                {
+                    previous!.LastOdometerRecorded = device.LastOdometerRecorded;
+                    previous.LastOdometerRecordedAt = device.LastOdometerRecordedAt;
+                    previous.LastOdometerReadAt = device.LastOdometerReadAt;
+                    _store.SaveDevice(vehicleId, previous);
+                }
+                return result;
             }
             _store.SaveDevice(vehicleId, device);
             if (settings.ServiceReminders && device.Service.Count > 0 && !visiting)

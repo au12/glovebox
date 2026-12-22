@@ -15,12 +15,14 @@ Chrome or Chromium program).
 import datetime as dt
 import gzip
 import http.cookiejar
+import io
 import json
 import os
 import sys
 import time
 import urllib.parse
 import urllib.request
+import zipfile
 import zlib
 from pathlib import Path
 
@@ -119,7 +121,7 @@ def shoot(base, out, ids):
         ("canary", f"/Vehicle/Index?vehicleId={ids[0]}", "canary"),
         ("canary-own-tests", f"/Vehicle/Index?vehicleId={ids[0]}", "selftests"),
     ]
-    admin = ["overview", "people", "keys", "canary", "server"]
+    admin = ["overview", "people", "keys", "canary", "server", "help"]
     with sync_playwright() as p:
         chrome = os.environ.get("CHROME")
         browser = p.chromium.launch(executable_path=chrome) if chrome else p.chromium.launch()
@@ -207,8 +209,17 @@ def people(base, ids):
     setup = with_key("POST", f"/api/app/canary/setup?vehicleId={ids[0]}", owner, {})
     now = int(time.time())
     with_key("POST", f"/api/canary/checkin?vehicleId={ids[0]}", setup["apiKey"],
-             {"device": "canary-demo01", "name": "CANary-7F3A", "fw": "0.4.0", "board": "wican-pro", "vin": "3VV2B7AX5JM012345",
+             {"device": "canary-demo01", "name": "CANary-7F3A", "fw": "0.8.0", "board": "wican-pro", "vin": "3VV2B7AX5JM012345",
               "odometer_km": 165790.0, "odometer_time": now, "battery_v": 12.6, "state": "off", "time": now, "tz_offset_min": -300, "link_code": "482913"})
+    # debug mode on, and a report a phone sent
+    with_key("POST", "/api/app/debug", owner, {"on": True})
+    zipped = io.BytesIO()
+    with zipfile.ZipFile(zipped, "w") as z:
+        z.writestr("summary.md", "made up\n" * 200)
+        z.writestr("timeline.log", os.urandom(180_000).hex())
+    req = urllib.request.Request(base + "/api/app/debug/report", data=zipped.getvalue(), method="POST", headers={"x-api-key": owner, "Content-Type": "application/zip"})
+    urllib.request.urlopen(req, timeout=60).read()
+    time.sleep(1)
 
 
 def main():

@@ -46,8 +46,9 @@ targets:
         NSLocalNetworkUsageDescription: Glovebox connects to your Glovebox server on your home network.
         # bluetooth-central: the link to CANary picks up when you get in the car, even with the app closed.
         # fetch: keeps the garage and documents fresh for offline use.
-        UIBackgroundModes: [bluetooth-central, fetch]
-        BGTaskSchedulerPermittedIdentifiers: [com.au12.glovebox.sync]
+        # processing: delivers drives copied without internet once the phone is online again.
+        UIBackgroundModes: [bluetooth-central, fetch, processing]
+        BGTaskSchedulerPermittedIdentifiers: [com.au12.glovebox.sync, com.au12.glovebox.deliver]
         CFBundleURLTypes:
           - CFBundleURLName: com.au12.glovebox.link
             CFBundleURLSchemes: [glovebox]
@@ -73,6 +74,16 @@ targets:
       - path: Glovebox/Sources/Markdown.swift
       - path: Glovebox/Sources/Records.swift
       - path: Glovebox/Sources/Links.swift
+      - path: Glovebox/Sources/Trace.swift
+      - path: Glovebox/Sources/LinkSession.swift
+      - path: Glovebox/Sources/CourierStore.swift
+      - path: Glovebox/Sources/Courier.swift
+      - path: Glovebox/Sources/Deliverer.swift
+      - path: Glovebox/Sources/VinGuess.swift
+      - path: Glovebox/Sources/Checkup.swift
+      - path: Glovebox/Sources/DeviceTrace.swift
+      - path: Glovebox/Sources/ZipFile.swift
+      - path: Glovebox/Sources/ReportText.swift
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES

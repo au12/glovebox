@@ -1,0 +1,205 @@
+import Foundation
+
+/// What someone can tap to put a check right.
+enum Fix: String { case none, permission, bluetooth, pair, code, connect, setUp, enable, signIn, chooseCar, background, update, retry }
+
+enum Verdict: String { case good = "GOOD", busy = "BUSY", warn = "WARN", bad = "BAD", unknown = "UNKNOWN" }
+
+/// One step of a drive's way from the car to Glovebox: whether it works, in plain words, and what to do when it doesn't.
+struct Check: Equatable {
+    let title: String
+    let verdict: Verdict
+    let text: String
+    var fix = Fix.none
+}
+
+/// Everything the checks look at. Gathered by the app; nil is "not known".
+struct Facts: Equatable {
+    var permission = true
+    var bluetooth = true
+    var paired = true
+    var link = LinkState.off
+    /// Why the last connection ended.
+    var ended = ""
+    /// Seconds since the phone last talked to CANary.
+    var seenAgo: Int?
+    var firmware = ""
+    var car = ""
+    var awake = ""
+    /// CANary's clock against the phone's, in seconds.
+    var clockOff: Int?
+    var storage: Bool?
+    var storageFreePct: Int?
+    /// CANary's own last failed upload, when it sends by itself.
+    var canaryError = ""
+    var onCanary = 0
+    var packing = 0
+    var copying: Collecting?
+    var onPhone = 0
+    var phoneFreeMb = 1000
+    var delivery = Delivery()
+    var lastDeliveredAgo: Int?
+    var online = true
+    var signedIn = true
+    /// Nil: not asked, or no answer.
+    var serverMs: Int?
+    var serverError = ""
+    var serverVersion = ""
+    var canaryOn: Bool?
+    var canEnable = false
+    var carName = ""
+    var inGlovebox: Int?
+    var heardAgo: Int?
+    /// Background App Refresh, with which iOS lets the app finish deliveries later.
+    var backgroundRefresh = true
+}
+
+/// "Why isn't it working?", answered step by step along the way a drive takes: the phone, CANary, the copy on the
+/// phone, the server. The screen shows it with a button beside what can be fixed; a debug report starts with it.
+///
+/// Plain Swift. The same as the Android app's `Checkup.kt`; change both together.
+enum Checkup {
+    private static func ago(_ s: Int) -> String {
+        s < 90 ? "just now" : s < 5400 ? "\((s + 30) / 60) min ago" : s < 129_600 ? "\((s + 1800) / 3600) h ago" : "\((s + 43_200) / 86_400) days ago"
+    }
+    private static func n(_ count: Int, _ one: String) -> String { "\(count) \(one)\(count == 1 ? "" : "s")" }
+    private static func percent(_ part: Int, _ whole: Int) -> Int { 100 * part / max(whole, 1) }
+    static func older(_ version: String, than: String) -> Bool {
+        let a = version.split(separator: ".").map { Int($0.prefix(while: \.isNumber)) ?? 0 }, b = than.split(separator: ".").map { Int($0) ?? 0 }
+        for i in 0..<max(a.count, b.count) {
+            let d = (i < a.count ? a[i] : 0) - (i < b.count ? b[i] : 0)
+            if d != 0 { return d < 0 }
+        }
+        return false
+    }
+
+    static func run(_ f: Facts) -> [Check] {
+        [phone(f), canary(f), firmware(f), clock(f), storage(f), copying(f), car(f), server(f), delivered(f), background(f)].compactMap { $0 }
+    }
+
+    /// The first thing in the way, or nil when nothing is.
+    static func problem(_ f: Facts) -> Check? {
+        let all = run(f)
+        return all.first { $0.verdict == .bad } ?? all.first { $0.verdict == .warn }
+    }
+
+    private static func phone(_ f: Facts) -> Check {
+        if !f.permission { return Check(title: "This phone", verdict: .bad, text: "Glovebox isn't allowed to use Bluetooth. Allow it in the phone's Settings.", fix: .permission) }
+        if !f.bluetooth { return Check(title: "This phone", verdict: .bad, text: "Bluetooth is off.", fix: .bluetooth) }
+        return Check(title: "This phone", verdict: .good, text: "Bluetooth is on and Glovebox may use it.")
+    }
+
+    private static func canary(_ f: Facts) -> Check {
+        let t = "CANary"
+        let seen = f.seenAgo.map { " Last connected \(ago($0))." } ?? ""
+        if !f.paired { return Check(title: t, verdict: .bad, text: "No CANary is paired with this phone.", fix: .pair) }
+        switch f.link {
+        case .ready:
+            let how: String
+            switch f.car {
+            case "running": how = ", the engine is running."
+            case "ignition_on": how = ", the ignition is on."
+            case "": how = "."
+            default: how = ". The car is off" + (f.awake.isEmpty ? " and CANary is about to sleep." : ".")
+            }
+            return Check(title: t, verdict: .good, text: "Connected" + how)
+        case let .refused(reason, _): return Check(title: t, verdict: .bad, text: reason + ".", fix: .code)
+        case let .failed(why, true): return Check(title: t, verdict: .bad, text: why, fix: why == "Bluetooth is off" ? .bluetooth : .connect)
+        default: break
+        }
+        if f.ended == "asleep" { return Check(title: t, verdict: .good, text: "Asleep, as it should be with the car off. It connects by itself on the next drive." + seen) }
+        if f.link == .pairing || f.link == .connecting && (f.seenAgo ?? 0) < 15 * 60 {
+            return Check(title: t, verdict: .busy, text: "Looking for it. It's awake while the car is on and a few minutes after." + seen)
+        }
+        guard let seenAgo = f.seenAgo else { return Check(title: t, verdict: .warn, text: "The phone hasn't connected to it yet. Switch the ignition on and stay near the car.", fix: .connect) }
+        if seenAgo > 14 * 86_400 { return Check(title: t, verdict: .warn, text: "Not seen for a while.\(seen) Is it still plugged in?", fix: .connect) }
+        return Check(title: t, verdict: .unknown, text: "Not in range, or asleep with the car off. It connects by itself on the next drive." + seen, fix: .connect)
+    }
+
+    private static func firmware(_ f: Facts) -> Check? {
+        if f.firmware.isEmpty { return nil }
+        if older(f.firmware, than: "0.8.0") {
+            return Check(title: "CANary's firmware", verdict: .warn, text: "\(f.firmware) sends its drives through the phone, which only works while both are connected and online. From 0.8.0 the phone collects them and delivers them whenever it can. Update it from its page: Settings, Update CANary.", fix: .update)
+        }
+        return Check(title: "CANary's firmware", verdict: .good, text: f.firmware)
+    }
+
+    private static func clock(_ f: Facts) -> Check? {
+        guard let off = f.clockOff else { return nil }
+        if abs(off) > 120 { return Check(title: "CANary's clock", verdict: .warn, text: "It is \(abs(off) / 60) minutes off. The phone sets it whenever they connect.", fix: .retry) }
+        return Check(title: "CANary's clock", verdict: .good, text: "Right.")
+    }
+
+    private static func storage(_ f: Facts) -> Check? {
+        guard let there = f.storage else { return nil }
+        if !there { return Check(title: "CANary's storage", verdict: .bad, text: "It has no SD card it can use, so drives are checked but not recorded.") }
+        if let pct = f.storageFreePct, pct < 5 { return Check(title: "CANary's storage", verdict: .warn, text: "Nearly full (\(pct)% free). It makes room as drives reach Glovebox.") }
+        return Check(title: "CANary's storage", verdict: .good, text: "Recording" + (f.storageFreePct.map { ", \($0)% free." } ?? "."))
+    }
+
+    private static func copying(_ f: Facts) -> Check? {
+        let t = "Drives, from CANary to the phone"
+        if !f.paired { return nil }
+        let old = f.link.isReady && !f.link.collects
+        if let c = f.copying, !c.shares { return Check(title: t, verdict: .warn, text: "CANary keeps its drives to itself: \"Upload recorded drives\" is off on its Glovebox page.", fix: .update) }
+        if old && !f.canaryError.isEmpty { return Check(title: t, verdict: .warn, text: f.canaryError, fix: .setUp) }
+        if f.phoneFreeMb < 200 { return Check(title: t, verdict: .bad, text: "This phone is nearly full (\(f.phoneFreeMb) MB free), so nothing is copied. Make some room.") }
+        if let c = f.copying, !c.drive.isEmpty, c.have < c.size, !c.recording {
+            return Check(title: t, verdict: .busy, text: "Copying one now, \(percent(c.have, c.size))%" + (f.onCanary > 1 ? ", \(f.onCanary - 1) more to go." : "."))
+        }
+        if let c = f.copying, c.driving { return Check(title: t, verdict: .good, text: "This drive is copied as you go." + (f.onCanary > 0 ? " \(n(f.onCanary, "earlier drive")) still to copy." : "")) }
+        if f.link.isReady && f.packing > 0 { return Check(title: t, verdict: .busy, text: "CANary is getting \(n(f.packing, "drive")) ready to copy.") }
+        if f.onCanary > 0 && old { return Check(title: t, verdict: .busy, text: "\(n(f.onCanary, "drive")) on CANary. This firmware sends them itself, one at a time; keep the phone near.") }
+        if f.onCanary > 0 {
+            return Check(title: t, verdict: f.link.isReady ? .busy : .unknown, text: "\(n(f.onCanary, "drive")) still on CANary. " + (f.link.isReady ? "Copying them now." : "Copied the next time they connect."))
+        }
+        return f.seenAgo == nil ? nil : Check(title: t, verdict: .good, text: "The phone has every drive.")
+    }
+
+    private static func car(_ f: Facts) -> Check? {
+        if f.seenAgo == nil { return nil }
+        if f.carName.isEmpty { return Check(title: "The car", verdict: .bad, text: "Which car is this CANary in? Glovebox can't tell from its VIN.", fix: .chooseCar) }
+        return Check(title: "The car", verdict: .good, text: f.carName)
+    }
+
+    private static func server(_ f: Facts) -> Check {
+        let t = "Glovebox"
+        if !f.signedIn || f.delivery.blocked == .signedOut { return Check(title: t, verdict: .bad, text: "This phone is signed out of Glovebox. Sign in again.", fix: .signIn) }
+        if !f.online { return Check(title: t, verdict: .warn, text: "This phone is offline. Drives wait on it and go as soon as it's back.") }
+        if f.serverMs == nil && !f.serverError.isEmpty { return Check(title: t, verdict: .bad, text: "The server doesn't answer: \(f.serverError). Drives wait on the phone meanwhile.", fix: .retry) }
+        if f.canaryOn == false {
+            return Check(title: t, verdict: .bad, text: f.canEnable ? "CANary is switched off on your server. You can switch it on from here." : "CANary is switched off on this server. Ask whoever runs it to switch it on (Admin, CANary).", fix: f.canEnable ? .enable : .none)
+        }
+        if f.delivery.blocked == .notAllowed { return Check(title: t, verdict: .bad, text: "Your account can see \(f.carName.isEmpty ? "this car" : f.carName) but not add to it. Ask for the Editor role.") }
+        guard let ms = f.serverMs else { return Check(title: t, verdict: .unknown, text: "Not checked yet.") }
+        return Check(title: t, verdict: .good, text: "Answers in \(ms) ms" + (f.serverVersion.isEmpty ? "." : ", version \(f.serverVersion)."))
+    }
+
+    private static func delivered(_ f: Facts) -> Check? {
+        let t = "Drives, from the phone to Glovebox"
+        let d = f.delivery
+        if d.busy { return Check(title: t, verdict: .busy, text: "Sending one now" + (d.size > 0 ? ", \(percent(d.sent, d.size))%." : ".")) }
+        if f.onPhone > 0 && d.blocked == .nothing { return Check(title: t, verdict: .busy, text: "\(n(f.onPhone, "drive")) on the phone, about to go.", fix: .retry) }
+        if f.onPhone > 0 {
+            let why: String
+            switch d.blocked {
+            case .offline: why = " for the server" + (d.detail.isEmpty ? "." : " (\(d.detail)).")
+            case .noCar: why = " to know which car."
+            default: why = "."
+            }
+            return Check(title: t, verdict: .warn, text: "\(n(f.onPhone, "drive")) on the phone, waiting" + why, fix: d.blocked == .noCar ? .chooseCar : .retry)
+        }
+        let there = f.inGlovebox.map { "\(n($0, "drive")) in Glovebox" }
+        if there == nil && f.heardAgo == nil { return nil }
+        let s = [there, (f.lastDeliveredAgo ?? f.heardAgo).map { "last heard from CANary \(ago($0))" }].compactMap { $0 }.joined(separator: ", ")
+        return Check(title: t, verdict: .good, text: s.prefix(1).uppercased() + s.dropFirst() + ".")
+    }
+
+    private static func background(_ f: Facts) -> Check? {
+        if !f.paired { return nil }
+        if !f.backgroundRefresh {
+            return Check(title: "In the background", verdict: .warn, text: "Background App Refresh is off for Glovebox. It still connects in the car, but drives copied without internet then wait until you open the app.", fix: .background)
+        }
+        return Check(title: "In the background", verdict: .good, text: "Connects by itself in the car, with the app closed. After swiping it away in the app switcher, open it once.")
+    }
+}

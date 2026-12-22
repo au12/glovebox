@@ -4,6 +4,7 @@
 @inject IConfigHelper config
 @inject ITranslationHelper translator
 @inject CarCareTracker.Canary.CanaryStore canaryStore
+@inject CarCareTracker.Diagnostics.DebugMode debugMode
 @{
     var userConfig = config.GetUserConfig(User);
     var useDarkMode = userConfig.UseDarkMode;
@@ -81,6 +82,10 @@
     <link rel="apple-touch-icon" sizes="180x180" href="~/defaults/glovebox_icon_180.png?v=@StaticHelper.AssetVersion" />
     <link rel="manifest" href="~/manifest.json">
     <script src="~/lib/jquery/dist/jquery.min.js"></script>
+    @if (debugMode.On)
+    {
+        <script src="~/js/debug.js?v=@StaticHelper.AssetVersion"></script>
+    }
     <script src="~/js/shared.js?v=@StaticHelper.AssetVersion"></script>
     <script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
     <script src="~/lib/bootstrap-datepicker/js/bootstrap-datepicker.min.js"></script>

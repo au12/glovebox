@@ -61,7 +61,13 @@ namespace CarCareTracker.Controllers
             Response.StatusCode = status;
             return Content(JsonSerializer.Serialize(value), "application/json");
         }
-        private ContentResult Refuse(string error, int status = 400) => Reply(new Dictionary<string, object> { ["ok"] = false, ["error"] = error }, status);
+        private ContentResult Refuse(string error, int status = 400)
+        {
+            Middleware.RequestTrace.Note(HttpContext, $"refused: {error}");
+            return Reply(new Dictionary<string, object> { ["ok"] = false, ["error"] = error }, status);
+        }
+
+        private static string CanaryJsonText(JsonElement e, string name) => e.TryGetProperty(name, out var v) ? CanaryJson.Str(v) ?? "?" : "?";
 
         private bool VehicleExists(int vehicleId)
         {
@@ -120,12 +126,14 @@ namespace CarCareTracker.Controllers
         /// <summary>
         /// A device checks in every time it joins Wi-Fi: who it is, the odometer, and how the last drive
         /// went. The odometer is recorded here; the reply says whether the vehicle profile is needed.
+        /// A phone that took the check-in over Bluetooth delivers it with its own token and
+        /// <c>via=phone&amp;at=&lt;unix seconds&gt;</c>, the moment it took it; that says nothing about the device's own key.
         /// </summary>
         [TypeFilter(typeof(APIKeyFilter), Arguments = new object[] { HouseholdPermission.Edit })]
         [TypeFilter(typeof(CollaboratorFilter), Arguments = new object[] { false, true, HouseholdPermission.Edit })]
         [HttpPost]
         [Route("/api/canary/checkin")]
-        public async Task<IActionResult> Checkin(int vehicleId)
+        public async Task<IActionResult> Checkin(int vehicleId, string? via = null, long at = 0, string? phone = null)
         {
             if (!VehicleExists(vehicleId))
             {
@@ -146,16 +154,23 @@ namespace CarCareTracker.Controllers
                 {
                     return Refuse("check-in is not valid JSON");
                 }
-                var result = _logic.Checkin(vehicleId, doc.RootElement, User, GetUserID());
-                try
+                string key = Request.Headers["x-api-key"].ToString();
+                bool carried = via == "phone";
+                string through = carried ? _keys.PhoneName(key) ?? AppTokens.Clean(phone, "a phone", 40) : string.Empty;
+                var result = _logic.Checkin(vehicleId, doc.RootElement, User, GetUserID(), through, carried ? at : 0);
+                Middleware.RequestTrace.Note(HttpContext, $"device={CanaryJsonText(doc.RootElement, "device")} fw={CanaryJsonText(doc.RootElement, "fw")} through={(carried ? through : "itself")}"
+                    + $" age={(carried && at > 0 ? DateTimeOffset.UtcNow.ToUnixTimeSeconds() - at : 0)}s profile={(result.HaveProfile ? "here" : "wanted")} odometer={(result.OdometerRecorded ? "recorded" : "kept")}{(result.Older ? " older than what is known" : "")}");
+                if (!carried)
                 {
-                    /* which key the device used: its older keys go once it has moved on to a new one */
-                    string key = Request.Headers["x-api-key"].ToString();
-                    _keys.Used(vehicleId, string.IsNullOrWhiteSpace(key) ? Request.Query["apiKey"].ToString() : key);
-                }
-                catch (Exception ex) when (!Middleware.DataStoreGuard.IsDataStoreFailure(ex))
-                {
-                    _logger.LogWarning($"CANary: the key of vehicle {vehicleId}'s device could not be noted: {ex.Message}");
+                    try
+                    {
+                        /* which key the device used: its older keys go once it has moved on to a new one */
+                        _keys.Used(vehicleId, string.IsNullOrWhiteSpace(key) ? Request.Query["apiKey"].ToString() : key);
+                    }
+                    catch (Exception ex) when (!Middleware.DataStoreGuard.IsDataStoreFailure(ex))
+                    {
+                        _logger.LogWarning($"CANary: the key of vehicle {vehicleId}'s device could not be noted: {ex.Message}");
+                    }
                 }
                 var reply = new Dictionary<string, object>
                 {
@@ -221,6 +236,7 @@ namespace CarCareTracker.Controllers
                 return Refuse("no such vehicle", 404);
             }
             var (received, complete) = _store.UploadStatus(vehicleId, id, enc == "cnz");
+            Middleware.RequestTrace.Note(HttpContext, $"received={received} complete={complete}");
             return Reply(new Dictionary<string, object> { ["ok"] = true, ["received"] = received, ["complete"] = complete });
         }
 
@@ -267,6 +283,8 @@ namespace CarCareTracker.Controllers
                 _logger.LogError($"CANary: could not store a chunk of {id}: {ex.Message}");
                 return Refuse("the server could not store the data", 500);
             }
+            Middleware.RequestTrace.Note(HttpContext, $"got={buffer.Length} received={result.Received} complete={result.Complete}{(result.Error != null ? $" error=\"{result.Error}\"" : "")}"
+                + (result.Trip is { } done ? $" drive km={done.DistanceKm:0.0} checks={done.Checks.Count} worst={done.Worst}" : ""));
             if (result.Error != null)
             {
                 if (result.Unpacked422)
@@ -277,6 +295,7 @@ namespace CarCareTracker.Controllers
             }
             if (result.Trip != null)
             {
+                _store.DriveArrived(vehicleId);
                 var trip = result.Trip;
                 if (_store.LastAnalysisError is string failed && failed.StartsWith(id + ":", StringComparison.Ordinal))
                 {
@@ -288,7 +307,7 @@ namespace CarCareTracker.Controllers
                 {
                     _store.DeleteTrip(vehicleId, trip.Id);
                     _logger.LogInformation($"CANary: drive {trip.Id} was of another car (VIN {trip.Vin[..11]}…); not kept");
-                    return Reply(new Dictionary<string, object> { ["ok"] = true, ["received"] = result.Received, ["complete"] = true });
+                    return Reply(new Dictionary<string, object> { ["ok"] = true, ["received"] = result.Received, ["complete"] = true, ["kept"] = false });
                 }
                 _ = Task.Run(() => _logic.TripReceivedAsync(vehicleId, trip));
             }

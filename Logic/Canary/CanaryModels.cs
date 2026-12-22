@@ -672,8 +672,10 @@ namespace CarCareTracker.Canary
         public List<CanaryServiceCounter> Service { get; set; } = new();
         /// <summary>The device's code for pairing the phone app over Bluetooth (CANary 0.3.0 and later).</summary>
         public string? LinkCode { get; set; }
-        /// <summary>Server time of the check-in.</summary>
+        /// <summary>When the check-in was made, by the server's clock: now, or the moment a phone took it from the device.</summary>
         public long SeenAt { get; set; }
+        /// <summary>The phone that brought the check-in ("Pixel 9"); empty when the device sent it itself over Wi-Fi.</summary>
+        public string SeenThrough { get; set; } = string.Empty;
         public long FirstSeenAt { get; set; }
         /// <summary>The VIN of the car this device belongs to (the first one it reported). Check-ins and drives of another car are not recorded against this vehicle.</summary>
         public string HomeVin { get; set; } = string.Empty;
