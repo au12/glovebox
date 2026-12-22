@@ -1,5 +1,45 @@
 # Changelog
 
+## v0.12.0 — 2026-12-21
+
+CANary's drives arrive by themselves: the phone collects them in the car and delivers them whenever it's online.
+And when something doesn't work, the apps and the server can say why. Update the app first: it already gets the
+drives out of a CANary on 0.7. With CANary 0.8 it is much faster and no longer needs the phone online in the car.
+
+### Added
+- **The phone is a courier** (CANary 0.8). It copies the drives over Bluetooth while they're recorded, keeps them,
+  and brings them to the server with its own sign-in as soon as there is internet, with or without the car near and
+  with the app closed. Nothing has to be set on CANary. Every step goes on where it was after a drop.
+- **The CANary page shows where your drives are:** how many are on CANary, on the phone and in Glovebox, the one
+  that's moving, and the latest ones with where each is.
+- **Setup in one tap.** Look for CANary, tap it, done: the app works out the car from the VIN and asks only when it
+  isn't certain. It ends with "It works" once the server has CANary's check-in.
+- **Check everything** (Settings > Help and support): each step from the car to the server, whether it works, and a
+  button for what can be put right.
+- **Reports and debug mode,** in both apps and under Admin > Help and diagnostics. One file with a summary that says
+  where things get stuck and, with debug mode on, the phone's, CANary's and the server's records in one timeline.
+  Debug mode is off unless you switch it on and ends by itself after a week. Passwords, keys, addresses, Wi-Fi names,
+  people's names and the VIN's last six characters are never recorded. See docs/debug.md.
+- **A crash says where it was,** in either app and in CANary, at the top of the next report, whether debug mode was on
+  or not.
+- **More than one CANary per phone,** and more than one phone per CANary.
+- **An activity list on the iPhone,** as Android has had.
+
+### Changed
+- **CANary's pages stay open when the connection drops** for a moment. Before, the page closed, and an update being
+  sent or a form being filled in went with it.
+- **Which car a CANary is in** goes by its VIN and not by "this phone's car", so a phone that rides in both cars
+  never puts a drive on the wrong one.
+- **Android keeps the link** through the whole drive and connects again right after a drop.
+- **CANary's own Wi-Fi is optional** and says so.
+
+### Fixed
+- **Drives never arrived through the phone on some cars,** while the server did hear from CANary. The app dropped
+  any message over 64 KB without a word, the Tiguan's vehicle profile is 146 KB, and CANary sent no drive before it.
+- **"Not this Glovebox yet" on a CANary that was set up right,** when the server's address has nothing after its name.
+- **iPhone: requests from CANary's pages could hang,** and the page stayed blank after iOS had closed it to save memory.
+- **A hotel's or a guest network's sign-in page** answering in the server's place is told apart from being signed out.
+
 ## v0.11.1 — 2026-12-21
 
 A fix for the Android app's own CANary engine, the one that runs with an OBD dongle.

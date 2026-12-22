@@ -4,6 +4,7 @@ Where Glovebox is headed. Nothing here has a date. The device side has its own r
 
 ## Shipped
 
+- **0.12.0** With CANary 0.8: the phone collects a CANary's drives over Bluetooth and delivers them itself, whatever drops in between, and the car's profile no longer stops them; setup in one tap with the car found by VIN; "Check everything"; one-file reports, debug mode (off by default) and crash reports across both apps, CANary and the server.
 - **0.11.1** The Android dongle engine's "Ask a control unit" fixed (CANary 0.7.0 as released).
 - **0.11.0** With CANary 0.7: its new Settings in both apps; CANary updates downloaded by the phone and sent over Bluetooth; support files, drive recordings and the vehicle report saved on the phone; the Android dongle engine's recordings and reports no longer empty.
 - **0.10.0** With CANary 0.6: the oil service reset on the dash noticed and offered as a service record in both apps; packed drive uploads (about a sixth of the bytes); watched figures with their trends (misfires per cylinder, fuel in the oil, battery resistance, oil wear); checks on oil level, battery charge and fuel pump effort.
@@ -26,7 +27,7 @@ Where Glovebox is headed. Nothing here has a date. The device side has its own r
 - A used-car report to share (the Check a car page as a document), and the mileage stored in different control units compared, where a car exposes them.
 - Start and end places in the mileage log, from the phone.
 - Screenshots of the apps and the new pages in the README.
-- Trying the 0.7 apps on real phones, and the fixes that brings.
+- Trying the 0.12 apps with a CANary in a real car, and the fixes that brings.
 - Native screens in the apps for what still opens a web page: reports, the vehicle's own settings, adding a vehicle, inspections' forms.
 - Writing inspections through the API, and deleting from the apps (a phone's token can view and edit only).
 - Dates in records imported from LubeLogger's file database into PostgreSQL carry a time zone offset and can still shift when the server's zone changes.

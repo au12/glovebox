@@ -24,6 +24,9 @@
   <Screenshot>https://raw.githubusercontent.com/au12/glovebox/main/docs/screenshots/report-summary.png</Screenshot>
   <Date>2026-12-21</Date>
   <Changes>
+### 0.12.0 (2026-12-21)
+- CANary's drives arrive by themselves: the phone collects them over Bluetooth in the car and delivers them whenever it is online. Fixes cars whose drives never arrived (the Tiguan's profile was too big for the app). Update the app first, then CANary to 0.8
+- Check everything, one-file reports and a debug mode that is off by default, in both apps and under Admin > Help and diagnostics
 ### 0.11.1 (2026-12-21)
 - Android app with an OBD dongle: Ask a control unit no longer answers "Choose a control unit" when one was chosen
 ### 0.11.0 (2026-12-21)
