@@ -1,6 +1,7 @@
 package com.au12.glovebox.debug
 
 import android.app.ActivityManager
+import android.app.ApplicationExitInfo
 import android.bluetooth.BluetoothManager
 import android.content.ContentValues
 import android.content.Context
@@ -71,6 +72,7 @@ object DebugReport {
         parts["phone/activity.log"] = EventLog.dump().lineSequence().joinToString("\n") { Trace.clean(it) }
         DebugMode.crashFile(app).takeIf { it.exists() }?.let { parts["phone/crash.txt"] = it.readText() }
         parts["phone/logcat.txt"] = logcat()
+        parts += traces(app)
         val timeline = timeline(listOf("phone" to Trace.files("phone"), "canary" to Trace.files("canary")), server["server.log"])
         parts["timeline.log"] = timeline
         parts["checks.json"] = JSONArray(checks.map { JSONObject().put("step", it.title).put("verdict", it.verdict.name).put("text", it.text) }).toString(2)
@@ -82,7 +84,9 @@ object DebugReport {
         val file = File(dir, name)
         ZipOutputStream(file.outputStream().buffered()).use { z ->
             fun add(path: String, text: String) { z.putNextEntry(ZipEntry(path)); z.write(text.toByteArray()); z.closeEntry() }
-            add("summary.md", summary(app, checks, timeline, serverSaid, parts.keys))
+            add("summary.md", summary(app, checks, timeline, serverSaid, parts.keys, listOfNotNull(
+                parts["phone/crash.txt"]?.let { "The app's last crash: ${it.lineSequence().take(2).joinToString(": ")}. More in `phone/crash.txt`." },
+                crashOf(parts["canary/bundle.json"])?.let { "CANary's last crash: $it. Where in the code is in `canary/bundle.json`." })))
             parts.forEach { (path, text) -> add(path, text) }
             add("README.txt", README)
         }
@@ -99,7 +103,10 @@ object DebugReport {
 
     // ───────── the summary ─────────
 
-    private fun summary(context: Context, checks: List<com.au12.glovebox.canary.Check>, timeline: String, serverSaid: String?, files: Set<String>): String {
+    /** What CANary says of its last crash, in one line; null when it never crashed. */
+    private fun crashOf(bundle: String?): String? = bundle?.let { runCatching { JSONObject(it).optJSONArray("crash")?.optString(0) }.getOrNull() }?.ifBlank { null }
+
+    private fun summary(context: Context, checks: List<com.au12.glovebox.canary.Check>, timeline: String, serverSaid: String?, files: Set<String>, crashes: List<String> = emptyList()): String {
         val b = StringBuilder()
         fun l(s: String = "") { b.append(s).append('\n') }
         val s = Settings.get(context).current
@@ -109,12 +116,20 @@ object DebugReport {
             "The phone's clock is ${TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60_000} minutes from UTC.")
         l(if (Trace.on) "Debug mode is on until ${Trace.time(s.debugUntil * 1000).take(16).replace('T', ' ')}Z; ${Trace.bytes() / 1024} KB recorded." else "Debug mode is off, so there is little detail. ${if (Trace.bytes() > 0) "What was recorded before is included." else ""}")
         serverSaid?.let { l("The server's side is missing: $it") }
+        crashes.forEach { l(it) }
         l()
         l("## From the car to Glovebox, step by step")
         l()
         l("| Step | | What it says |")
         l("|---|---|---|")
         checks.forEach { l("| ${it.title} | ${when (it.verdict) { Verdict.GOOD -> "good"; Verdict.BUSY -> "busy"; Verdict.WARN -> "**look**"; Verdict.BAD -> "**PROBLEM**"; Verdict.UNKNOWN -> "unknown" }} | ${it.text} |") }
+        val ends = ends(context).filter { it.timestamp > System.currentTimeMillis() - 7 * 86_400_000L }
+        if (ends.isNotEmpty()) {
+            l()
+            l("## How the app ended in the last week")
+            l()
+            l("${ends.groupingBy { ended(it.reason) }.eachCount().entries.sortedByDescending { it.value }.joinToString("; ") { "${it.value}x ${it.key}" }}. The last: ${ended(ends.first().reason)}, ${Trace.time(ends.first().timestamp).take(19)}Z.")
+        }
         val carried = Carrier.store(context).all()
         carried.forEach { c ->
             l()
@@ -202,14 +217,47 @@ object DebugReport {
         return (0 until a.length()).mapNotNull { a.optJSONObject(it) }.associate { it.optString("name") to it.optString("text") } to null
     }
 
+    /** The last times Android ended this app, or it ended itself. */
+    private fun ends(context: Context): List<ApplicationExitInfo> =
+        runCatching { context.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(context.packageName, 0, 12) }.getOrDefault(emptyList())
+
+    private fun ended(reason: Int): String = when (reason) {
+        ApplicationExitInfo.REASON_EXIT_SELF -> "ended itself"
+        ApplicationExitInfo.REASON_SIGNALED -> "ended by Android (a signal)"
+        ApplicationExitInfo.REASON_LOW_MEMORY -> "the phone was short of memory"
+        ApplicationExitInfo.REASON_CRASH -> "crash"
+        ApplicationExitInfo.REASON_CRASH_NATIVE -> "crash in native code"
+        ApplicationExitInfo.REASON_ANR -> "hung"
+        ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "couldn't start"
+        ApplicationExitInfo.REASON_PERMISSION_CHANGE -> "a permission was changed"
+        ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "Android found it used too much"
+        ApplicationExitInfo.REASON_USER_REQUESTED -> "closed by the person, or updated"
+        ApplicationExitInfo.REASON_USER_STOPPED -> "the phone's user was switched"
+        ApplicationExitInfo.REASON_DEPENDENCY_DIED -> "something it used ended"
+        14 -> "frozen by Android" // REASON_FREEZER, Android 14
+        15, 16 -> "updated" // REASON_PACKAGE_STATE_CHANGE, REASON_PACKAGE_UPDATED, Android 14
+        else -> "Android ended it (reason $reason)"
+    }
+
+    /** What Android wrote down when the app last hung, and when its native code last crashed. */
+    private fun traces(context: Context): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        fun take(reason: Int, name: String, text: (ByteArray) -> String) {
+            val e = ends(context).firstOrNull { it.reason == reason } ?: return
+            val bytes = runCatching { e.traceInputStream?.use { it.readBytes() } }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return
+            out["phone/$name"] = "${Trace.time(e.timestamp)}\n" + text(bytes).lineSequence().joinToString("\n") { Trace.clean(it) }
+        }
+        take(ApplicationExitInfo.REASON_ANR, "hung.txt") { String(it, 0, minOf(it.size, 512 * 1024), Charsets.UTF_8) }
+        take(ApplicationExitInfo.REASON_CRASH_NATIVE, "native-crash.txt") { Tombstone.text(it) }
+        return out
+    }
+
     private fun state(context: Context): JSONObject {
         val s = Settings.get(context).current
         val am = context.getSystemService(ActivityManager::class.java)
         val exits = JSONArray()
-        runCatching {
-            am.getHistoricalProcessExitReasons(context.packageName, 0, 12).forEach { e ->
-                exits.put(JSONObject().put("at", Trace.time(e.timestamp)).put("reason", e.reason).put("status", e.status).put("importance", e.importance).put("what", Trace.clean(e.description ?: "")))
-            }
+        ends(context).forEach { e ->
+            exits.put(JSONObject().put("at", Trace.time(e.timestamp)).put("reason", ended(e.reason)).put("status", e.status).put("importance", e.importance).put("process", e.processName).put("what", Trace.clean(e.description ?: "")))
         }
         val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
         return JSONObject()
@@ -281,8 +329,8 @@ object DebugReport {
                                 canary  link, ble, outbox, http, net, car, pwr, sys (memory, stacks, the longest step)
                                 server  http (id= is the number in the phone's line), canary, log, warn, error
         checks.json           the steps as data
-        phone/                state of the app and the phone, the activity list, Android's own log of this app, and the
-                              last crash if there was one
+        phone/                state of the app and the phone, the activity list, Android's own log of this app, and if
+                              there was one the last crash (crash.txt, native-crash.txt) and the last time it hung
         canary/               what CANary had to hand over, its connections, and its support bundle
         server/               the server's own report
 

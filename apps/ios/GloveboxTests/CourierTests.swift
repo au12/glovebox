@@ -564,8 +564,50 @@ final class CourierTests: XCTestCase {
                      "Answers that took over 8 s: 1.", "Requests to the server: 1, failed: 1.", "- `timeline.log`"] {
             XCTAssertTrue(s.contains(want), "\(want)\n\(s)")
         }
+        XCTAssertEqual(ReportText.crashes([(name: "phone/crash-stack.txt", text: "Crash of Glovebox 1\n  #00 x"), (name: "canary/bundle.json", text: #"{"crash":["CANary 0.8.0 crashed after 12 s: LoadProhibited","build 1"]}"#)]),
+                       ["The app's last crash: Crash of Glovebox 1. Where in the code is in `phone/crash-stack.txt`.", "CANary's last crash: CANary 0.8.0 crashed after 12 s: LoadProhibited. Where in the code is in `canary/bundle.json`."])
+        XCTAssertEqual(ReportText.crashes([(name: "canary/bundle.json", text: "HTTP 504")]), [])
         XCTAssertEqual(ReportText.withoutCode(#"{"code": "123456","n":123456}"#), #"{"code": "······","n":123456}"#)
     }
+
+    // MARK: what iOS says about a crash
+
+    /// As in Apple's documentation of MXDiagnosticPayload, with a second thread and a longer stack.
+    private let crash = #"""
+    {"timeStampBegin":"2026-12-21 08:00:00","crashDiagnostics":[{"version":"1.0.0","callStackTree":{"callStackPerThread":true,"callStacks":[
+      {"threadAttributed":false,"callStackRootFrames":[{"binaryUUID":"70B89F27","offsetIntoBinaryTextSegment":9,"sampleCount":1,"binaryName":"other","address":74565}]},
+      {"threadAttributed":true,"callStackRootFrames":[{"binaryUUID":"70B89F27","offsetIntoBinaryTextSegment":4660,"sampleCount":1,"binaryName":"libswiftCore.dylib","address":7456,
+        "subFrames":[{"binaryUUID":"70B89F28","offsetIntoBinaryTextSegment":74565,"sampleCount":1,"binaryName":"Glovebox","address":4309}]}]}]},
+     "diagnosticMetaData":{"appVersion":"0.12.0","appBuildVersion":"61.1","osVersion":"iPhone OS 18.2 (22C152)","deviceType":"iPhone17,1","exceptionType":6,"exceptionCode":1,"signal":5,
+       "terminationReason":"Namespace SIGNAL, Code 0x5"}}]}
+    """#
+
+    func testACrashSaysWhereItWas() throws {
+        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(crash.utf8)) as? [String: Any])
+        let names: (String, UInt) -> String? = { "\($0 == "Glovebox" ? "carrierRound" : "fatalError")+\($1 % 100)" }
+        XCTAssertEqual(CrashText.text(payload, build: "61.1", system: "Version 18.2 (Build 22C152)", name: names), """
+        Crash of Glovebox 0.12.0 (build 61.1) on iPhone OS 18.2 (22C152), iPhone17,1, type 6, code 1, signal 5
+        ended because: Namespace SIGNAL, Code 0x5
+          #00 libswiftCore.dylib 0x1234 fatalError+60
+          #01 Glovebox 0x12345 carrierRound+65
+
+        """)
+        // names from another build or another iOS would be wrong ones
+        let updated = CrashText.text(payload, build: "62.1", system: "Version 18.3 (Build 22D60)", name: names)
+        XCTAssertTrue(updated.contains("#01 Glovebox 0x12345\n") && updated.contains("#00 libswiftCore.dylib 0x1234\n"), updated)
+        XCTAssertEqual(CrashText.text([:], build: "", system: "", name: names), "")
+        XCTAssertTrue(CrashText.text(["crashDiagnostics": [["callStackTree": 3, "diagnosticMetaData": []]]], build: "", system: "", name: names).contains("no stack"))
+    }
+
+    #if canImport(MachO)
+    func testTheAppKnowsItsOwnFunctions() throws {
+        var info = Dl_info()
+        let here = try XCTUnwrap(Thread.callStackReturnAddresses.first { dladdr(UnsafeRawPointer(bitPattern: $0.uintValue), &info) != 0 && String(cString: info.dli_fname).hasSuffix("GloveboxTests") })
+        let name = try XCTUnwrap(Symbols().name("GloveboxTests", here.uintValue - UInt(bitPattern: info.dli_fbase)))
+        XCTAssertTrue(name.contains("testTheAppKnowsItsOwnFunctions"), name)
+        XCTAssertNil(Symbols().name("nothing of that name", 100))
+    }
+    #endif
 
     func testAReportIsAZipFile() {
         let z = ZipFile.make([("summary.md", Data("# hello".utf8)), ("phone/state.json", Data("{}".utf8))])

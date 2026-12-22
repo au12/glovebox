@@ -104,6 +104,18 @@ enum ReportText {
         return Int(l[r.upperBound...].dropLast(3))
     }
 
+    /// The last crashes in a line each, for the top of the summary: what the app's and CANary's own parts of the report say.
+    static func crashes(_ parts: [(name: String, text: String)]) -> [String] {
+        func part(_ name: String) -> String? { parts.first { $0.name == name }?.text }
+        var out: [String] = []
+        if let line = part("phone/crash-stack.txt")?.split(separator: "\n").first { out.append("The app's last crash: \(line). Where in the code is in `phone/crash-stack.txt`.") }
+        if let line = part("phone/crash.txt")?.split(separator: "\n").prefix(2).joined(separator: ": "), !line.isEmpty { out.append("The app's last unexpected end: \(line).") }
+        if let bundle = part("canary/bundle.json"), let o = (try? JSONSerialization.jsonObject(with: Data(bundle.utf8))) as? [String: Any], let line = (o["crash"] as? [String])?.first {
+            out.append("CANary's last crash: \(line). Where in the code is in `canary/bundle.json`.")
+        }
+        return out
+    }
+
     /// The pairing code is a key too.
     static func withoutCode(_ json: String) -> String {
         json.replacingOccurrences(of: "(\"(?:code|link_code)\"\\s*:\\s*\")[0-9]{6}", with: "$1······", options: .regularExpression)
@@ -122,8 +134,8 @@ enum ReportText {
                             canary  link, ble, outbox, http, net, car, pwr, sys (memory, stacks, the longest step)
                             server  http (id= is the number in the phone's line), canary, log, warn, error
     checks.json           the steps as data
-    phone/                state of the app and the phone, the activity list, the system's own log of this app, and the
-                          last crash if there was one
+    phone/                state of the app and the phone, the activity list, the system's own log of this app, and if
+                          there was one the last crash (crash-stack.txt says where; `swift demangle` reads the names)
     canary/               what CANary had to hand over, its connections, and its support bundle
     server/               the server's own report
 

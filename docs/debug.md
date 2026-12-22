@@ -40,8 +40,8 @@ how it came to that.
 | `summary.md` | The steps above with their verdicts, what the phone carries, how often the connection dropped and why, and the newest lines that look like trouble |
 | `timeline.log` | The phone's record, CANary's and the server's in one order, a line per event: UTC time, whose line it is, a category, what happened |
 | `checks.json` | The steps as data |
-| `phone/` | State of the app and the phone, the activity list, the system's own log of the app, the last crash |
-| `canary/` | What CANary had to hand over, its connections, its support bundle |
+| `phone/` | State of the app and the phone, the activity list, the system's own log of the app, how the app ended lately, and the last crash and the last time it hung |
+| `canary/` | What CANary had to hand over, its connections, its support bundle with its last two crashes |
 | `server/` | The server's own report |
 
 ## Debug mode
@@ -78,6 +78,21 @@ was copied, `deliver` lines what the server said, and the server's `canary` line
 be followed across all three by its `id=`.
 
 A server older than 0.12 or a CANary older than 0.8 keeps no such record; the phone's side is there all the same.
+
+### A crash
+
+It is recorded whether debug mode was on or not, and the summary says so at the top.
+
+- **The Android app** (`phone/crash.txt`): classes and functions are named as they are. The line numbers are the
+  release's own; for the real ones build the same tag (`./gradlew :app:assembleRelease`) and run Android's
+  `retrace app/build/outputs/mapping/release/mapping.txt crash.txt`. The trace names the map it needs
+  (`r8-map-id-…`). A crash in CANary's engine is in `phone/native-crash.txt`, a hang in `phone/hung.txt`.
+- **The iPhone app** (`phone/crash-stack.txt`): iOS hands the crash over at the next start, and the app writes the
+  functions' names to it. They are in Swift's long form; `swift demangle < crash-stack.txt` reads them.
+  `phone/crash.json` is what iOS said.
+- **CANary** (`crash` in `canary/bundle.json`): what went wrong and in which task. The addresses become functions and
+  lines with `tools/crash_lines.py` in au12/CANary, which has its own page on it.
+- **The server**: the exception with its stack is among the `error` lines.
 
 The routes the apps use:
 

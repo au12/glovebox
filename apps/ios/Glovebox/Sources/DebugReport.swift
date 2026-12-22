@@ -31,7 +31,7 @@ enum DebugReport {
         parts += Crashes.files().map { ("phone/" + $0.name, $0.text) }
         let steps = checks.map { ["step": $0.title, "verdict": $0.verdict.rawValue, "text": $0.text] }
         parts.append(("checks.json", pretty(steps)))
-        let head = head(missing), carried = Carrier.shared.store.all()
+        let head = head(missing) + ReportText.crashes(parts), carried = Carrier.shared.store.all()
         let name = "glovebox-report-\(Carrier.phone.replacingOccurrences(of: "[^A-Za-z0-9]+", with: "-", options: .regularExpression))-\(stamp()).zip"
         // sorting a week of lines and packing them takes a moment: not on the main thread
         return try await Task.detached { [parts] in

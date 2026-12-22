@@ -11,4 +11,4 @@ for j in "kotlin-stdlib-2.*.jar" "kotlinx-coroutines-core-jvm-1.10*.jar" "json-2
 java -Dfuzz.seconds="${FUZZ_SECONDS:-8}" ${FUZZ_SEED:+-Dfuzz.seed=$FUZZ_SEED} -cp "$cp" org.junit.runner.JUnitCore \
   com.au12.glovebox.data.GarageParserTest com.au12.glovebox.data.DueTest com.au12.glovebox.data.GoalsTest com.au12.glovebox.data.MarkdownTest \
   com.au12.glovebox.data.DocumentNamesTest com.au12.glovebox.data.NumbersTest com.au12.glovebox.data.OutboxTest \
-  com.au12.glovebox.data.FuzzTest com.au12.glovebox.canary.LinkCodecTest com.au12.glovebox.canary.CourierTest
+  com.au12.glovebox.data.FuzzTest com.au12.glovebox.canary.LinkCodecTest com.au12.glovebox.canary.CourierTest com.au12.glovebox.debug.TombstoneTest

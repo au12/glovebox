@@ -10,3 +10,7 @@
 -keep class * extends com.au12.glovebox.canary.CanaryTransport { *; }
 -keep class com.au12.glovebox.canary.HttpResult { *; }
 -keepclasseswithmembernames class com.au12.glovebox.canary.CanaryNative { native <methods>; }
+
+# The code is public, so hiding names gains nothing, and a crash in someone's report has to say where it was.
+-dontobfuscate
+-keepattributes SourceFile,LineNumberTable

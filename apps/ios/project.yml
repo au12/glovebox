@@ -62,6 +62,8 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         ENABLE_PREVIEWS: YES
+        # The functions' names stay in the app, so that a crash can say where it was (CrashText.swift).
+        STRIP_INSTALLED_PRODUCT: NO
   GloveboxTests:
     type: bundle.unit-test
     platform: iOS
@@ -84,6 +86,7 @@ targets:
       - path: Glovebox/Sources/DeviceTrace.swift
       - path: Glovebox/Sources/ZipFile.swift
       - path: Glovebox/Sources/ReportText.swift
+      - path: Glovebox/Sources/CrashText.swift
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES

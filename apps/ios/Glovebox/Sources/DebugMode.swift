@@ -92,6 +92,7 @@ final class Crashes: NSObject, MXMetricManagerSubscriber {
     private static var note: URL { Files.debug.appendingPathComponent("on-screen") }
     private static var report: URL { Files.debug.appendingPathComponent("crash.json") }
     private static var words: URL { Files.debug.appendingPathComponent("crash.txt") }
+    private static var stack: URL { Files.debug.appendingPathComponent("crash-stack.txt") }
     private static var ends: URL { Files.debug.appendingPathComponent("ends.json") }
 
     /// "iPhone17,1".
@@ -123,12 +124,12 @@ final class Crashes: NSObject, MXMetricManagerSubscriber {
 
     /// For the report: the files there are, by name.
     static func files() -> [(name: String, text: String)] {
-        [("crash.txt", words), ("crash.json", report), ("ends.json", ends)].compactMap { name, url in
+        [("crash.txt", words), ("crash-stack.txt", stack), ("crash.json", report), ("ends.json", ends)].compactMap { name, url in
             (try? String(contentsOf: url, encoding: .utf8)).map { (name, String($0.prefix(400_000))) }
         }
     }
 
-    static func clear() { [words, report, ends].forEach { try? FileManager.default.removeItem(at: $0) } }
+    static func clear() { [words, stack, report, ends].forEach { try? FileManager.default.removeItem(at: $0) } }
 
     func didReceive(_ payloads: [MXMetricPayload]) {
         // once a day: how often iOS ended the app, and why
@@ -138,7 +139,13 @@ final class Crashes: NSObject, MXMetricManagerSubscriber {
 
     func didReceive(_ payloads: [MXDiagnosticPayload]) {
         guard let last = payloads.last(where: { !($0.crashDiagnostics ?? []).isEmpty }) ?? payloads.last else { return }
-        try? last.jsonRepresentation().write(to: Self.report)
+        let json = last.jsonRepresentation()
+        try? json.write(to: Self.report)
+        if let payload = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] {
+            let symbols = Symbols(), build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
+            let text = CrashText.text(payload, build: build, system: ProcessInfo.processInfo.operatingSystemVersionString, name: symbols.name)
+            try? Data(text.utf8).write(to: Self.stack)
+        }
         for c in last.crashDiagnostics ?? [] {
             Trace.log("crash", "iOS reports a crash of \(c.applicationVersion): type \(c.exceptionType ?? -1), signal \(c.signal ?? -1), \(c.terminationReason ?? "")")
         }
