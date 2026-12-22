@@ -22,8 +22,10 @@
   <Screenshot>https://raw.githubusercontent.com/au12/glovebox/main/docs/screenshots/mobile-overview-dark.png</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/au12/glovebox/main/docs/screenshots/mobile-note-light.png</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/au12/glovebox/main/docs/screenshots/report-summary.png</Screenshot>
-  <Date>2026-12-21</Date>
+  <Date>2026-12-22</Date>
   <Changes>
+### 0.12.1 (2026-12-22)
+- For CANary 0.8.1, which stops 0.8.0 from restarting while a phone is connected. The apps notice a CANary that keeps restarting and say what helps
 ### 0.12.0 (2026-12-21)
 - CANary's drives arrive by themselves: the phone collects them over Bluetooth in the car and delivers them whenever it is online. Fixes cars whose drives never arrived (the Tiguan's profile was too big for the app). Update the app first, then CANary to 0.8
 - Check everything, one-file reports and a debug mode that is off by default, in both apps and under Admin > Help and diagnostics

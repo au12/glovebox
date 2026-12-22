@@ -55,7 +55,7 @@ class BleConnection(
             5, 6, 15, 137, 0x3D -> "the pairing between the phone and CANary no longer matches"
             8 -> "out of range, or CANary lost power"
             19 -> "CANary hung up"
-            21 -> "CANary went to sleep"
+            21 -> "CANary switched off: asleep, or restarting"
             22 -> "the phone hung up"
             34 -> "CANary stopped answering the radio"
             62, 133, 147 -> "CANary isn't in range"

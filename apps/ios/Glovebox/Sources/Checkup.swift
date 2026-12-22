@@ -21,6 +21,8 @@ struct Facts: Equatable {
     var link = LinkState.off
     /// Why the last connection ended.
     var ended = ""
+    /// How often CANary has restarted in a row, just now (0: it stays up).
+    var restarts = 0
     /// Seconds since the phone last talked to CANary.
     var seenAgo: Int?
     var firmware = ""
@@ -59,6 +61,9 @@ struct Facts: Equatable {
 ///
 /// Plain Swift. The same as the Android app's `Checkup.kt`; change both together.
 enum Checkup {
+    /// The firmware that restarts whenever its settings are asked for (fixed in 0.8.1).
+    static let restarts = "0.8.0"
+
     private static func ago(_ s: Int) -> String {
         s < 90 ? "just now" : s < 5400 ? "\((s + 30) / 60) min ago" : s < 129_600 ? "\((s + 1800) / 3600) h ago" : "\((s + 43_200) / 86_400) days ago"
     }
@@ -83,6 +88,17 @@ enum Checkup {
         return all.first { $0.verdict == .bad } ?? all.first { $0.verdict == .warn }
     }
 
+    /// The one line on top when nothing is in the way.
+    static func allWell(_ f: Facts) -> String {
+        let open = run(f).filter { $0.verdict == .busy || $0.verdict == .unknown }
+        if f.paired && !f.link.isReady && f.ended != "asleep" && f.onCanary > 0 { return "Nothing wrong on this phone or the server. \(n(f.onCanary, "drive")) still to copy once CANary is back." }
+        if open.contains(where: { $0.title == "CANary" }) { return "Nothing wrong on this phone or the server. It's looking for CANary." }
+        return open.contains { $0.verdict == .busy } ? "All is well. Something is on its way right now." : "All is well, from the car to Glovebox."
+    }
+
+    /// Three times in a row is no accident. After five CANary waits a while with only its own Wi-Fi on.
+    private static let many = 3
+
     private static func phone(_ f: Facts) -> Check {
         if !f.permission { return Check(title: "This phone", verdict: .bad, text: "Glovebox isn't allowed to use Bluetooth. Allow it in the phone's Settings.", fix: .permission) }
         if !f.bluetooth { return Check(title: "This phone", verdict: .bad, text: "Bluetooth is off.", fix: .bluetooth) }
@@ -94,6 +110,8 @@ enum Checkup {
         let seen = f.seenAgo.map { " Last connected \(ago($0))." } ?? ""
         if !f.paired { return Check(title: t, verdict: .bad, text: "No CANary is paired with this phone.", fix: .pair) }
         switch f.link {
+        case .ready where f.restarts >= many:
+            return Check(title: t, verdict: .warn, text: "Connected, but it has just restarted \(f.restarts) times in a row. What was copied is kept and it goes on from there. Is its firmware the newest?", fix: .update)
         case .ready:
             let how: String
             switch f.car {
@@ -106,6 +124,9 @@ enum Checkup {
         case let .refused(reason, _): return Check(title: t, verdict: .bad, text: reason + ".", fix: .code)
         case let .failed(why, true): return Check(title: t, verdict: .bad, text: why, fix: why == "Bluetooth is off" ? .bluetooth : .connect)
         default: break
+        }
+        if f.restarts >= many {
+            return Check(title: t, verdict: .bad, text: "It restarted \(f.restarts) times in a row, which cut the connection each time. After five it keeps only its own Wi-Fi on for up to 15 minutes, and no phone can connect. To go on now, unplug it for ten seconds and plug it back in. Then update its firmware.", fix: .connect)
         }
         if f.ended == "asleep" { return Check(title: t, verdict: .good, text: "Asleep, as it should be with the car off. It connects by itself on the next drive." + seen) }
         if f.link == .pairing || f.link == .connecting && (f.seenAgo ?? 0) < 15 * 60 {
@@ -120,6 +141,9 @@ enum Checkup {
         if f.firmware.isEmpty { return nil }
         if older(f.firmware, than: "0.8.0") {
             return Check(title: "CANary's firmware", verdict: .warn, text: "\(f.firmware) sends its drives through the phone, which only works while both are connected and online. From 0.8.0 the phone collects them and delivers them whenever it can. Update it from its page: Settings, Update CANary.", fix: .update)
+        }
+        if f.firmware == restarts {
+            return Check(title: "CANary's firmware", verdict: .warn, text: "\(restarts) can run out of memory while a phone is connected and restart again and again. The next one doesn't. Update it from its page: Settings, Update CANary.", fix: .update)
         }
         return Check(title: "CANary's firmware", verdict: .good, text: f.firmware)
     }

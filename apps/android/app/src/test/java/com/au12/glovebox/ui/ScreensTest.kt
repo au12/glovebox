@@ -192,7 +192,7 @@ class ScreensTest {
                 "%08x".format(java.util.zip.CRC32().apply { update(body) }.value), "00000000", "", 0, false, 100) to body
         }
         val drives = listOf(listed(1.2, 18.4, 24, 40_000), listed(9.5, 18.1, 26, 60_000), listed(27.0, 6.2, 11, 9_000), listed(33.0, 7.0, 13, 9_100), listed(50.0, 112.6, 81, 200_000))
-        store.listed(Outbox("canary-demo01", "0.8.0", now, 5, "WBA4B3C50GG000000", "off", false, true, "", false, "", false, true, drives.map { it.first }))
+        store.listed(Outbox("canary-demo01", "0.8.1", now, 5, "WBA4B3C50GG000000", "off", false, true, "", false, "", false, true, drives.map { it.first }))
         store.belongsTo("canary-demo01", 1, "2016 BMW 435i xDrive Gran Coupe", false)
         store.append("canary-demo01", drives[0].first.id, 0, drives[0].second.copyOf(26_000))
         store.append("canary-demo01", drives[1].first.id, 0, drives[1].second)

@@ -258,6 +258,8 @@ final class CanaryConnection: NSObject {
     private var tasks: [Task<Void, Never>] = []
     private var over = false
     private var slept = false
+    /// It said it was about to restart: a connection that ends now is no surprise.
+    private var restarting = false
     /// iOS was asked to connect and hasn't answered.
     private var pending = false
     private var connectedAt = Date.distantPast
@@ -326,6 +328,7 @@ final class CanaryConnection: NSObject {
     func connected() {
         pending = false
         slept = false
+        restarting = false
         connectedAt = Date()
         rx = nil
         owner.ended(self, nil)
@@ -342,10 +345,10 @@ final class CanaryConnection: NSObject {
 
     func down(_ error: Error?) {
         pending = false
-        let words = slept ? "asleep" : Self.words(error)
+        let words = slept ? "asleep" : restarting ? "CANary restarted" : Self.words(error)
         Trace.log("ble", "state=0 status=\((error as? CBError)?.code.rawValue ?? 0) (\(words)) after \(Int(Date().timeIntervalSince(connectedAt).clamped(0, 1e6))) s")
         let lived = Date().timeIntervalSince(connectedAt)
-        if state.isReady { EventLog.log("CANary: \(slept ? "asleep" : "connection lost (\(words))")") }
+        if state.isReady { EventLog.log("CANary: \(slept ? "asleep" : restarting ? "it restarted" : "connection lost (\(words))")") }
         close()
         if over { return }
         owner.ended(self, words)
@@ -427,6 +430,7 @@ final class CanaryConnection: NSObject {
         AppSettings.shared.sawCanary(id: id, name: name, device: device)
         let store = Carrier.shared.store
         store.named(device, name)
+        if let hello { store.started(device, boot: hello.boot, uptime: hello.uptimeS) }
         state = .ready(deviceId: device, name: name, firmware: hello?.firmware ?? "", collects: hello != nil)
         EventLog.log("CANary: connected to \(name.isEmpty ? "it" : name)\(hello.map { ", firmware \($0.firmware)" } ?? "")")
         run { await Carrier.shared.settle(device) }
@@ -450,7 +454,10 @@ final class CanaryConnection: NSObject {
     }
 
     fileprivate func event(_ ev: String, _ why: String) {
-        if ev == "bye" { slept = why != "restart" }
+        if ev == "bye" {
+            restarting = why == "restart"
+            slept = !restarting
+        }
         courier?.poke()
     }
 

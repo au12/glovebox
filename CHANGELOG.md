@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.12.1 — 2026-12-22
+
+For CANary 0.8.1, which stops 0.8.0 from restarting again and again while a phone is connected. The apps now notice
+a CANary in that state and say so.
+
+### Fixed
+- **"All is well" while nothing arrived.** With drives waiting on a CANary that isn't there, **Check everything** says
+  how many are still to copy instead.
+- **A CANary that keeps restarting looked like one that was out of range.** From three restarts in a row the apps say
+  that it restarts, why the phone can't connect for a while and what helps. An ending that was a restart is called
+  that, not "went to sleep" or "connection lost".
+- **Debug mode set off the restarts in CANary 0.8.0:** switching its record on asks for its settings, on every
+  connection. The apps leave 0.8.0 alone, and don't ask again where the record is on already.
+- iPhone: a slash or another character a file's name can't have got through in a document's name when certain
+  scripts' marks stood next to it.
+
+### Changed
+- CANary 0.8.0 is marked for an update in **Check everything**.
+- The Android app's own engine is CANary 0.8.1's.
+
 ## v0.12.0 — 2026-12-21
 
 CANary's drives arrive by themselves: the phone collects them in the car and delivers them whenever it's online.

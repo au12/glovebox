@@ -63,6 +63,22 @@ struct Carried: Equatable {
     var setUpFor = ""
     /// Newest first.
     var drives: [Drive] = []
+    /// Its last starts as the phone met them: which start it was (CANary counts them), and when (seconds).
+    var starts: [Start] = []
+    struct Start: Equatable { let boot: Int; let at: Double }
+
+    /// How often CANary has restarted in a row, each time within two minutes of the time before: a device that cannot
+    /// stay up. A start for every drive is no such row. 0 once the last one is `forget` seconds ago.
+    func restarts(_ now: Double, forget: Double) -> Int {
+        guard let last = starts.last, now - last.at <= forget else { return 0 }
+        var first = last
+        for s in starts.reversed().dropFirst() {
+            let n = first.boot - s.boot
+            if n <= 0 || first.at - s.at > Double(n) * 120 { break }
+            first = s
+        }
+        return last.boot - first.boot
+    }
 
     var here: Int { drives.filter { $0.stage == .here }.count }
     /// Finished drives that are still only on CANary.
@@ -258,6 +274,16 @@ final class CourierStore: @unchecked Sendable {
 
     func named(_ device: String, _ name: String) { change(device) { if !name.isEmpty { $0.name = name } } }
 
+    /// CANary said which start this is and how long it has been up.
+    func started(_ device: String, boot: Int, uptime: Int) {
+        let at = clock() - Double(uptime)
+        change(device) {
+            if boot <= 0 || $0.starts.last?.boot == boot { return }
+            // a lower number: another device's count, or it was reset
+            $0.starts = Array(($0.starts.filter { $0.boot < boot } + [Carried.Start(boot: boot, at: at)]).suffix(8))
+        }
+    }
+
     /// Which car in Glovebox this CANary's drives belong to.
     func belongsTo(_ device: String, vehicleId: Int, name: String, picked: Bool) {
         change(device) {
@@ -451,7 +477,7 @@ final class CourierStore: @unchecked Sendable {
         write(dir(c.device).appendingPathComponent("index.json"), Json.data([
             "device": c.device, "name": c.name, "vin": c.vin, "firmware": c.firmware, "vehicleId": c.vehicleId, "vehicleName": c.vehicleName, "picked": c.picked, "seenAt": c.seenAt,
             "checkinAt": c.checkinAt, "checkinDelivered": c.checkinDelivered, "checkinDeliveredAt": c.checkinDeliveredAt, "profile": c.profile, "profileWanted": c.profileWanted, "more": c.more,
-            "setUpFor": c.setUpFor, "drives": drives,
+            "setUpFor": c.setUpFor, "drives": drives, "starts": c.starts.map { [Double($0.boot), $0.at] },
         ] as [String: Any]))
     }
 
@@ -462,6 +488,7 @@ final class CourierStore: @unchecked Sendable {
         var c = Carried(device: device, name: Json.str(o["name"]), vin: Json.str(o["vin"]), firmware: Json.str(o["firmware"]), vehicleId: Json.int(o["vehicleId"]), vehicleName: Json.str(o["vehicleName"]),
                         picked: Json.bool(o["picked"]), seenAt: Json.dbl(o["seenAt"]), checkinAt: Json.int(o["checkinAt"]), checkinDelivered: Json.bool(o["checkinDelivered"]),
                         checkinDeliveredAt: Json.dbl(o["checkinDeliveredAt"]), profile: Json.str(o["profile"]), profileWanted: Json.bool(o["profileWanted"]), more: Json.int(o["more"]), setUpFor: Json.str(o["setUpFor"]))
+        c.starts = (o["starts"] as? [Any] ?? []).compactMap { $0 as? [Any] }.filter { $0.count == 2 }.map { Carried.Start(boot: Json.int($0[0]), at: Json.dbl($0[1])) }
         c.drives = (o["drives"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }.map { j in
             let id = Json.str(j["id"])
             var stage = Stage(rawValue: Json.str(j["stage"])) ?? .collecting

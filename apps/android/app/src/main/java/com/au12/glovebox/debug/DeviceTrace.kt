@@ -1,6 +1,7 @@
 package com.au12.glovebox.debug
 
 import android.content.Context
+import com.au12.glovebox.canary.Checkup
 import com.au12.glovebox.canary.LinkSession
 import com.au12.glovebox.data.Settings
 import kotlinx.coroutines.currentCoroutineContext
@@ -38,6 +39,8 @@ object DeviceTrace {
         var on = false
         while (currentCoroutineContext().isActive) {
             if (Trace.on) {
+                // Its record is on already, or asking for it would make it restart (0.8.0, on any request for its settings).
+                if (!on && session.hello?.let { it.debug || it.firmware == Checkup.RESTARTS } == true) on = true
                 if (!on) {
                     val until = System.currentTimeMillis() / 1000 + DebugMode.AUTO_OFF_DAYS * 86_400L
                     val r = session.api("POST", "/api/config", null, JSONObject().put("debug", JSONObject().put("on", true).put("until", until)).toString())
@@ -45,7 +48,7 @@ object DeviceTrace {
                     if (on && session.hello?.debug == false) settings.update { putString("canaryDebugByUs", device) }
                 }
                 read(session, device)
-            } else if (settings.current.canaryDebugByUs == device) {
+            } else if (settings.current.canaryDebugByUs == device && session.hello?.firmware != Checkup.RESTARTS) {
                 val r = session.api("POST", "/api/config", null, JSONObject().put("debug", JSONObject().put("on", false)).toString())
                 if (r.status == 200) settings.update { remove("canaryDebugByUs") }
                 on = false

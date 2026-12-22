@@ -72,7 +72,25 @@ data class Carried(
     val setUpFor: String = "",
     /** Newest first. */
     val drives: List<Drive> = emptyList(),
+    /** Its last starts as the phone met them: which start it was (CANary counts them), and when (ms). */
+    val starts: List<Pair<Int, Long>> = emptyList(),
 ) {
+    /**
+     * How often CANary has restarted in a row, each time within two minutes of the time before: a device that cannot
+     * stay up. A start for every drive is no such row. 0 once the last one is [forgetMs] ago.
+     */
+    fun restarts(now: Long, forgetMs: Long): Int {
+        val last = starts.lastOrNull() ?: return 0
+        if (now - last.second > forgetMs) return 0
+        var first = last
+        for (s in starts.asReversed().drop(1)) {
+            val n = first.first - s.first
+            if (n <= 0 || first.second - s.second > n * 120_000L) break
+            first = s
+        }
+        return last.first - first.first
+    }
+
     val here: Int get() = drives.count { it.stage == Stage.HERE }
     /** Finished drives that are still only on CANary. */
     val waiting: Int get() = drives.count { it.stage == Stage.COLLECTING && !it.recording } + more
@@ -207,6 +225,13 @@ class CourierStore(private val root: File, private val clock: () -> Long = Syste
         else copy(start = l.start, durationS = l.durationS, km = l.km, raw = l.raw, rawCrc = l.rawCrc, enc = l.enc, size = l.size, crc = l.crc, recording = l.state == "recording")
 
     fun named(device: String, name: String) = change(device) { it.copy(name = name.ifBlank { it.name }) }
+
+    /** CANary said which start this is and how long it has been up. */
+    fun started(device: String, boot: Int, uptimeS: Long) = change(device) { c ->
+        if (boot <= 0 || c.starts.lastOrNull()?.first == boot) c
+        // a lower number: another device's count, or it was reset
+        else c.copy(starts = (c.starts.filter { it.first < boot } + (boot to clock() - uptimeS * 1000)).takeLast(8))
+    }
 
     /** Which car in Glovebox this CANary's drives belong to. */
     fun belongsTo(device: String, vehicleId: Int, name: String, picked: Boolean) = change(device) {
@@ -346,6 +371,7 @@ class CourierStore(private val root: File, private val clock: () -> Long = Syste
         val o = JSONObject().put("device", c.device).put("name", c.name).put("vin", c.vin).put("firmware", c.firmware).put("vehicleId", c.vehicleId).put("vehicleName", c.vehicleName)
             .put("picked", c.picked).put("seenAt", c.seenAt).put("checkinAt", c.checkinAt).put("checkinDelivered", c.checkinDelivered).put("checkinDeliveredAt", c.checkinDeliveredAt)
             .put("profile", c.profile).put("profileWanted", c.profileWanted).put("more", c.more).put("setUpFor", c.setUpFor).put("drives", drives)
+            .put("starts", JSONArray(c.starts.map { (boot, at) -> JSONArray(listOf(boot, at)) }))
         runCatching { write(File(dir(c.device), "index.json"), o.toString().toByteArray()) }
     }
 
@@ -361,8 +387,10 @@ class CourierStore(private val root: File, private val clock: () -> Long = Syste
                 stage, if (stage == Stage.COLLECTING) part(d.name, id).length() else j.optLong("size"), j.optLong("sent"), false, j.optBoolean("told"),
                 j.optLong("collectedAt"), j.optLong("deliveredAt"), j.optInt("tries"), j.optLong("retryAt"), j.optString("error"))
         }
+        val starts = o.optJSONArray("starts") ?: JSONArray()
         return Carried(d.name, o.optString("name"), o.optString("vin"), o.optString("firmware"), o.optInt("vehicleId"), o.optString("vehicleName"), o.optBoolean("picked"), o.optLong("seenAt"),
-            o.optLong("checkinAt"), o.optBoolean("checkinDelivered"), o.optLong("checkinDeliveredAt"), o.optString("profile"), o.optBoolean("profileWanted"), o.optInt("more"), o.optString("setUpFor"), drives)
+            o.optLong("checkinAt"), o.optBoolean("checkinDelivered"), o.optLong("checkinDeliveredAt"), o.optString("profile"), o.optBoolean("profileWanted"), o.optInt("more"), o.optString("setUpFor"), drives,
+            (0 until starts.length()).mapNotNull { starts.optJSONArray(it) }.map { it.optInt(0) to it.optLong(1) })
     }
 
     private fun checksum(f: File): String {

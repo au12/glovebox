@@ -445,7 +445,7 @@ class CourierTest {
     // ───────── what the checks say ─────────
 
     @Test fun theChecksNameTheOneThingInTheWay() {
-        val good = Facts(link = LinkState.Ready("d", "CANary", "0.8.0", true), firmware = "0.8.0", seenAgoS = 0, carName = "2018 VW Tiguan", serverMs = 40, canaryOn = true, inGlovebox = 14, heardAgoS = 60)
+        val good = Facts(link = LinkState.Ready("d", "CANary", "0.8.1", true), firmware = "0.8.1", seenAgoS = 0, carName = "2018 VW Tiguan", serverMs = 40, canaryOn = true, inGlovebox = 14, heardAgoS = 60)
         assertNull(Checkup.problem(good))
         assertTrue(Checkup.run(good).all { it.verdict == Verdict.GOOD })
         fun fix(f: Facts) = Checkup.problem(f)?.fix
@@ -460,5 +460,35 @@ class CourierTest {
         assertEquals("parked is not a problem", null, fix(good.copy(link = LinkState.Off, ended = "asleep", seenAgoS = 7200)))
         assertEquals("nor is a copy under way", null, fix(good.copy(copying = Collecting("x", 10, 100), onCanary = 3)))
         assertEquals("offline with drives on the phone", Verdict.WARN, Checkup.problem(good.copy(online = false, onPhone = 2, delivery = Delivery(blocked = Blocked.OFFLINE)))!!.verdict)
+        val loop = good.copy(link = LinkState.Connecting, restarts = 3, ended = "CANary restarted", seenAgoS = 240, onCanary = 18)
+        assertEquals("four starts in a minute are not \"looking for it\"", Verdict.BAD, Checkup.problem(loop)!!.verdict)
+        assertEquals(Fix.UPDATE, fix(good.copy(restarts = 3)))
+        assertEquals("the firmware known to do it", Fix.UPDATE, fix(good.copy(firmware = "0.8.0")))
+        assertEquals("All is well, from the car to Glovebox.", Checkup.allWell(good))
+        val looking = loop.copy(restarts = 0, ended = "")
+        assertNull(Checkup.problem(looking))
+        assertFalse("18 drives waiting and nothing moving isn't \"on its way\"", Checkup.allWell(looking).contains("All is well"))
+        assertTrue(Checkup.allWell(good.copy(copying = Collecting("x", 10, 100), onCanary = 3)).contains("on its way"))
+    }
+
+    @Test fun startsInARowAreCounted() {
+        fun c(vararg s: Pair<Int, Long>) = Carried("canary-1", starts = s.toList())
+        // Adam's Tiguan with 0.8.0, 2026-12-22: starts 33 to 36 within a minute
+        val loop = c(33 to 1_000_000L, 34 to 1_010_000L, 35 to 1_018_000L, 36 to 1_054_000L)
+        assertEquals(3, loop.restarts(1_060_000, 1_800_000))
+        assertEquals("long ago", 0, loop.restarts(1_054_000 + 1_800_001, 1_800_000))
+        assertEquals("one the phone never met counts too", 4, c(33 to 1_000_000L, 37 to 1_100_000L).restarts(1_100_000, 1_800_000))
+        assertEquals("a start for every drive is no row", 0, c(10 to 0L, 11 to 1_200_000L, 12 to 2_400_000L, 13 to 3_600_000L).restarts(3_600_000, 1_800_000))
+        assertEquals(1, c(10 to 0L, 11 to 1_200_000L, 12 to 1_210_000L).restarts(1_210_000, 1_800_000))
+        assertEquals(0, c().restarts(1, 1_800_000))
+        val root = java.nio.file.Files.createTempDirectory("starts").toFile()
+        var now = 1_000_000L
+        val store = CourierStore(root) { now }
+        for ((boot, up) in listOf(33 to 6L, 34 to 5L, 34 to 7L, 35 to 6L, 36 to 5L)) { store.started("canary-1", boot, up); now += 10_000 }
+        assertEquals(listOf(33, 34, 35, 36), CourierStore(root) { now }.get("canary-1")!!.starts.map { it.first })
+        assertEquals(3, CourierStore(root) { now }.get("canary-1")!!.restarts(now, 1_800_000))
+        store.started("canary-1", 2, 1)
+        assertEquals("another count: it was reset", 0, store.get("canary-1")!!.restarts(now, 1_800_000))
+        root.deleteRecursively()
     }
 }

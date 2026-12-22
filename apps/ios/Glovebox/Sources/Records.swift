@@ -263,9 +263,10 @@ enum DocumentNames {
         let ext = extension_(url)
         var base = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if base.isEmpty { base = String(last(url)) }
-        base = String(base.map { c -> Character in
-            c.unicodeScalars.contains { $0.properties.generalCategory == .control } || "\\/:*?\"<>|".contains(c) ? "_" : c
-        }).trimmingCharacters(in: .whitespaces)
+        // by scalar: a slash with an accent on it is one character to Swift, and still a slash in a file's name
+        base = String(String.UnicodeScalarView(base.unicodeScalars.map { u -> Unicode.Scalar in
+            u.properties.generalCategory == .control || "\\/:*?\"<>|".unicodeScalars.contains(u) ? "_" : u
+        })).trimmingCharacters(in: .whitespaces)
         while base.hasPrefix(".") { base.removeFirst() }
         while base.hasSuffix(".") { base.removeLast() }
         base = base.trimmingCharacters(in: .whitespaces)

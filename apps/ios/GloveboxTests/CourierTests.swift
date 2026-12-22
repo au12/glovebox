@@ -528,7 +528,7 @@ final class CourierTests: XCTestCase {
     // MARK: what the checks say
 
     func testTheChecksNameTheOneThingInTheWay() {
-        let good = Facts(link: .ready(deviceId: "d", name: "CANary", firmware: "0.8.0", collects: true), seenAgo: 0, firmware: "0.8.0", serverMs: 40, canaryOn: true, carName: "2018 VW Tiguan", inGlovebox: 14, heardAgo: 60)
+        let good = Facts(link: .ready(deviceId: "d", name: "CANary", firmware: "0.8.1", collects: true), seenAgo: 0, firmware: "0.8.1", serverMs: 40, canaryOn: true, carName: "2018 VW Tiguan", inGlovebox: 14, heardAgo: 60)
         XCTAssertNil(Checkup.problem(good))
         XCTAssertTrue(Checkup.run(good).allSatisfy { $0.verdict == .good })
         func fix(_ change: (inout Facts) -> Void) -> Fix? { var f = good; change(&f); return Checkup.problem(f)?.fix }
@@ -547,6 +547,43 @@ final class CourierTests: XCTestCase {
         f.onPhone = 2
         f.delivery = Delivery(blocked: .offline)
         XCTAssertEqual(.warn, Checkup.problem(f)?.verdict, "offline with drives on the phone")
+        var loop = good
+        loop.link = .connecting
+        loop.restarts = 3
+        loop.ended = "CANary restarted"
+        loop.seenAgo = 240
+        loop.onCanary = 18
+        XCTAssertEqual(.bad, Checkup.problem(loop)?.verdict, "four starts in a minute are not \"looking for it\"")
+        XCTAssertEqual(.update, fix { $0.restarts = 3 })
+        XCTAssertEqual(.update, fix { $0.firmware = "0.8.0" }, "the firmware known to do it")
+        XCTAssertEqual("All is well, from the car to Glovebox.", Checkup.allWell(good))
+        loop.restarts = 0
+        loop.ended = ""
+        XCTAssertNil(Checkup.problem(loop))
+        XCTAssertFalse(Checkup.allWell(loop).contains("All is well"), "18 drives waiting and nothing moving isn't \"on its way\"")
+        var copying = good
+        copying.copying = Collecting(drive: "x", have: 10, size: 100)
+        XCTAssertTrue(Checkup.allWell(copying).contains("on its way"))
+    }
+
+    func testStartsInARowAreCounted() {
+        func c(_ s: (Int, Double)...) -> Carried { var c = Carried(device: "canary-1"); c.starts = s.map { Carried.Start(boot: $0.0, at: $0.1) }; return c }
+        let loop = c((33, 1000), (34, 1010), (35, 1018), (36, 1054))
+        XCTAssertEqual(3, loop.restarts(1060, forget: 1800))
+        XCTAssertEqual(0, loop.restarts(1054 + 1801, forget: 1800), "long ago")
+        XCTAssertEqual(4, c((33, 1000), (37, 1100)).restarts(1100, forget: 1800), "one the phone never met counts too")
+        XCTAssertEqual(0, c((10, 0), (11, 1200), (12, 2400), (13, 3600)).restarts(3600, forget: 1800), "a start for every drive is no row")
+        XCTAssertEqual(1, c((10, 0), (11, 1200), (12, 1210)).restarts(1210, forget: 1800))
+        XCTAssertEqual(0, c().restarts(1, forget: 1800))
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("starts-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        var now = 1000.0
+        let store = CourierStore(root, clock: { now })
+        for (boot, up) in [(33, 6), (34, 5), (34, 7), (35, 6), (36, 5)] { store.started("canary-1", boot: boot, uptime: up); now += 10 }
+        XCTAssertEqual([33, 34, 35, 36], CourierStore(root, clock: { now }).get("canary-1")?.starts.map(\.boot))
+        XCTAssertEqual(3, CourierStore(root, clock: { now }).get("canary-1")?.restarts(now, forget: 1800))
+        store.started("canary-1", boot: 2, uptime: 1)
+        XCTAssertEqual(0, store.get("canary-1")?.restarts(now, forget: 1800), "another count: it was reset")
     }
 
     func testAReportPutsThreeRecordsInOneOrderAndNamesTheTrouble() {

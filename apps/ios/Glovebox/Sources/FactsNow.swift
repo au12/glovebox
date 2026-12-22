@@ -86,6 +86,7 @@ enum FactsNow {
         f.paired = s.canary != nil
         f.link = link.state
         f.ended = s.canaryPeripheral.flatMap { link.endings[$0] } ?? ""
+        f.restarts = c?.restarts(now, forget: ready ? 5 * 60 : 30 * 60) ?? 0
         f.seenAgo = ready ? 0 : c.flatMap { ago($0.seenAt) }
         if case let .ready(_, _, firmware, _) = link.state, !firmware.isEmpty { f.firmware = firmware } else { f.firmware = ready && !collects ? "Before 0.8" : c?.firmware ?? "" }
         f.copying = link.collecting

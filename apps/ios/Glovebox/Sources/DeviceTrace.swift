@@ -35,6 +35,8 @@ enum DeviceTrace {
         var on = false
         while !Task.isCancelled {
             if Trace.on {
+                // Its record is on already, or asking for it would make it restart (0.8.0, on any request for its settings).
+                if hello.debug || hello.firmware == Checkup.restarts { on = true }
                 if !on {
                     let r = await session.api("POST", "/api/config", body: Json.data(["debug": ["on": true, "until": until()] as [String: Any]]))
                     if r.status == 503 { return }
@@ -42,7 +44,7 @@ enum DeviceTrace {
                     if on && !hello.debug { setByUs(hello.device) }
                 }
                 await read(session, hello)
-            } else if byUs(hello.device) {
+            } else if byUs(hello.device) && hello.firmware != Checkup.restarts {
                 let r = await session.api("POST", "/api/config", body: Json.data(["debug": ["on": false]]))
                 if r.status == 200 { setByUs(nil) }
                 on = false

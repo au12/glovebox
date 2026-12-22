@@ -70,6 +70,8 @@ class CanaryLink(private val context: Context, private val device: BluetoothDevi
         private set
     @Volatile var slept = false
         private set
+    /** It said it was about to restart: a connection that ends now is no surprise. */
+    @Volatile private var restarting = false
     /** When an older CANary last sent something through the phone (ms). */
     @Volatile var lastRelayAt = 0L
         private set
@@ -81,6 +83,7 @@ class CanaryLink(private val context: Context, private val device: BluetoothDevi
     suspend fun open(code: String?, waitForIt: Boolean, timeoutMs: Long): LinkState {
         close()
         slept = false
+        restarting = false
         ended = ""
         _state.value = LinkState.Connecting
         var talk: LinkSession? = null
@@ -119,6 +122,7 @@ class CanaryLink(private val context: Context, private val device: BluetoothDevi
         Settings.get(context).sawCanary(device.address, r.name, r.deviceId)
         val store = Carrier.store(context)
         store.named(r.deviceId, r.name)
+        s.hello?.let { store.started(r.deviceId, it.boot, it.uptimeS) }
         within.launch { Carrier.settle(context, r.deviceId) }
         if (r.collects) {
             val c = Courier(store, s, Settings.get(context).phoneName, room = { context.filesDir.usableSpace }, arrived = {
@@ -190,7 +194,7 @@ class CanaryLink(private val context: Context, private val device: BluetoothDevi
         override fun critical(json: String) = CriticalAlerts.post(context, json)
 
         override fun event(event: JSONObject) {
-            if (event.optString("ev") == "bye") slept = event.optString("why") != "restart"
+            if (event.optString("ev") == "bye") { restarting = event.optString("why") == "restart"; slept = !restarting }
             courier?.poke()
         }
 
@@ -216,8 +220,8 @@ class CanaryLink(private val context: Context, private val device: BluetoothDevi
     }
 
     private fun lost(why: String) {
-        if (_state.value is LinkState.Ready) EventLog.log("CANary: ${if (slept) "asleep" else "connection lost ($why)"}")
-        end(LinkState.Off, if (slept) "asleep" else why)
+        if (_state.value is LinkState.Ready) EventLog.log("CANary: ${if (slept) "asleep" else if (restarting) "it restarted" else "connection lost ($why)"}")
+        end(LinkState.Off, if (slept) "asleep" else if (restarting) "CANary restarted" else why)
     }
 
     private fun end(next: LinkState, why: String): LinkState {

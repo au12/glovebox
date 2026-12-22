@@ -182,7 +182,7 @@ struct CheckView: View {
         let facts = FactsNow.now(asked)
         let checks = Checkup.run(facts), problem = Checkup.problem(facts)
         List {
-            Section { headline(checks, problem) }
+            Section { headline(problem, Checkup.allWell(facts)) }
             Section {
                 ForEach(checks, id: \.title) { check($0) }
             }
@@ -214,13 +214,11 @@ struct CheckView: View {
 
     private var fixer: Fixer { Fixer(setUp: { setUp = true }, chooseCar: { choosing = true }, signIn: { account = true }) }
 
-    @ViewBuilder private func headline(_ checks: [Check], _ problem: Check?) -> some View {
+    @ViewBuilder private func headline(_ problem: Check?, _ allWell: String) -> some View {
         if let problem {
             Label("\(problem.title): \(problem.text)", systemImage: "exclamationmark.triangle.fill").foregroundStyle(problem.verdict == .bad ? GB.redText : GB.orangeText)
-        } else if checks.contains(where: { $0.verdict == .busy }) {
-            Label("All is well. Something is on its way right now.", systemImage: "checkmark.circle.fill").foregroundStyle(GB.greenText)
         } else {
-            Label("All is well, from the car to Glovebox.", systemImage: "checkmark.circle.fill").foregroundStyle(GB.greenText)
+            Label(allWell, systemImage: "checkmark.circle.fill").foregroundStyle(GB.greenText)
         }
     }
 

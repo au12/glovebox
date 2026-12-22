@@ -466,9 +466,9 @@ final class FuzzTests: XCTestCase {
             let cache = DocumentNames.cacheName(url)
             check(!cache.isEmpty && cache.count <= 130 && cache.allSatisfy { ($0.isASCII && ($0.isLetter || $0.isNumber)) || "._-".contains($0) } && cache != "." && cache != "..")
             let shown = DocumentNames.displayName(name, url)
-            check(!shown.trimmingCharacters(in: .whitespaces).isEmpty && !shown.contains(where: { "/\\:*?\"<>|".contains($0) }) && shown.count <= 110)
+            check(!shown.trimmingCharacters(in: .whitespaces).isEmpty && !shown.unicodeScalars.contains(where: { "/\\:*?\"<>|".unicodeScalars.contains($0) }) && shown.count <= 110)
             let ext = DocumentNames.extension_(url)
-            if !ext.isEmpty { check(shown.hasSuffix("." + ext)) }
+            if !ext.isEmpty { check(shown.utf8.suffix(ext.utf8.count + 1).elementsEqual(("." + ext).utf8)) } // some scripts have marks that join the dot
             _ = DocumentNames.plausible(Data(soup(&r, 8).utf8), size: 10, url: url)
             return name + " | " + url
         }

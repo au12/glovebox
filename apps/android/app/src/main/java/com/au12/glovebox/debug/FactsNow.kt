@@ -97,6 +97,7 @@ object FactsNow {
         return Facts(
             permission = permission(context), bluetooth = runCatching { context.getSystemService(BluetoothManager::class.java).adapter.isEnabled }.getOrDefault(true),
             paired = paired != null, companion = companion(context, paired?.mac), link = link, ended = CanaryLinkService.ended(paired?.mac),
+            restarts = c?.restarts(nowS * 1000, if (ready != null) 5 * 60_000L else 30 * 60_000L) ?: 0,
             seenAgoS = if (ready != null) 0 else c?.seenAt?.takeIf { it > 0 }?.let { nowS - it / 1000 },
             firmware = ready?.firmware?.ifBlank { null } ?: c?.firmware.orEmpty().ifBlank { if (ready != null && !ready.collects) "Before 0.8" else "" },
             car = copying?.car.orEmpty(), awake = copying?.awake.orEmpty(), clockOffS = asked.clockOffS.takeIf { ready != null }, storage = asked.storage.takeIf { ready != null },

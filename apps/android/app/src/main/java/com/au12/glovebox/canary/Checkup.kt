@@ -18,6 +18,8 @@ data class Facts(
     val link: LinkState = LinkState.Off,
     /** Why the last connection ended. */
     val ended: String = "",
+    /** How often CANary has restarted in a row, just now (0: it stays up). */
+    val restarts: Int = 0,
     /** Seconds since the phone last talked to CANary. */
     val seenAgoS: Long? = null,
     val firmware: String = "",
@@ -57,6 +59,9 @@ data class Facts(
  * Plain Kotlin. The same in the iPhone app (`Checkup.swift`); change both together.
  */
 object Checkup {
+    /** The firmware that restarts whenever its settings are asked for (fixed in 0.8.1). */
+    const val RESTARTS = "0.8.0"
+
     private fun ago(s: Long) = when {
         s < 90 -> "just now"
         s < 5400 -> "${(s + 30) / 60} min ago"
@@ -76,6 +81,19 @@ object Checkup {
     /** The first thing in the way, or null when nothing is. */
     fun problem(f: Facts): Check? = run(f).let { all -> all.firstOrNull { it.verdict == Verdict.BAD } ?: all.firstOrNull { it.verdict == Verdict.WARN } }
 
+    /** The one line on top when nothing is in the way. */
+    fun allWell(f: Facts): String = run(f).filter { it.verdict == Verdict.BUSY || it.verdict == Verdict.UNKNOWN }.let { open ->
+        when {
+            f.paired && f.link !is LinkState.Ready && f.ended != "asleep" && f.onCanary > 0 -> "Nothing wrong on this phone or the server. ${n(f.onCanary, "drive")} still to copy once CANary is back."
+            open.any { it.title == "CANary" } -> "Nothing wrong on this phone or the server. It's looking for CANary."
+            open.any { it.verdict == Verdict.BUSY } -> "All is well. Something is on its way right now."
+            else -> "All is well, from the car to Glovebox."
+        }
+    }
+
+    /** Three times in a row is no accident. After five CANary waits a while with only its own Wi-Fi on. */
+    private const val MANY = 3
+
     private fun phone(f: Facts) = when {
         !f.permission -> Check("This phone", Verdict.BAD, "Glovebox isn't allowed to use Bluetooth. Allow Nearby devices.", Fix.PERMISSION)
         !f.bluetooth -> Check("This phone", Verdict.BAD, "Bluetooth is off.", Fix.BLUETOOTH)
@@ -88,9 +106,11 @@ object Checkup {
         val seen = f.seenAgoS?.let { "Last connected ${ago(it)}." }.orEmpty()
         return when {
             !f.paired -> Check(t, Verdict.BAD, "No CANary is paired with this phone.", Fix.PAIR)
+            link is LinkState.Ready && f.restarts >= MANY -> Check(t, Verdict.WARN, "Connected, but it has just restarted ${f.restarts} times in a row. What was copied is kept and it goes on from there. Is its firmware the newest?", Fix.UPDATE)
             link is LinkState.Ready -> Check(t, Verdict.GOOD, "Connected" + when (f.car) { "running" -> ", the engine is running."; "ignition_on" -> ", the ignition is on."; "" -> "."; else -> ". The car is off" + (if (f.awake.isBlank()) " and CANary is about to sleep." else ".") })
             link is LinkState.Refused -> Check(t, Verdict.BAD, "${link.reason}.", Fix.CODE)
             link is LinkState.Failed && link.stuck -> Check(t, Verdict.BAD, link.reason, if (link.reason == "Bluetooth is off") Fix.BLUETOOTH else Fix.CONNECT)
+            f.restarts >= MANY -> Check(t, Verdict.BAD, "It restarted ${f.restarts} times in a row, which cut the connection each time. After five it keeps only its own Wi-Fi on for up to 15 minutes, and no phone can connect. To go on now, unplug it for ten seconds and plug it back in. Then update its firmware.", Fix.CONNECT)
             f.ended == "asleep" -> Check(t, Verdict.GOOD, "Asleep, as it should be with the car off. It connects by itself on the next drive. $seen".trim())
             link == LinkState.Pairing || link == LinkState.Connecting && (f.seenAgoS == null || f.seenAgoS < 15 * 60) -> Check(t, Verdict.BUSY, "Looking for it. It's awake while the car is on and a few minutes after. $seen".trim())
             f.seenAgoS == null -> Check(t, Verdict.WARN, "The phone hasn't connected to it yet. Switch the ignition on and stay near the car.", Fix.CONNECT)
@@ -103,6 +123,8 @@ object Checkup {
         f.firmware.isBlank() -> null
         older(f.firmware, "0.8.0") -> Check("CANary's firmware", Verdict.WARN,
             "${f.firmware} sends its drives through the phone, which only works while both are connected and online. From 0.8.0 the phone collects them and delivers them whenever it can. Update it from its page: Settings, Update CANary.", Fix.UPDATE)
+        f.firmware == RESTARTS -> Check("CANary's firmware", Verdict.WARN,
+            "$RESTARTS can run out of memory while a phone is connected and restart again and again. The next one doesn't. Update it from its page: Settings, Update CANary.", Fix.UPDATE)
         else -> Check("CANary's firmware", Verdict.GOOD, f.firmware)
     }
 

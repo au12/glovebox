@@ -194,8 +194,7 @@ fun CheckBody(facts: Facts, onFix: (Fix) -> Unit, onAgain: () -> Unit) {
     val problem = Checkup.problem(facts)
     Notice(when {
         problem != null -> "${problem.title}: ${problem.text.replaceFirstChar { it.lowercase() }}".replace(": cANary", ": CANary").replace(": glovebox", ": Glovebox").replace(": android", ": Android")
-        checks.any { it.verdict == Verdict.BUSY } -> "All is well. Something is on its way right now."
-        else -> "All is well, from the car to Glovebox."
+        else -> Checkup.allWell(facts)
     }, tone = if (problem == null) DueStatus.OK else if (problem.verdict == Verdict.BAD) DueStatus.URGENT else DueStatus.SOON)
     SettingsGroup(null) {
         checks.forEachIndexed { i, c ->

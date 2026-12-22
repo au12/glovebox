@@ -4,6 +4,7 @@ Where Glovebox is headed. Nothing here has a date. The device side has its own r
 
 ## Shipped
 
+- **0.12.1** With CANary 0.8.1: the apps notice a CANary that keeps restarting and say what helps, "All is well" only when it is, and debug mode no longer sets off 0.8.0's restarts.
 - **0.12.0** With CANary 0.8: the phone collects a CANary's drives over Bluetooth and delivers them itself, whatever drops in between, and the car's profile no longer stops them; setup in one tap with the car found by VIN; "Check everything"; one-file reports, debug mode (off by default) and crash reports across both apps, CANary and the server.
 - **0.11.1** The Android dongle engine's "Ask a control unit" fixed (CANary 0.7.0 as released).
 - **0.11.0** With CANary 0.7: its new Settings in both apps; CANary updates downloaded by the phone and sent over Bluetooth; support files, drive recordings and the vehicle report saved on the phone; the Android dongle engine's recordings and reports no longer empty.
