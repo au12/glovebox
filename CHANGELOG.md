@@ -1,5 +1,43 @@
 # Changelog
 
+## v0.13.0 — 2026-12-22
+
+Any car, with whatever is in its OBD port. The apps now read a car through an ordinary Bluetooth OBD dongle with the same checks and
+reports a CANary device gives, on Android and for the first time on iPhone. And if your dongle isn't supported yet, the app makes
+the file that changes that. With CANary 0.9.
+
+### Added
+- **Car device,** one page in both apps for what's in the car, be it a CANary device or an OBD dongle: how it stands, what it does,
+  which car it's in. **Add a device** finds both kinds.
+- **Test an OBD dongle,** under Help and support and on the sign-in page (no account needed). It looks for dongles nearby, finds out how
+  one connects, which commands it knows and how quick it is, says so in plain words, and makes one file to share or attach to a
+  GitHub form. One that can't be talked to gives a file too. Android tests Bluetooth LE, classic Bluetooth and Wi-Fi dongles,
+  the iPhone Bluetooth LE ones.
+- **iPhone: cars with an OBD dongle** (Bluetooth LE). Drives, checks, live data and the odometer, with the phone locked. A dongle
+  always has power, so the app looks every few minutes whether the battery is being charged; an automation in Shortcuts ("I got in
+  the car") or CarPlay starts it at once.
+- **Android: classic Bluetooth dongles,** the kind that asks for a code.
+- **Cars from before 2008** through a dongle, with the standard readings.
+- **Check everything** goes through a dongle's way as well, its speed included, and a report holds the engine's side.
+
+### Changed
+- **Through a dongle the engine reads far more.** What a check needs goes first, up to six readings share one request, and readings that
+  are compared are taken together. Boost, engine speed and other quick readings were hardly read at all this way before.
+- Health checks through a dongle are on from the start where CANary is on in Glovebox. They were a switch you had to find.
+- Admin > CANary shows a dongle read by a phone as that, with its speed. It no longer offers to remove the phone's sign-in as if it were
+  a device's key.
+
+### Fixed
+- **Drives recorded through a dongle never reached Glovebox.** The engine on the phone was not told where the server is. Drives
+  that are still on the phone go up now.
+- **Android: a drive with a dongle only began on a BMW,** because the app gave up when BMW's own odometer didn't answer.
+- A short Bluetooth dropout ended the drive. It has two minutes to come back now.
+- A phone with a dongle made its car look as if it had a CANary device, which then switched the dongle's checks off.
+
+### Not tried on a real car yet
+Whole drives through a dongle, on either phone, and everything on a real iPhone. It was tested with simulated dongles, slow and
+clone-like ones included, down to the drive arriving on a server.
+
 ## v0.12.1 — 2026-12-22
 
 For CANary 0.8.1, which stops 0.8.0 from restarting again and again while a phone is connected. The apps now notice
