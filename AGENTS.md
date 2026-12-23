@@ -79,6 +79,8 @@ The version is the `VERSION` file; the build turns it into `StaticHelper.Glovebo
 A release is one commit on `main` titled `vX.Y.Z: summary` that changes `VERSION`, adds a `## vX.Y.Z — YYYY-MM-DD` section to `CHANGELOG.md`, updates the docs and the Unraid template's `<Date>` and `<Changes>` (both copies).
 `build.yml` sees the untagged version, runs the tests, publishes `ghcr.io/au12/glovebox` as `latest`, `X.Y.Z` and `X.Y`, then creates the tag and the GitHub release with the changelog section as notes. A chat can't push tags, so never plan a release around one.
 CI runs only for releases: no workflow runs on pull requests or ordinary pushes, and `latest` moves only with a release. To check or build in between, start `build.yml` by hand (it tests, and publishes only a `sha-` tag).
+**While a release runs, push nothing under `.github/workflows`.** GitHub's own token may only release a commit whose workflow files are the ones on `main`; otherwise the last job fails with 403 "Resource not accessible by integration" (0.14.0). If it happened: put the files back as the release commit has them, push, and `gh run rerun <id> --failed`; then bring the change back.
+A Mac job GitHub drops after 15 minutes ("not acquired by Runner of type hosted") is started again the same way; what already passed is kept.
 
 ## Dev
 
