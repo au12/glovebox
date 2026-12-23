@@ -32,6 +32,7 @@ final class ScreensTests: XCTestCase {
         try await shoot("garage", MainView(), height: 1500)
         try await shoot("garage-dark", MainView(), height: 1500, dark: true)
         try await shoot("vehicle", NavigationStack { VehicleView(vehicleId: 1) }, height: 1500)
+        try await shoot("vehicle-connect", NavigationStack { VehicleView(vehicleId: 2) })
         try await shoot("vin", label)
         try await shoot("vin-dark", label, dark: true)
         try await shoot("vin-narrow", label, width: 320)

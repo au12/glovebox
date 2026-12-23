@@ -175,8 +175,9 @@ struct GarageView: View {
                                                    (.soon, all.filter { $0.status == .soon }.count, "due soon"), (.info, all.filter { $0.status == .info }.count, "coming up")]
         let shown = counts.filter { $0.1 > 0 }
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 14) { tallyItems(shown, vehicles) }
-            VStack(alignment: .leading, spacing: 4) { tallyItems(shown, vehicles) }
+            HStack(spacing: 14) { tallyItems(shown, vehicles); howMany(vehicles) }
+            VStack(alignment: .leading, spacing: 4) { HStack(spacing: 14) { tallyItems(shown, vehicles) }; howMany(vehicles) }
+            VStack(alignment: .leading, spacing: 4) { tallyItems(shown, vehicles); howMany(vehicles) }
         }
     }
 
@@ -185,6 +186,9 @@ struct GarageView: View {
             HStack(spacing: 5) { Dot(status: s.0); Text("\(s.1) \(s.2)").font(.gbBody).foregroundStyle(GB.text2) }
         }
         if shown.isEmpty && vehicles > 0 { HStack(spacing: 5) { Dot(status: .ok); Text("Nothing needs attention right now").font(.gbBody).foregroundStyle(GB.text2) } }
+    }
+
+    @ViewBuilder private func howMany(_ vehicles: Int) -> some View {
         if vehicles > 0 { Text("\(vehicles) \(vehicles == 1 ? "vehicle" : "vehicles")").font(.gbBody).foregroundStyle(GB.text2) }
     }
 
@@ -299,7 +303,11 @@ private struct HereMark: View {
     var body: some View {
         let car = carNow()
         if car.here && car.id == vehicle.id { Pill(text: "You're in it", status: .ok, onPhoto: true) }
-        else if vehicle.canary { Image(systemName: "waveform.path.ecg").foregroundStyle(.white).accessibilityLabel("CANary") }
+        else if vehicle.canary {
+            Image(systemName: "waveform.path.ecg").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                .padding(.horizontal, 9).padding(.vertical, 6).background(Color(red: 0.04, green: 0.055, blue: 0.08).opacity(0.73), in: Capsule())
+                .accessibilityLabel("CANary")
+        }
     }
 }
 

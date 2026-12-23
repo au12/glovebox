@@ -324,6 +324,8 @@ private struct DrumFace: View, Animatable {
 struct VehiclePhoto: View {
     let image: String?
     var iconSize: CGFloat = 54
+    /// Where words stand in the middle: how far the car that stands in for a photo is moved up.
+    var iconLift: CGFloat = 0
     var maxPixels: CGFloat = 1400
     @EnvironmentObject private var model: AppModel
     @State private var loaded: UIImage?
@@ -334,7 +336,7 @@ struct VehiclePhoto: View {
             if let loaded {
                 Image(uiImage: loaded).resizable().scaledToFill().transition(.opacity)
             } else {
-                Image(systemName: "car.side").font(.system(size: iconSize * 0.7, weight: .light)).foregroundStyle(GB.text3.opacity(0.7))
+                Image(systemName: "car.side").font(.system(size: iconSize * 0.7, weight: .light)).foregroundStyle(GB.text3.opacity(0.7)).offset(y: -iconLift)
             }
         }
         .clipped()

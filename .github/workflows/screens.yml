@@ -26,9 +26,7 @@ jobs:
         with:
           xcode-version: latest-stable
       - name: Generate the Xcode project
-        run: |
-          brew install xcodegen
-          xcodegen generate
+        run: tools/generate.sh
       - name: Pictures
         run: |
           python3 tools/screens-server.py 8377 &

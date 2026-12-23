@@ -77,7 +77,8 @@ struct VehicleView: View {
 
     private func hero(_ v: GVehicle) -> some View {
         ZStack(alignment: .bottomLeading) {
-            VehiclePhoto(image: v.image, iconSize: 80)
+            // dark without a photo too, in either theme: the name on it is white
+            VehiclePhoto(image: v.image, iconSize: 80, iconLift: 72).environment(\.colorScheme, .dark)
             LinearGradient(colors: [.black.opacity(0.45), .clear], startPoint: .top, endPoint: .init(x: 0.5, y: 0.35)).allowsHitTesting(false)
             PhotoShade(strong: true)
             VStack(alignment: .leading, spacing: 8) {

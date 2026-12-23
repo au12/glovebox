@@ -244,9 +244,7 @@ jobs:
         with:
           xcode-version: latest-stable
       - name: Generate the Xcode project
-        run: |
-          brew install xcodegen
-          xcodegen generate
+        run: tools/generate.sh
       - name: Tests
         run: |
           set -o pipefail
@@ -315,8 +313,7 @@ jobs:
         if: env.APPLE_API_KEY_P8 != ''
         run: |
           set -euo pipefail
-          brew install xcodegen
-          xcodegen generate
+          tools/generate.sh
           key="$RUNNER_TEMP/AuthKey_$APPLE_API_KEY_ID.p8"
           printf '%s' "$APPLE_API_KEY_P8" | base64 --decode > "$key"
           auth=(-allowProvisioningUpdates -authenticationKeyPath "$key" -authenticationKeyID "$APPLE_API_KEY_ID" -authenticationKeyIssuerID "$APPLE_API_ISSUER_ID")

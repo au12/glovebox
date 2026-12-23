@@ -1,5 +1,6 @@
 package com.au12.glovebox.ui
 
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -186,7 +187,7 @@ private fun VehicleCard(v: GVehicle, here: Boolean = false, onClick: () -> Unit)
                 flag(v)?.let { (status, text) -> Pill(text, status, Modifier.align(Alignment.TopStart).padding(12.dp), onPhoto = true) }
                 if (here) Pill("You're in it", DueStatus.OK, Modifier.align(Alignment.TopEnd).padding(12.dp), onPhoto = true)
                 else if (v.canary) Icon(Icons.Outlined.MonitorHeart, "CANary", tint = Color.White,
-                    modifier = Modifier.align(Alignment.TopEnd).padding(12.dp).size(22.dp))
+                    modifier = Modifier.align(Alignment.TopEnd).padding(12.dp).background(Color(0xBB0A0E14), CircleShape).padding(horizontal = 9.dp, vertical = 4.dp).size(16.dp))
                 if (v.plateText.isNotBlank()) PlateBadge(v.plateText, Modifier.align(Alignment.BottomStart).padding(12.dp))
                 if (v.odometer > 0) Odometer(v.odometer, v.unit, Modifier.align(Alignment.BottomEnd).padding(12.dp), OdoSize.SM, onPhoto = true)
             }
