@@ -85,13 +85,11 @@ struct VinLabel: View {
             }
             .font(.barlow(13, .medium, relativeTo: .footnote)).foregroundStyle(Color(uiColor: Sticker.ink))
             VinBars(vin: vin).frame(height: 46).accessibilityLabel("Barcode of the VIN")
-            HStack(spacing: 2) {
-                SelectableVin(vin: vin).accessibilityLabel(vin.map(String.init).joined(separator: " "))
-                Button(action: copy) {
-                    Image(systemName: copied ? "checkmark" : "doc.on.doc").font(.system(size: 17)).foregroundStyle(Color(uiColor: copied ? Sticker.green : Sticker.soft))
-                        .frame(width: 40, height: 40).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).accessibilityLabel("Copy the VIN")
+            // on a small screen, or one set to show everything larger, the number is smaller rather than cut off
+            ViewThatFits(in: .horizontal) {
+                number(21)
+                number(18)
+                number(15)
             }
         }
         .padding(.horizontal, 14).padding(.top, 11).padding(.bottom, 7)
@@ -102,6 +100,17 @@ struct VinLabel: View {
             guard copied else { return }
             try? await Task.sleep(nanoseconds: 1_800_000_000)
             copied = false
+        }
+    }
+
+    private func number(_ size: CGFloat) -> some View {
+        HStack(spacing: 2) {
+            SelectableVin(vin: vin, size: size).accessibilityLabel(vin.map(String.init).joined(separator: " "))
+            Button(action: copy) {
+                Image(systemName: copied ? "checkmark" : "doc.on.doc").font(.system(size: 17)).foregroundStyle(Color(uiColor: copied ? Sticker.green : Sticker.soft))
+                    .frame(width: 40, height: 40).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).accessibilityLabel("Copy the VIN")
         }
     }
 
@@ -135,6 +144,7 @@ private struct VinBars: View {
 /// The VIN as text to select: SwiftUI's own selection only takes the whole of it, this one any part.
 private struct SelectableVin: UIViewRepresentable {
     let vin: String
+    let size: CGFloat
 
     func makeUIView(context: Context) -> UITextView {
         let v = UITextView()
@@ -151,8 +161,8 @@ private struct SelectableVin: UIViewRepresentable {
     }
 
     func updateUIView(_ v: UITextView, context: Context) {
-        let font = UIFont(name: "BarlowSemiCondensed-SemiBold", size: 21) ?? .monospacedSystemFont(ofSize: 18, weight: .semibold)
-        v.attributedText = NSAttributedString(string: vin, attributes: [.font: font, .foregroundColor: Sticker.ink, .kern: 2.1])
+        let font = UIFont(name: "BarlowSemiCondensed-SemiBold", size: size) ?? .monospacedSystemFont(ofSize: size * 0.85, weight: .semibold)
+        v.attributedText = NSAttributedString(string: vin, attributes: [.font: font, .foregroundColor: Sticker.ink, .kern: size / 10])
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView v: UITextView, context: Context) -> CGSize? {

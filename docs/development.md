@@ -68,7 +68,8 @@ A server before 0.14 also wants `RIG_OLD_SERVER=1`, a simulator before 0.10 `RIG
 
 `apps/ios/tools/check-app.sh` needs a Swift toolchain ([swift.org](https://www.swift.org/install/)) and stands in for
 CoreBluetooth and the few other Apple frameworks the app uses outside its screens (`apps/ios/tools/stand-ins`). It
-also catches most compile errors before CI does; the screens themselves are only compiled there.
+also catches most compile errors before CI does; the screens themselves are only compiled there, and
+photographed by the workflow **iPhone screens** ([Screenshots](#screenshots)).
 
 **The apps' tests without an emulator or a Mac:** `apps/android/tools/plain-tests.sh` and `apps/ios/tools/plain-tests.sh`.
 
@@ -93,6 +94,14 @@ python3 tools/screens/screens.py http://127.0.0.1:8080 docs/screenshots
 
 Retake them after any change people can see.
 
+The apps have theirs from tests that show each screen with made-up data:
+
+- **Android**, on any computer: `apps/android $ ./gradlew :app:testDebugUnitTest --tests '*ScreensTest*' -PrecordScreenshots`
+  writes `docs/screenshots/android-*.png`.
+- **iPhone**, on a Mac in CI: start **iPhone screens** by hand (`.github/workflows/screens.yml`) and look at the run's artifact
+  `ios-screens`. The test is `apps/ios/GloveboxScreens`, the made-up server it asks is `apps/ios/tools/screens-server.py`.
+  Look at them before a release that changes the iPhone app: compiling says nothing about how a screen looks.
+
 ## Releases
 
 A release is one commit on `main` that:
@@ -105,7 +114,7 @@ Nobody pushes a tag. The workflow below sees a version that has no tag yet and d
 
 ## Continuous integration
 
-There is one workflow, [`.github/workflows/build.yml`](../.github/workflows/build.yml). It runs for releases and when started by hand, and for nothing else: not for pull requests, not for ordinary pushes.
+One workflow does it, [`.github/workflows/build.yml`](../.github/workflows/build.yml). It runs for releases and when started by hand, and for nothing else: not for pull requests, not for ordinary pushes. (`screens.yml` only takes pictures of the iPhone app, by hand.)
 
 - It starts on a push to `main` that changes `VERSION` or `CHANGELOG.md`, and from **Actions > Build and publish > Run workflow**.
 - **Version** reads `VERSION`. On `main`, a version with no `vX.Y.Z` tag yet is a release. It fails straight away if `CHANGELOG.md` has no section for that version.

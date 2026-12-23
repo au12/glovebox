@@ -21,7 +21,8 @@
 #
 # Against the release before, one side at a time: SIM or SERVER_DIR from its tag (a server before 0.14 also wants
 # RIG_OLD_SERVER=1), the app with RIG_CLASSES (its build/tmp/kotlin-classes) or its own RIG_APP; RIG_SECOND_CLASSES and
-# RIG_SECOND_APP for the second of two phones only, since a family rarely updates both at once. A canary-sim before 0.10
+# RIG_SECOND_APP for the second of two phones only, since a family rarely updates both at once (with RIG_OLD_PHONE=1 when
+# either is from before 0.14: it doesn't say when it has CANary, so CANary's own count is taken). A canary-sim before 0.10
 # is always the same CANary in the same car: RIG_VIN says which VIN that is, and only one scenario can run at a time.
 set -uo pipefail
 here="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -85,6 +86,12 @@ end() { # what should be where: pairs of folder and number
   kill "$simpid" 2>/dev/null
 }
 never_two() { # CANary had one phone at a time: the stretches in which each said it had it don't overlap
+  if [ -n "${RIG_OLD_PHONE:-}" ]; then
+    local away; away=$(said link | python3 -c 'import json,sys; print(json.load(sys.stdin)["seat"]["turned_away"])')
+    echo "   CANary turned a phone away $away times"
+    [ "${away:-0}" -gt 0 ] || bad "CANary never told the second phone that it is taken"
+    return
+  fi
   python3 -c 'import sys
 def had(f):
     t=[l.split() for l in open(f) if l.split()[:1] in (["HAS"],["LET"])]

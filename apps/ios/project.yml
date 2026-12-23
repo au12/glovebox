@@ -109,7 +109,30 @@ targets:
       base:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: com.au12.glovebox.tests
+  # Pictures of the screens, by hand only (.github/workflows/screens.yml): runs inside the app, against a made-up server.
+  GloveboxScreens:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: GloveboxScreens
+    dependencies:
+      - target: Glovebox
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.au12.glovebox.screens
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Glovebox.app/Glovebox"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        # what the app's bridging header needs
+        HEADER_SEARCH_PATHS: ["$(SRCROOT)/../android/app/src/main/cpp", "$(SRCROOT)/../android/app/src/main/cpp/canary_core/include", "$(SRCROOT)/../android/app/src/main/cpp/cJSON"]
 schemes:
+  Screens:
+    build:
+      targets:
+        Glovebox: [test]
+        GloveboxScreens: [test]
+    test:
+      targets: [GloveboxScreens]
   Glovebox:
     build:
       targets:

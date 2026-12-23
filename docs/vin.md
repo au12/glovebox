@@ -25,8 +25,8 @@ A car without one says **Add the VIN** in the same place. **Correct it** is unde
   right: an I, O or Q (no VIN has one), the wrong length, or, for cars made for North America and China, a check digit
   that doesn't fit, which finds nearly every slip. It warns and still saves: an odd VIN can be the right one, and a
   car from before 1981 has a shorter one.
-- **Scan it**, in the apps, with the button beside the field: the barcode on the sticker in the driver's door frame,
-  the small square one, or the one on the registration.
+- **Scan it** with the button beside the field, in the apps and in Chrome on an Android phone (over https): the barcode on
+  the sticker in the driver's door frame, the small square one, or the one on the registration.
 - **Or let CANary read it.** Most cars since about 2008 give their VIN over the OBD port. CANary saves it to the car
   it is in, unless the car has one already.
 
