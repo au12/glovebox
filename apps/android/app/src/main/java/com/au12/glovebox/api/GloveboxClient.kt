@@ -65,6 +65,28 @@ class GloveboxClient(baseUrl: String, private val token: String) : GloveboxServe
     /** Which of this account's cars a VIN belongs to (Glovebox 0.8+). */
     fun canaryVehicleFor(vin: String): String = request("GET", "/api/app/canary/vehicle?vin=${enc(vin)}")
 
+    // ───────── VINs, and which car a CANary is in (Glovebox 0.14) ─────────
+
+    /** What a VIN says about a car: year, make, model, fuel, a line of details, and a car in the garage that has it. */
+    fun vin(vin: String): JSONObject = JSONObject(request("GET", "/api/app/vin/${enc(vin)}"))
+
+    fun setVin(vehicleId: Int, vin: String): JSONObject = JSONObject(request("PUT", "/api/app/vehicles/$vehicleId/vin", JSONObject().put("vin", vin).toString()))
+
+    /** Adds a vehicle; "newCar" names a car CANary found, whose drives then join it. Returns its number and name. */
+    fun addVehicle(car: JSONObject): JSONObject = JSONObject(request("POST", "/api/app/vehicles", car.toString()))
+
+    /** "It's one of my cars": the new car's drives join [vehicleId], which gets the VIN. */
+    fun claimCar(newCar: Int, vehicleId: Int): JSONObject = JSONObject(request("POST", "/api/app/canary/cars/$newCar/claim", JSONObject().put("vehicleId", vehicleId).toString()))
+
+    /** "Not my car": what was kept of it goes, and nothing more is kept. */
+    fun dismissCar(newCar: Int) { request("POST", "/api/app/canary/cars/$newCar/dismiss", "{}") }
+
+    /** This CANary is in that car, whatever Glovebox thinks. */
+    fun canaryPut(device: String, vehicleId: Int): JSONObject = JSONObject(request("POST", "/api/app/canary/devices/${enc(device)}/car", JSONObject().put("vehicleId", vehicleId).toString()))
+
+    /** The name the drives with a phone get in the mileage log. Returns the one that counts now. */
+    fun namePhone(phone: String, driver: String): String = JSONObject(request("POST", "/api/app/canary/phones", JSONObject().put("phone", phone).put("driver", driver).toString())).optString("driver")
+
     /** The record kinds, their fields and the units in use (from Glovebox 0.6). */
     fun meta(): String = request("GET", "/api/app/meta")
 

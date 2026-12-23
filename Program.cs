@@ -147,6 +147,9 @@ builder.Services.AddSingleton(new CarCareTracker.Canary.CanaryCodeBook(Path.Comb
 builder.Services.AddSingleton(new CarCareTracker.Canary.CanaryGuide(Path.Combine(builder.Environment.WebRootPath, "defaults", "canary_guide.json")));
 builder.Services.AddSingleton(sp => new CarCareTracker.Canary.CanaryRecalls(Path.Combine(builder.Environment.ContentRootPath, "data", "canary"), sp.GetRequiredService<IHttpClientFactory>()));
 builder.Services.AddSingleton<ICanaryLogic, CanaryLogic>();
+//Glovebox: which car a CANary is in, by the VIN it reads, and what a VIN says about a car.
+builder.Services.AddSingleton<CanaryRouter>();
+builder.Services.AddSingleton<VinDecoder>();
 //Glovebox: the keys CANary devices use, and when each API key was last used (both shown on the admin page).
 builder.Services.AddSingleton<CanaryKeys>();
 builder.Services.AddSingleton(sp => new CarCareTracker.Middleware.KeyActivity(Path.Combine(builder.Environment.ContentRootPath, "data"),

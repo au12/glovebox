@@ -153,6 +153,7 @@ namespace CarCareTracker.Canary
             var columns = new Dictionary<string, int>();
             CanaryProfile? profile = null;
             bool started = false;
+            var phones = new List<(double At, string Name)>();
 
             void Start()
             {
@@ -259,7 +260,7 @@ namespace CarCareTracker.Canary
                     }
                     string kind = s2 < 0 ? line[(s1 + 1)..] : line[(s1 + 1)..s2];
                     string json = s2 < 0 ? "{}" : line[(s2 + 1)..];
-                    ReadEvent(kind, json, trip, codes, eventTime);
+                    ReadEvent(kind, json, trip, codes, eventTime, phones);
                     continue;
                 }
                 if (first < '0' || first > '9')
@@ -310,7 +311,11 @@ namespace CarCareTracker.Canary
             trip.Id = header.Trip;
             trip.Device = header.Device;
             trip.Fw = header.Fw;
-            trip.Vin = header.Vin;
+            if (header.Vin.Length > 0)
+            {
+                trip.Vin = header.Vin; /* else what the car said later, if it did (a "vin" event) */
+            }
+            trip.Phone = PhoneOf(phones, duration);
             trip.Profile = header.ProfileId;
             trip.ProfileHash = header.ProfileHash;
             trip.Tuned = profile?.Tuned == true && profile.Hash == header.ProfileHash;
@@ -371,7 +376,19 @@ namespace CarCareTracker.Canary
             return trip;
         }
 
-        private static void ReadEvent(string kind, string json, CanaryTrip trip, Dictionary<string, CanaryCode> codes, long eventTime)
+        /// <summary>The phone that had CANary for the longest part of the drive ("phone" events, CANary 0.10).</summary>
+        private static string PhoneOf(List<(double At, string Name)> phones, double duration)
+        {
+            var time = new Dictionary<string, double>();
+            for (int i = 0; i < phones.Count; i++)
+            {
+                double until = i + 1 < phones.Count ? phones[i + 1].At : Math.Max(duration, phones[i].At);
+                time[phones[i].Name] = time.GetValueOrDefault(phones[i].Name) + Math.Max(0, until - phones[i].At);
+            }
+            return time.Count == 0 ? string.Empty : time.OrderByDescending(x => x.Value).First().Key;
+        }
+
+        private static void ReadEvent(string kind, string json, CanaryTrip trip, Dictionary<string, CanaryCode> codes, long eventTime, List<(double At, string Name)> phones)
         {
             try
             {
@@ -397,6 +414,14 @@ namespace CarCareTracker.Canary
                             codes[key] = code;
                         }
                     }
+                }
+                else if (kind == "phone" && phones.Count < 200 && root.TryGetProperty("name", out var phone) && phone.ValueKind == JsonValueKind.String && CanaryJson.Str(phone) is { Length: > 0 and <= 60 } name)
+                {
+                    phones.Add((Math.Max(0, eventTime) / 1000.0, name));
+                }
+                else if (kind == "vin" && root.TryGetProperty("vin", out var vin) && vin.ValueKind == JsonValueKind.String && CanaryJson.Str(vin) is { Length: 17 } said)
+                {
+                    trip.Vin = said; /* the car answered after the drive had begun */
                 }
                 else if (kind == "selftests" && root.TryGetProperty("tests", out var tests))
                 {
@@ -426,6 +451,7 @@ namespace CarCareTracker.Canary
                 }
                 else if (kind == "end" && root.TryGetProperty("reason", out var reason) && reason.ValueKind == JsonValueKind.String)
                 {
+                    trip.Unsure = root.TryGetProperty("unsure", out var unsure) && unsure.ValueKind == JsonValueKind.True;
                     trip.EndReason = CanaryJson.Str(reason);
                 }
             }

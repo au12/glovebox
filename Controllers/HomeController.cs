@@ -97,7 +97,8 @@ namespace CarCareTracker.Controllers
                     ExtraFields = x.ExtraFields,
                     Tags = x.Tags,
                     DashboardMetrics = x.DashboardMetrics,
-                    VehicleIdentifier = x.VehicleIdentifier
+                    VehicleIdentifier = x.VehicleIdentifier,
+                    Vin = Vin.Of(x)
                 };
                 //Glovebox: every card shows the odometer and what's coming up next.
                 var userConfig = _config.GetUserConfig(User);

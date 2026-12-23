@@ -37,6 +37,15 @@ struct Drive: Equatable, Identifiable {
     var tries = 0
     var retryAt = 0.0
     var error = ""
+    /// The VIN of the car it was recorded in, empty when that car gave none. Nil: a CANary from before 0.10 doesn't say.
+    var vin: String?
+    /// Recorded after CANary had been unplugged, in a car that gives no VIN although the one before did.
+    var unsure = false
+    /// The car in Glovebox it went to, by its name.
+    var wentTo = ""
+
+    /// What the server is told about the car: its VIN, "-" for one that gives none, "?" when nobody can say. Nil: nothing.
+    var car: String? { vin.map { !$0.isEmpty ? $0 : unsure ? "?" : "-" } }
 }
 
 /// A CANary this phone collects from. Times are seconds since 1970.
@@ -48,8 +57,15 @@ struct Carried: Equatable {
     /// The car in Glovebox its drives belong to; 0 while that isn't known.
     var vehicleId = 0
     var vehicleName = ""
-    /// The person picked the car: the VIN doesn't change it any more.
+    /// The person picked the car. That stands until CANary reads another VIN.
     var picked = false
+    /// CANary was unplugged and hasn't read a VIN since: it may be in another car than `vehicleId`.
+    var unsure = false
+    /// A car that isn't in the garage yet: Glovebox's number for it, and what it makes of its VIN ("2016 BMW 435i").
+    var newCar = 0
+    var newCarName = ""
+    /// What the server said last about where this CANary is: "vin", "setup", "not_mine", "not_yours"… Empty: it didn't (before 0.14).
+    var how = ""
     var seenAt = 0.0
     var checkinAt = 0
     var checkinDelivered = false
@@ -103,6 +119,9 @@ struct Listed {
     var uploading = false
     /// A phone that is copying it right now.
     var copyingBy = ""
+    /// The car it was recorded in, and whether that isn't certain; nil from a CANary before 0.10.
+    var vin: String?
+    var unsure = false
 }
 
 struct CanaryOutbox {
@@ -121,6 +140,8 @@ struct CanaryOutbox {
     var drives: [Listed] = []
     /// There are more drives than fit the list; they show up as these go.
     var more = 0
+    /// Unplugged since it last read a VIN: `vin` is empty until it has read this car's.
+    var unsure = false
 
     private static func isId(_ s: String) -> Bool {
         (6...48).contains(s.utf8.count) && s.utf8.first != UInt8(ascii: "-") && s.utf8.allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 65 && $0 <= 90) || ($0 >= 97 && $0 <= 122) || $0 == 45 }
@@ -135,9 +156,10 @@ struct CanaryOutbox {
             drives: list.compactMap { $0 as? [String: Any] }.filter { isId(Json.str($0["id"])) }.map { d in
                 Listed(id: Json.str(d["id"]), start: Json.int(d["start"]), durationS: Json.int(d["duration_s"]), km: { $0.isFinite ? $0 : 0 }(Json.dbl(d["distance_km"])), raw: Json.int(d["raw"]),
                        state: Json.str(d["state"]), enc: Json.str(d["enc"]), size: Json.int(d["size"]), final: Json.bool(d["final"]), crc: Json.str(d["crc"]).lowercased(), rawCrc: Json.str(d["rawcrc"]).lowercased(),
-                       heldBy: Json.str(d["held_by"]), heldAt: Json.int(d["held_at"]), uploading: Json.bool(d["uploading"]), copyingBy: Json.str(d["copying_by"]))
+                       heldBy: Json.str(d["held_by"]), heldAt: Json.int(d["held_at"]), uploading: Json.bool(d["uploading"]), copyingBy: Json.str(d["copying_by"]),
+                       vin: d["vin"] == nil ? nil : Json.str(d["vin"]).trimmingCharacters(in: .whitespaces), unsure: Json.bool(d["unsure"]))
             },
-            more: Json.int(o["more"]))
+            more: Json.int(o["more"]), unsure: Json.bool(o["unsure"]))
     }
 }
 
@@ -245,7 +267,17 @@ final class CourierStore: @unchecked Sendable {
                 return x != y ? x < y : a.element.start != b.element.start ? a.element.start > b.element.start : a.offset < b.offset
             }.map(\.element)
             let old = Set(order.filter { $0.stage == .delivered }.dropFirst(Self.keepDelivered).filter { list[$0.id] == nil }.map(\.id))
+            // another VIN than before: whatever was known or picked about the car is about the last one
+            if box.vin.count == 17, c.vin.count == 17, box.vin.uppercased() != c.vin.uppercased() {
+                c.vehicleId = 0
+                c.vehicleName = ""
+                c.picked = false
+                c.newCar = 0
+                c.newCarName = ""
+                c.how = ""
+            }
             if !box.vin.isEmpty { c.vin = box.vin }
+            c.unsure = box.unsure
             c.firmware = box.firmware
             c.seenAt = clock()
             if !box.profile.isEmpty { c.profile = box.profile }
@@ -256,6 +288,8 @@ final class CourierStore: @unchecked Sendable {
 
     private static func with(_ d: Drive, _ l: Listed) -> Drive {
         var x = d
+        x.vin = l.vin ?? d.vin
+        x.unsure = l.unsure
         if d.stage != .collecting {
             x.recording = false
             return x
@@ -295,7 +329,21 @@ final class CourierStore: @unchecked Sendable {
                 $0.vehicleName = name
                 $0.picked = picked
                 $0.checkinDelivered = false
+                $0.newCar = 0
+                $0.newCarName = ""
             }
+        }
+    }
+
+    /// What the server made of the last check-in: the car CANary is in, or one that isn't in the garage yet.
+    func placed(_ device: String, vehicleId: Int, name: String, how: String, newCar: Int = 0, newCarName: String = "") {
+        change(device) {
+            $0.picked = $0.picked && $0.vehicleId == vehicleId
+            $0.vehicleId = vehicleId
+            $0.vehicleName = name
+            $0.how = how
+            $0.newCar = newCar
+            $0.newCarName = newCarName
         }
     }
 
@@ -410,13 +458,14 @@ final class CourierStore: @unchecked Sendable {
 
     func sent(_ device: String, _ id: String, _ bytes: Int) { drive(device, id) { $0.sent = bytes } }
 
-    func delivered(_ device: String, _ id: String) {
+    func delivered(_ device: String, _ id: String, wentTo: String = "") {
         drive(device, id) {
             $0.stage = .delivered
             $0.deliveredAt = clock()
             $0.recording = false
             $0.error = ""
             $0.retryAt = 0
+            $0.wentTo = wentTo
         }
         locked {
             remove(file(device, id))
@@ -429,6 +478,14 @@ final class CourierStore: @unchecked Sendable {
             $0.tries += 1
             $0.error = why
             $0.retryAt = clock() + retryIn
+        }
+    }
+
+    /// Not now: someone else is sending it. Nothing is wrong with it, so it isn't a failed try.
+    func later(_ device: String, _ id: String, _ why: String, in seconds: Double) {
+        drive(device, id) {
+            $0.error = why
+            $0.retryAt = clock() + seconds
         }
     }
 
@@ -471,13 +528,18 @@ final class CourierStore: @unchecked Sendable {
 
     private func save(_ c: Carried) {
         let drives: [[String: Any]] = c.drives.map { d in
-            ["id": d.id, "start": d.start, "durationS": d.durationS, "km": d.km, "raw": d.raw, "rawCrc": d.rawCrc, "enc": d.enc, "size": d.size, "crc": d.crc, "stage": d.stage.rawValue,
+            var j: [String: Any] = ["id": d.id, "start": d.start, "durationS": d.durationS, "km": d.km, "raw": d.raw, "rawCrc": d.rawCrc, "enc": d.enc, "size": d.size, "crc": d.crc, "stage": d.stage.rawValue,
              "sent": d.sent, "told": d.told, "collectedAt": d.collectedAt, "deliveredAt": d.deliveredAt, "tries": d.tries, "retryAt": d.retryAt, "error": d.error]
+            if let vin = d.vin { j["vin"] = vin }
+            if d.unsure { j["unsure"] = true }
+            if !d.wentTo.isEmpty { j["wentTo"] = d.wentTo }
+            return j
         }
         write(dir(c.device).appendingPathComponent("index.json"), Json.data([
             "device": c.device, "name": c.name, "vin": c.vin, "firmware": c.firmware, "vehicleId": c.vehicleId, "vehicleName": c.vehicleName, "picked": c.picked, "seenAt": c.seenAt,
             "checkinAt": c.checkinAt, "checkinDelivered": c.checkinDelivered, "checkinDeliveredAt": c.checkinDeliveredAt, "profile": c.profile, "profileWanted": c.profileWanted, "more": c.more,
             "setUpFor": c.setUpFor, "drives": drives, "starts": c.starts.map { [Double($0.boot), $0.at] },
+            "unsure": c.unsure, "newCar": c.newCar, "newCarName": c.newCarName, "how": c.how,
         ] as [String: Any]))
     }
 
@@ -488,14 +550,22 @@ final class CourierStore: @unchecked Sendable {
         var c = Carried(device: device, name: Json.str(o["name"]), vin: Json.str(o["vin"]), firmware: Json.str(o["firmware"]), vehicleId: Json.int(o["vehicleId"]), vehicleName: Json.str(o["vehicleName"]),
                         picked: Json.bool(o["picked"]), seenAt: Json.dbl(o["seenAt"]), checkinAt: Json.int(o["checkinAt"]), checkinDelivered: Json.bool(o["checkinDelivered"]),
                         checkinDeliveredAt: Json.dbl(o["checkinDeliveredAt"]), profile: Json.str(o["profile"]), profileWanted: Json.bool(o["profileWanted"]), more: Json.int(o["more"]), setUpFor: Json.str(o["setUpFor"]))
+        c.unsure = Json.bool(o["unsure"])
+        c.newCar = Json.int(o["newCar"])
+        c.newCarName = Json.str(o["newCarName"])
+        c.how = Json.str(o["how"])
         c.starts = (o["starts"] as? [Any] ?? []).compactMap { $0 as? [Any] }.filter { $0.count == 2 }.map { Carried.Start(boot: Json.int($0[0]), at: Json.dbl($0[1])) }
         c.drives = (o["drives"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }.map { j in
             let id = Json.str(j["id"])
             var stage = Stage(rawValue: Json.str(j["stage"])) ?? .collecting
             if stage == .here && !exists(file(device, id)) { stage = .collecting } // cleared by the system, or a restore
-            return Drive(id: id, start: Json.int(j["start"]), durationS: Json.int(j["durationS"]), km: Json.dbl(j["km"]), raw: Json.int(j["raw"]), rawCrc: Json.str(j["rawCrc"]), enc: Json.str(j["enc"]),
+            var d = Drive(id: id, start: Json.int(j["start"]), durationS: Json.int(j["durationS"]), km: Json.dbl(j["km"]), raw: Json.int(j["raw"]), rawCrc: Json.str(j["rawCrc"]), enc: Json.str(j["enc"]),
                          size: Json.int(j["size"]), crc: Json.str(j["crc"]), stage: stage, have: stage == .collecting ? size(part(device, id)) : Json.int(j["size"]), sent: Json.int(j["sent"]), recording: false,
                          told: Json.bool(j["told"]), collectedAt: Json.dbl(j["collectedAt"]), deliveredAt: Json.dbl(j["deliveredAt"]), tries: Json.int(j["tries"]), retryAt: Json.dbl(j["retryAt"]), error: Json.str(j["error"]))
+            if j["vin"] != nil { d.vin = Json.str(j["vin"]) }
+            d.unsure = Json.bool(j["unsure"])
+            d.wentTo = Json.str(j["wentTo"])
+            return d
         }
         return c
     }

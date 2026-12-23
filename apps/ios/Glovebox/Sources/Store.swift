@@ -101,6 +101,8 @@ final class AppSettings: ObservableObject {
             if !name.isEmpty { c.name = name }
             if !device.isEmpty { c.device = device }
             if c != canaries[i] { canaries[i] = c }
+            // the phone goes with the car it is in: so do the screens
+            if !device.isEmpty, canaryPeripheral != id { canaryPeripheral = id }
         } else {
             canaries.append(PairedCanary(id: id, name: name.isEmpty ? "CANary" : name, device: device))
             canaryPeripheral = id

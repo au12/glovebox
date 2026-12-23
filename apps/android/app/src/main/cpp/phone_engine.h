@@ -72,6 +72,12 @@ enum {
 };
 void pe_dongle(phone_engine *e, int what);
 
+/* What this phone is called: on every drive it records, and in the check-ins. */
+void pe_phone_name(phone_engine *e, const char *name);
+/* The VIN of the car the dongle is in, "" when it hasn't said one. False while that may be another car than before:
+ * the dongle was away and the car hasn't said its VIN yet. */
+bool pe_vin(phone_engine *e, char *vin, size_t cap);
+
 /* Asks the dongle who it is, once per connection: true when it answers as an ELM327, `id` is what it says. */
 bool pe_dongle_start(phone_engine *e, char *id, size_t cap);
 

@@ -17,8 +17,55 @@ struct GarageData {
     var vehicles: [GVehicle] = []
     /// The shared list of service names description fields suggest (Settings > Records > Service types; 0.9).
     var serviceNames: [String] = []
+    /// The server works out which car a CANary is in from the VIN it reads (0.14): the phone needn't know.
+    var canaryByVin = false
+    /// Cars CANary was in that aren't in the garage yet.
+    var newCars: [GNewCar] = []
+    /// Where each CANary is, and where it has been.
+    var canaries: [GCanaryHome] = []
+    /// Whose the phones are that CANary talks to: a phone's name towards CANary, and its driver's (0.14).
+    var canaryPhones: [String: String] = [:]
 
     func vehicle(_ id: Int) -> GVehicle? { vehicles.first { $0.id == id } }
+
+    /// The car with this VIN.
+    func byVin(_ vin: String) -> GVehicle? { vin.utf8.count != 17 ? nil : vehicles.first { $0.vin.uppercased() == vin.uppercased() } }
+
+    /// Whose odometer the dongle on this phone reads: the car with the VIN its car said, else `mine`, the one it belongs
+    /// to. -1 when that can't be right: the VIN isn't that car's and nobody's here, or ("?") its car says none although
+    /// the one before did.
+    func carOf(_ vin: String, mine: Int) -> Int {
+        if vin == "?" { return -1 }
+        if vin.utf8.count != 17 { return mine }
+        return byVin(vin)?.id ?? (vehicle(mine)?.vin.utf8.count == 17 ? -1 : mine)
+    }
+
+    /// Where a CANary is, as Glovebox knows it: over Wi-Fi or through another phone it may have heard from it since.
+    func canary(_ device: String) -> GCanaryHome? { device.isEmpty ? nil : canaries.first { $0.device == device } }
+
+    /// The pairing code Glovebox has for a CANary: by its own id once that is known, else by what it calls itself over
+    /// Bluetooth ("CANary-0a7b", the end of its id). One that Glovebox doesn't know gets none, since another one's code
+    /// is only a wrong one. A name that says nothing leaves this phone's car's, or the only one there is.
+    func codeFor(device: String, name: String, mine: Int) -> String? {
+        var known: [(id: String, code: String)] = []
+        for (id, code) in canaries.map({ ($0.device, $0.linkCode) }) + vehicles.compactMap({ $0.canaryDevice }).filter({ !$0.onPhone }).map({ ($0.id, $0.linkCode) }) {
+            if let code, !id.isEmpty, !known.contains(where: { $0.id == id }) { known.append((id, code)) }
+        }
+        if !device.isEmpty { return known.first { $0.id == device }?.code }
+        let n = name.trimmingCharacters(in: .whitespaces).lowercased()
+        if n.hasPrefix("canary-"), n.utf8.count == 11 {
+            let same = known.filter { $0.id.lowercased().hasSuffix(n.suffix(4)) }
+            return same.count == 1 ? same[0].code : nil
+        }
+        return vehicle(mine)?.canaryDevice?.linkCode ?? (known.count == 1 ? known[0].code : nil)
+    }
+
+    /// Whoever has CANary, for a sentence: "Sarah" when Glovebox knows whose phone it is, else "Another phone (iPhone)".
+    func phoneWithCanary(_ phone: String) -> String {
+        if let driver = canaryPhones[phone], !driver.isEmpty { return driver }
+        let shown = LinkCodec.shownPhone(phone)
+        return shown == "another phone" ? "Another phone" : "Another phone (\(shown))"
+    }
 
     /// A server older than Glovebox 0.7 doesn't say who is signed in; its cars have no figures, photos or history.
     var full: Bool { account.known }
@@ -191,6 +238,40 @@ struct GCanaryDevice {
     var onPhone: Bool { id.hasPrefix("phone-") || id.hasPrefix("iphone-") }
 }
 
+/// A car CANary is in, or was in, that isn't in the garage yet. `near`: a car of yours whose VIN is a character or two off.
+struct GNewCar: Identifiable {
+    let id: Int; let vin: String; let name: String; let year: Int; let make: String; let model: String; let fuelType: String; let details: String
+    let device: String; let deviceName: String; let drives: Int; let seenAt: Int64
+    var nearId = 0
+    var nearName = ""
+    var title: String { !name.isEmpty ? name : vin.isEmpty ? "A car that gives no VIN" : "A car whose maker isn't known" }
+}
+
+/// A CANary and the cars it has been in, newest first.
+struct GCanaryHome {
+    let device: String; let name: String; let firmware: String; let vehicleId: Int; let newCar: Int; let vin: String; let seenAt: Int64; let unsure: Bool
+    let stays: [GStay]
+    /// Its Bluetooth pairing code.
+    var linkCode: String?
+}
+
+/// `to` 0: it is there now. `how`: "vin", "person", "setup", "guess", "only", "new"…
+struct GStay {
+    let vehicleId: Int; let car: String; let from: Int64; let to: Int64; let how: String; let by: String
+    /// How that was known, for people.
+    var said: String {
+        switch how {
+        case "vin": return "by its VIN"
+        case "person": return by.isEmpty ? "put there by hand" : "put there by \(by)"
+        case "setup": return "set up for it"
+        case "guess": return "the only car it could be"
+        case "only": return "the only car there was"
+        case "new": return vehicleId > 0 ? "found there by its VIN" : "not in the garage"
+        default: return by.isEmpty ? "" : "put there by \(by)"
+        }
+    }
+}
+
 /// A safety recall for the model and year (NHTSA), from Glovebox's last check.
 struct GRecall: Identifiable { let campaign: String; let component: String; let summary: String; let remedy: String; let date: String; let parkIt: Bool; var id: String { campaign } }
 
@@ -240,6 +321,8 @@ struct GVehicle: Identifiable {
     var stats = GStats()
     /// What was logged on this car lately, most recent first: what its description fields suggest first (0.9).
     var recentDescriptions: [String] = []
+    /// Empty when it isn't known (or the server is older than 0.14).
+    var vin = ""
 
     /// What's due as the web overview lists it: a service goal's lines folded into their job's row (Goals.nest).
     var rows: [GDue] { Goals.nest(due) }
@@ -279,11 +362,27 @@ enum GarageParser {
             account = GAccount(known: true, name: str(a["name"]), permissions: Set(strings(a["permissions"])), sections: strings(a["sections"]), hideCosts: bool(a["hideCosts"]),
                                owner: bool(a["owner"]), admin: bool(a["admin"]))
         }
-        var seen = Set<Int>()
+        func code(_ v: Any?) -> String? { let s = str(v); return s.utf8.count == 6 && s.allSatisfy { $0.isASCII && $0.isNumber } ? s : nil }
+        func at(_ v: Any?) -> Int64 { max(0, (v as? NSNumber)?.int64Value ?? 0) }
+        var seen = Set<Int>(), seenNew = Set<Int>(), seenDevices = Set<String>(), phones: [String: String] = [:]
+        for p in list(root["canaryPhones"]) where !str(p["phone"]).isEmpty { phones[str(p["phone"])] = str(p["driver"]) }
         return GarageData(version: str(root["version"]), canaryOnServer: bool(server["canary"]), serverAuth: bool(server["auth"]), serverVersion: str(server["glovebox"]),
                           locale: str(server["locale"]), currency: str(server["currency"]), account: account,
                           vehicles: list(root["vehicles"]).map(vehicle).filter { seen.insert($0.id).inserted },
-                          serviceNames: names(root["serviceNames"]))
+                          serviceNames: names(root["serviceNames"]), canaryByVin: bool(server["canaryByVin"]),
+                          newCars: list(root["newCars"]).map { c in
+                              let near = c["near"] as? [String: Any] ?? [:]
+                              return GNewCar(id: int(c["id"]), vin: str(c["vin"]), name: str(c["name"]), year: int(c["year"]), make: str(c["make"]), model: str(c["model"]), fuelType: str(c["fuelType"]),
+                                             details: str(c["details"]), device: str(c["device"]), deviceName: str(c["deviceName"]), drives: max(0, int(c["drives"])), seenAt: at(c["seenAt"]),
+                                             nearId: int(near["id"]), nearName: str(near["name"]))
+                          }.filter { $0.id > 0 && seenNew.insert($0.id).inserted },
+                          canaries: list(root["canaries"]).map { c in
+                              GCanaryHome(device: str(c["device"]), name: str(c["name"]), firmware: str(c["firmware"]), vehicleId: int(c["vehicleId"]), newCar: int(c["newCar"]), vin: str(c["vin"]),
+                                          seenAt: at(c["seenAt"]), unsure: bool(c["unsure"]),
+                                          stays: list(c["stays"]).map { s in GStay(vehicleId: int(s["vehicleId"]), car: str(s["car"]), from: at(s["from"]), to: at(s["to"]), how: str(s["how"]), by: str(s["by"])) },
+                                          linkCode: code(c["linkCode"]))
+                          }.filter { !$0.device.isEmpty && seenDevices.insert($0.device).inserted },
+                          canaryPhones: phones)
     }
 
     private static func vehicle(_ o: [String: Any]) -> GVehicle {
@@ -341,7 +440,8 @@ enum GarageParser {
             stats: GStats(fuelEconomy: str(stats["fuelEconomy"]), fuelEconomyUnit: str(stats["fuelEconomyUnit"]),
                           lastFuelDate: str(stats["lastFuelDate"]).isEmpty ? nil : str(stats["lastFuelDate"]), openPlans: int(stats["openPlans"]),
                           costThisYear: dbl(stats["costThisYear"]), costTotal: dbl(stats["costTotal"]), costPerDistance: dbl(stats["costPerDistance"])),
-            recentDescriptions: names(o["recentDescriptions"]))
+            recentDescriptions: names(o["recentDescriptions"]),
+            vin: str(o["vin"]))
     }
 
     /// A list of names, trimmed, each once whatever its letters' case, none empty or overlong.

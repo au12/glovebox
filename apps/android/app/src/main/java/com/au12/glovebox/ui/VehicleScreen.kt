@@ -52,7 +52,7 @@ fun visibleKinds(data: GarageData, v: GVehicle): List<KindInfo> {
  */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
-fun VehicleScreen(vehicleId: Int, nav: Navigator) {
+fun VehicleScreen(vehicleId: Int, nav: Navigator, onConnect: (String) -> Unit = {}) {
     val ctx = LocalContext.current
     val raw by Garage.get(ctx).flow.collectAsStateWithLifecycle()
     val now = rememberNow()
@@ -70,6 +70,7 @@ fun VehicleScreen(vehicleId: Int, nav: Navigator) {
     val kinds = remember(data, v) { visibleKinds(data, v) }
     val canAdd = v.canEdit && data.account.canEdit
     fun writable(kind: String) = canAdd && (meta.kind(kind)?.writable ?: false)
+    val paired = com.au12.glovebox.data.Settings.get(ctx).flow.collectAsStateWithLifecycle().value.canaries
     var menu by remember { mutableStateOf(false) }
     var addSheet by rememberSaveable { mutableStateOf(false) }
     val nf = remember { NumberFormat.getIntegerInstance() }
@@ -112,7 +113,9 @@ fun VehicleScreen(vehicleId: Int, nav: Navigator) {
                     v.tags.take(6).forEach { Pill(it, lamp = false) }
                 }
                 Text(v.title, style = MaterialTheme.typography.displaySmall)
-                Spacer(Modifier.height(12.dp))
+                // the label from the door frame, under the name as on the web (0.14)
+                if (v.vin.isNotEmpty() || data.canaryByVin) VinSection(v, canAdd)
+                Spacer(Modifier.height(if (v.vin.isNotEmpty() || data.canaryByVin) 4.dp else 12.dp))
                 if (v.odometer > 0) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Odometer(v.odometer, v.unit, size = OdoSize.LG, roll = true)
@@ -145,6 +148,11 @@ fun VehicleScreen(vehicleId: Int, nav: Navigator) {
                     QuietButton(if (service) "" else "Add something", if (service) Modifier.width(64.dp) else Modifier.weight(1f), Icons.Outlined.Add) { addSheet = true }
                 }
             }
+        }
+        // ------------------------------------------------------------ its CANary, when this phone doesn't know it yet
+        val unknown = v.canaryDevice?.takeIf { d -> !d.onPhone && d.id.isNotBlank() && paired.none { it.device == d.id } }
+        if (canAdd && unknown != null) item(key = "connect") {
+            Column(Modifier.padding(16.dp, 10.dp, 16.dp, 0.dp)) { ConnectCard(v) { onConnect(unknown.id) } }
         }
         // ------------------------------------------------------------ what CANary noticed
         if (canAdd && v.fillUps.isNotEmpty()) item(key = "fillups") {

@@ -601,6 +601,19 @@ function adminRevokeCanaryKey(vehicleId, keyId, name) {
 
 /* ───────────── CANary ───────────── */
 
+/* the name drives with this phone get; emptied, the sign-in's own comes back */
+function adminNamePhone(input) {
+    gbApi('POST', '/api/app/canary/phones', { phone: input.dataset.phone, driver: input.value })
+        .done(function (d) { input.value = d.driver; gbShowSaved(); })
+        .fail(function (x) { errorToast(gbApiError(x)); adminRefresh(); });
+}
+function adminMineAfterAll(button) {
+    button.disabled = true;
+    gbApi('POST', '/api/app/canary/cars/mine', { key: button.dataset.key })
+        .done(function () { gbShowSaved('Kept again from the next check-in on'); })
+        .fail(function (x) { errorToast(gbApiError(x)); }).always(adminRefresh);
+}
+
 function adminSetCanary(input) {
     var wanted = input.checked;
     input.disabled = true;

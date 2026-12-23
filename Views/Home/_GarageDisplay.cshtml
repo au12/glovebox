@@ -58,6 +58,8 @@
         }
     </div>
 
+    @await Html.PartialAsync("_NewCars")
+
     @if (attention.Any())
     {
         <section class="gb-attention" aria-label="@translator.Translate(userLanguage, "Needs attention")">

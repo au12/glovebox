@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.Language
@@ -74,6 +75,8 @@ fun GarageScreen(nav: Navigator) {
     val data = remember(raw, day) { raw.today(day) }
     val attention = remember(data) { data.attention() }
     val all = remember(data) { data.vehicles.flatMap { it.rows } }
+    val car = rememberCarNow()
+    val here = if (car.here) car.id else 0
 
     PullToRefreshBox(isRefreshing = syncing, onRefresh = { SyncWorker.now(ctx) }, modifier = Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 12.dp, 16.dp, 28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -119,6 +122,8 @@ fun GarageScreen(nav: Navigator) {
                 Notice("This server runs Glovebox ${data.serverVersion.ifBlank { "0.6 or earlier" }}. Update it to 0.7 for photos, every kind of record and the rest of this app.",
                     icon = Icons.Outlined.SystemUpdateAlt, tone = DueStatus.INFO)
             }
+            // a car CANary found: add it, or say which one it is (0.14)
+            data.newCars.forEach { c -> item(key = "new-${c.id}") { NewCarCard(c, data) { nav.push(Screen.AddCar(c.id)) } } }
             if (attention.isNotEmpty()) item(key = "attention") {
                 Reveal(0) {
                     GbCard(Modifier.fillMaxWidth()) {
@@ -147,11 +152,16 @@ fun GarageScreen(nav: Navigator) {
             }
             if (data.vehicles.isEmpty()) item(key = "empty") {
                 if (syncing) Hint("Loading your garage…", Modifier.padding(top = 24.dp))
-                else EmptyState("Your garage is empty", "Add a vehicle in Glovebox on the web, then pull down to refresh.") {
+                else if (data.canaryByVin && data.account.canEdit) EmptyState("Your garage is empty", "Add your car: its VIN fills in the rest.") {
+                    InkButton("Add a car", icon = Icons.Outlined.Add) { nav.push(Screen.AddCar()) }
+                } else EmptyState("Your garage is empty", "Add a vehicle in Glovebox on the web, then pull down to refresh.") {
                     QuietButton("Open Glovebox", icon = Icons.Outlined.Language) { nav.push(Screen.Web("/")) }
                 }
             }
-            itemsIndexed(data.vehicles, key = { _, v -> v.id }) { i, v -> Reveal(i + 1) { VehicleCard(v) { nav.push(Screen.Vehicle(v.id)) } } }
+            itemsIndexed(data.vehicles, key = { _, v -> v.id }) { i, v -> Reveal(i + 1) { VehicleCard(v, here = v.id == here) { nav.push(Screen.Vehicle(v.id)) } } }
+            if (data.vehicles.isNotEmpty() && data.canaryByVin && data.account.canEdit) item(key = "add") {
+                QuietButton("Add a car", Modifier.fillMaxWidth(), icon = Icons.Outlined.Add) { nav.push(Screen.AddCar()) }
+            }
         }
     }
 }
@@ -166,7 +176,7 @@ private fun Tally(status: DueStatus, text: String) {
 }
 
 @Composable
-private fun VehicleCard(v: GVehicle, onClick: () -> Unit) {
+private fun VehicleCard(v: GVehicle, here: Boolean = false, onClick: () -> Unit) {
     GbCard(Modifier.fillMaxWidth(), onClick = onClick, radius = 22.dp) {
         Column {
             // a car without a photo gets a lower frame, so two of them don't fill the screen with grey
@@ -174,7 +184,8 @@ private fun VehicleCard(v: GVehicle, onClick: () -> Unit) {
                 VehiclePhoto(v.image, Modifier.fillMaxSize())
                 PhotoShade(strong = v.image != null)
                 flag(v)?.let { (status, text) -> Pill(text, status, Modifier.align(Alignment.TopStart).padding(12.dp), onPhoto = true) }
-                if (v.canary) Icon(Icons.Outlined.MonitorHeart, "CANary", tint = Color.White,
+                if (here) Pill("You're in it", DueStatus.OK, Modifier.align(Alignment.TopEnd).padding(12.dp), onPhoto = true)
+                else if (v.canary) Icon(Icons.Outlined.MonitorHeart, "CANary", tint = Color.White,
                     modifier = Modifier.align(Alignment.TopEnd).padding(12.dp).size(22.dp))
                 if (v.plateText.isNotBlank()) PlateBadge(v.plateText, Modifier.align(Alignment.BottomStart).padding(12.dp))
                 if (v.odometer > 0) Odometer(v.odometer, v.unit, Modifier.align(Alignment.BottomEnd).padding(12.dp), OdoSize.SM, onPhoto = true)

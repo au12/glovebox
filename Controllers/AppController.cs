@@ -58,6 +58,7 @@ namespace CarCareTracker.Controllers
         private readonly ILogger<AppController> _logger;
         private readonly CanaryKeys _canaryKeys;
         private readonly CarCareTracker.Middleware.KeyActivity _activity;
+        private readonly CanaryRouter _router;
 
         public AppController(IVehicleDataAccess vehicles, IReminderRecordDataAccess reminders, IReminderHelper reminderHelper, INoteDataAccess notes,
             IServiceRecordDataAccess service, ICollisionRecordDataAccess repairs, IUpgradeRecordDataAccess upgrades, ITaxRecordDataAccess taxes,
@@ -66,8 +67,9 @@ namespace CarCareTracker.Controllers
             IWebHostEnvironment env, IDataProtectionProvider protection, ILogger<AppController> logger, CanaryRecalls recalls,
             IPlanRecordDataAccess plans, ISupplyRecordDataAccess supplies, IEquipmentRecordDataAccess equipment,
             IInspectionRecordDataAccess inspections, IGloveboxHelper glovebox, IGasHelper gasHelper, CanaryKeys canaryKeys,
-            CarCareTracker.Middleware.KeyActivity activity)
+            CarCareTracker.Middleware.KeyActivity activity, CanaryRouter router)
         {
+            _router = router;
             _canaryKeys = canaryKeys;
             _activity = activity;
             _recalls = recalls;
@@ -247,6 +249,8 @@ namespace CarCareTracker.Controllers
             glovebox = StaticHelper.GloveboxVersion,
             lubelogger = StaticHelper.VersionNumber,
             canary = _canary.Enabled,
+            /* what CANary reads decides which car something is for (0.14): the apps leave that to the server */
+            canaryByVin = true,
             auth = _config.GetServerAuthEnabled(),
             locale = CultureInfo.CurrentCulture.Name,
             currency = CultureInfo.CurrentCulture.NumberFormat.CurrencySymbol
@@ -509,7 +513,8 @@ namespace CarCareTracker.Controllers
                     year = v.Year,
                     make = v.Make,
                     model = v.Model,
-                    plate = v.LicensePlate,
+                    plate = v.LicensePlate ?? string.Empty, /* LiteDB keeps an empty one as none at all */
+                    vin = Vin.Of(v),
                     /* what the web card shows on the plate: the licence plate, or the field chosen as the vehicle's identifier */
                     identifier = StaticHelper.GetVehicleIdentifier(v) is { } shown && shown != "N/A" ? shown : string.Empty,
                     tags = v.Tags,
@@ -527,10 +532,10 @@ namespace CarCareTracker.Controllers
                     canary = _canary.Enabled && _canary.GetDevice(v.Id) != null,
                     /* the car's CANary device, so the phone can pair with it over Bluetooth without typing its code;
                        only for people who can edit the vehicle */
-                    canaryDevice = _canary.Enabled && canEdit && _canary.GetDevice(v.Id) is { } dev
+                    canaryDevice = _canary.Enabled && canEdit && _canary.GetDevice(v.Id) is { Here: true } dev
                         ? new
                         {
-                            id = dev.Device, name = dev.Name, linkCode = dev.LinkCode, firmware = dev.Fw, seenAt = dev.SeenAt, vin = dev.HomeVin.Length == 17 ? dev.HomeVin : dev.Vin,
+                            id = dev.Device, name = dev.Name, linkCode = dev.LinkCode, firmware = dev.Fw, seenAt = dev.SeenAt, vin = Vin.Of(v) is { Length: 17 } own ? own : dev.Vin,
                             /* the odometer CANary last wrote to this car, so the apps can say a dongle isn't needed (0.8.1) */
                             odometer = dev.LastOdometerRecorded, odometerAt = dev.LastOdometerRecordedAt,
                             recordsOdometer = _canary.GetSettings(v.Id).RecordOdometer
@@ -580,7 +585,21 @@ namespace CarCareTracker.Controllers
             var translator = HttpContext.RequestServices.GetRequiredService<ITranslationHelper>();
             var serviceNames = HttpContext.RequestServices.GetRequiredService<IServiceCatalog>().List()
                 .Select(x => x.BuiltIn ? translator.Translate(userConfig.UserLanguage, x.Name) : x.Name).ToList();
-            var body = new { server = ServerInfo(), account, vehicles = garage, serviceNames };
+            // The cars CANary found that aren't in the garage yet, and where each CANary is (0.14).
+            Dictionary<int, string>? names = null;
+            string NameOf(int id) => (names ??= _vehicles.GetVehicles().ToDictionary(v => v.Id, CanaryRouter.NameOf)).GetValueOrDefault(id, string.Empty);
+            var caller = CanaryCaller.From(User);
+            var newCars = _canary.Enabled ? _router.NewCars(caller).Select(c => AppApiController.ShapeNewCar(c, _canary, NameOf)).ToList() : new List<object>();
+            var editable = vehicles.Where(v => IsRoot || _userLogic.UserCanEditVehicle(UserId, v.Id, HouseholdPermission.Edit)).Select(v => v.Id).ToHashSet();
+            var canaries = _canary.Enabled ? _canary.Cars.Homes().Where(x => editable.Contains(x.Value.VehicleId) || x.Value.VehicleId < 0 && _router.NewCarFor(caller, x.Value.VehicleId) != null)
+                .OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => AppApiController.ShapeHome(x.Key, x.Value, _canary, NameOf)).ToList() : new List<object>();
+            // Whose phones have been along in these cars, so an app can say who has CANary right now: this person's own, and
+            // those on the drives of cars they may add to. Nobody else's on a server that several households share.
+            var phones = _canary.Enabled ? _canary.Cars.Phones() : new Dictionary<string, CanaryPhone>();
+            var along = phones.Count == 0 ? new HashSet<string>() : editable.SelectMany(id => _canary.TripsSnapshot(id)).Select(t => t.Phone).ToHashSet();
+            var canaryPhones = phones.Where(p => p.Value.UserId == UserId || along.Contains(p.Key)).OrderBy(p => p.Key, StringComparer.Ordinal)
+                .Select(p => new { phone = p.Key, driver = _canary.Cars.DriverOf(p.Key) }).ToList();
+            var body = new { server = ServerInfo(), account, vehicles = garage, serviceNames, newCars, canaries, canaryPhones };
             var json = JsonSerializer.Serialize(body);
             string hash = StaticHelper.GetHash(json)[..16];
             if (version == hash)
@@ -781,7 +800,7 @@ namespace CarCareTracker.Controllers
                 auth,
                 serverTime = now,
                 serverUrl = PublicUrl(),
-                vehicle = new { id = vehicle.Id, name = CanaryKeys.VehicleName(vehicle) },
+                vehicle = new { id = vehicle.Id, name = CanaryKeys.VehicleName(vehicle), vin = Vin.Of(vehicle) },
                 device = device == null ? null : new
                 {
                     id = device.Device,
@@ -789,6 +808,10 @@ namespace CarCareTracker.Controllers
                     firmware = device.Fw,
                     vin = device.Vin,
                     seenAt = device.SeenAt,
+                    /* it went to another car (0.14), and this is what it said last here */
+                    leftAt = device.LeftAt > 0 ? device.LeftAt : (long?)null,
+                    leftTo = device.LeftAt > 0 ? device.LeftTo : null,
+                    unsure = device.Unsure,
                     firstSeenAt = device.FirstSeenAt,
                     checkins = device.Checkins,
                     pendingTrips = device.PendingTrips,
@@ -839,26 +862,26 @@ namespace CarCareTracker.Controllers
         }
 
         /// <summary>
-        /// Which of this person's cars a VIN belongs to: the one whose CANary device reported it, or one with the VIN
-        /// in its plate or an extra field. Lets the phone pick the car by itself when CANary tells it the VIN.
+        /// Which of this person's cars a VIN belongs to: the one that has it, or the one someone said reads it. For apps from
+        /// before 0.14, which decide themselves which car a CANary is in; newer ones leave that to the server.
         /// </summary>
         [HttpGet]
         [Route("/api/app/canary/vehicle")]
         public IActionResult CanaryVehicleForVin(string? vin)
         {
-            string v = (vin ?? string.Empty).Trim();
-            if (v.Length != 17)
+            string v = Vin.Clean(vin);
+            if (!Vin.IsFull(v))
             {
                 return Json(new { ok = true, vehicleId = (int?)null });
             }
             var mine = MyVehicles();
-            Vehicle? match = null;
             if (_canary.Enabled)
             {
-                match = mine.FirstOrDefault(x => _canary.GetDevice(x.Id) is { } d && (string.Equals(d.HomeVin, v, StringComparison.OrdinalIgnoreCase) || string.Equals(d.Vin, v, StringComparison.OrdinalIgnoreCase)));
+                _router.Prepare();
+                mine = MyVehicles();
             }
-            match ??= mine.FirstOrDefault(x => string.Equals(x.LicensePlate?.Trim(), v, StringComparison.OrdinalIgnoreCase)
-                || (x.ExtraFields ?? new()).Any(f => string.Equals(f.Value?.Trim(), v, StringComparison.OrdinalIgnoreCase)));
+            var match = mine.FirstOrDefault(x => _canary.Enabled && x.Id == _canary.Cars.ClaimOf(v)) ?? mine.FirstOrDefault(x => Vin.Of(x) == v)
+                ?? mine.FirstOrDefault(x => Vin.Clean(x.LicensePlate) == v || (x.ExtraFields ?? new()).Any(f => Vin.Clean(f.Value) == v));
             return Json(new { ok = true, vehicleId = match?.Id, vehicleName = match == null ? null : CanaryKeys.VehicleName(match) });
         }
 

@@ -91,6 +91,7 @@ object TripNotifier {
             UploadOutcome.ALREADY_THERE -> "✓ Glovebox already has it"
             UploadOutcome.BELOW_MIN -> "Not sent: shorter than the smallest change in Settings › Odometer records"
             UploadOutcome.NO_ODOMETER -> "Recorded for CANary. This car doesn't give its odometer"
+            UploadOutcome.OTHER_CAR -> "Odometer not sent: this doesn't look like the ${s.vehicleName.ifBlank { "car this dongle belongs to" }}"
             UploadOutcome.NOT_CONFIGURED -> "Not sent: choose this phone's car in Settings"
             UploadOutcome.RETRYING -> "Not sent yet, will try again: ${sum.uploadMessage}".trimEnd(':', ' ')
             UploadOutcome.FAILED -> "Not sent: ${sum.uploadMessage}".trimEnd(':', ' ')

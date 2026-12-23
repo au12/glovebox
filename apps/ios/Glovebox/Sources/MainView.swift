@@ -14,12 +14,18 @@ enum Sheet: Identifiable {
     case edit(vehicleId: Int, kind: String, id: Int = 0, prefill: [String: String] = [:], reminderId: Int = 0)
     case viewer(GFile)
     case web(String)
+    /// Adding a car: one CANary found (its number), or any (0).
+    case addCar(Int = 0)
+    /// Connecting this phone to a car's CANary, by its own id.
+    case connect(device: String, car: String)
 
     var id: String {
         switch self {
         case .edit(let v, let k, let i, _, let r): "edit-\(v)-\(k)-\(i)-\(r)"
         case .viewer(let f): "viewer-\(f.url)"
         case .web(let p): "web-\(p)"
+        case .addCar(let c): "add-\(c)"
+        case .connect(let d, _): "connect-\(d)"
         }
     }
 }
@@ -96,6 +102,8 @@ struct GarageTab: View {
                 EditRecordView(vehicleId: v, kind: k, id: id, prefill: prefill, reminderId: r).environmentObject(model)
             case .viewer(let f): DocumentViewer(file: f).environmentObject(model)
             case .web(let p): WebPageView(page: p)
+            case .addCar(let c): AddCarView(newCar: c) { id in if model.garage.vehicle(id) != nil { presenter.push(.vehicle(id)) } }
+            case .connect(let d, let car): ConnectView(device: d, car: car)
             }
         }
     }
@@ -129,11 +137,17 @@ struct GarageView: View {
                     Notice(text: "This server runs Glovebox \(data.serverVersion.isEmpty ? "0.6 or earlier" : data.serverVersion). Update it to 0.7 for photos, every kind of record and the rest of this app.",
                            symbol: "arrow.down.app", tone: .info)
                 }
+                // a car CANary found: add it, or say which one it is (0.14)
+                ForEach(data.newCars) { c in NewCarCard(car: c, data: data) { presenter.open(.addCar(c.id)) } }
                 let attention = data.attention()
                 if !attention.isEmpty { attentionCard(attention).reveal(0) }
                 if data.vehicles.isEmpty {
                     if model.syncing { ProgressView("Loading your garage…").frame(maxWidth: .infinity).padding(.top, 30) }
-                    else {
+                    else if canAdd(data) {
+                        EmptyState(title: "Your garage is empty", text: "Add your car: its VIN fills in the rest.") {
+                            Button { presenter.open(.addCar()) } label: { Label("Add a car", systemImage: "plus") }.buttonStyle(InkButtonStyle()).frame(maxWidth: 240)
+                        }
+                    } else {
                         EmptyState(title: "Your garage is empty", text: "Add a vehicle in Glovebox on the web, then pull down to refresh.") {
                             Button { presenter.open(.web("/")) } label: { Label("Open Glovebox", systemImage: "globe") }.buttonStyle(QuietButtonStyle()).frame(maxWidth: 240)
                         }
@@ -142,6 +156,9 @@ struct GarageView: View {
                 ForEach(Array(data.vehicles.enumerated()), id: \.element.id) { i, v in
                     NavigationLink(value: Route.vehicle(v.id)) { VehicleCard(vehicle: v) }.buttonStyle(PressStyle()).reveal(i + 1)
                 }
+                if !data.vehicles.isEmpty && canAdd(data) {
+                    Button { presenter.open(.addCar()) } label: { Label("Add a car", systemImage: "plus") }.buttonStyle(QuietButtonStyle())
+                }
             }
             .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 28)
         }
@@ -149,6 +166,9 @@ struct GarageView: View {
         .refreshable { await model.sync(force: true) }
         .toolbar(.hidden, for: .navigationBar)
     }
+
+    /// Cars are added in the app from Glovebox 0.14.
+    private func canAdd(_ data: GarageData) -> Bool { data.canaryByVin && data.account.canEdit }
 
     @ViewBuilder private func tallies(_ all: [GDue], vehicles: Int) -> some View {
         let counts: [(DueStatus, Int, String)] = [(.overdue, all.filter { $0.status == .overdue }.count, "overdue"), (.urgent, all.filter { $0.status == .urgent }.count, "urgent"),
@@ -229,7 +249,7 @@ struct VehicleCard: View {
                     HStack {
                         if let f = flag { Pill(text: f.1, status: f.0, onPhoto: true) }
                         Spacer()
-                        if v.canary { Image(systemName: "waveform.path.ecg").foregroundStyle(.white).accessibilityLabel("CANary") }
+                        HereMark(vehicle: v)
                     }
                     Spacer()
                     HStack(alignment: .bottom) {
@@ -265,6 +285,21 @@ struct VehicleCard: View {
         if due.contains(where: { $0.status == .soon }) { return (.soon, "Due soon") }
         if due.contains(where: { $0.status == .info }) { return (.info, "Coming up") }
         return due.isEmpty ? nil : (.ok, "All good")
+    }
+}
+
+/// The corner of a car's card: that this phone is in it right now, or that it has a CANary. On its own, so that only
+/// this is drawn again while drives are being copied.
+private struct HereMark: View {
+    let vehicle: GVehicle
+    @EnvironmentObject private var link: CanaryLink
+    @EnvironmentObject private var carrier: Carrier
+    @ObservedObject private var phone = PhoneCanary.shared
+
+    var body: some View {
+        let car = carNow()
+        if car.here && car.id == vehicle.id { Pill(text: "You're in it", status: .ok, onPhoto: true) }
+        else if vehicle.canary { Image(systemName: "waveform.path.ecg").foregroundStyle(.white).accessibilityLabel("CANary") }
     }
 }
 

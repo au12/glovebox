@@ -12,9 +12,12 @@ namespace CarCareTracker.Logic
         /// <summary>
         /// Handles a device check-in: remembers what it reported and records the odometer. A phone that brings one says
         /// who it is (<paramref name="through"/>) and when it took it from the device (<paramref name="takenAt"/>, unix
-        /// seconds): it may deliver it hours later, when it is online again.
+        /// seconds): it may deliver it hours later, when it is online again. A negative number is a car that isn't in the
+        /// garage yet: what it reported is kept, and nothing is recorded.
         /// </summary>
         CanaryCheckinResult Checkin(int vehicleId, JsonElement payload, ClaimsPrincipal user, int userId, string through = "", long takenAt = 0);
+        /// <summary>A car CANary was in before it was in the garage has joined it: its odometer reading counts now.</summary>
+        void Joined(int vehicleId, ClaimsPrincipal user, int userId);
         /// <summary>Called when a drive has been received and analysed in full.</summary>
         Task TripReceivedAsync(int vehicleId, CanaryTrip trip);
         /// <summary>"mi" or "km": the unit this vehicle's odometer records are kept in.</summary>
@@ -49,11 +52,13 @@ namespace CarCareTracker.Logic
         private readonly INtfyNotificationLogic _ntfy;
         private readonly ILogger<CanaryLogic> _logger;
         private readonly CanaryRecalls _recalls;
+        private readonly CanaryRouter _router;
 
         public CanaryLogic(CanaryStore store, CanaryReportBuilder reports, IVehicleDataAccess vehicles, IOdometerRecordDataAccess odometerRecords,
             IVehicleLogic vehicleLogic, IConfigHelper config, IEventLogic events, INtfyNotificationLogic ntfy, ILogger<CanaryLogic> logger,
-            IReminderRecordDataAccess reminders, CanaryRecalls recalls)
+            IReminderRecordDataAccess reminders, CanaryRecalls recalls, CanaryRouter router)
         {
+            _router = router;
             _reminders = reminders;
             _recalls = recalls;
             _store = store;
@@ -98,25 +103,38 @@ namespace CarCareTracker.Logic
             device.LastOdometerRecorded = previous?.LastOdometerRecorded ?? 0;
             device.LastOdometerRecordedAt = previous?.LastOdometerRecordedAt ?? 0;
             device.LastOdometerReadAt = previous?.LastOdometerReadAt ?? 0;
-            /* CANary plugged into another car (looking at a car to buy, a friend's car): its odometer and
-               service counters are not this vehicle's. After a week of nothing but that car it becomes home. */
-            device.HomeVin = previous?.HomeVin is { Length: 17 } home ? home : device.Vin.Length == 17 ? device.Vin : string.Empty;
-            device.OtherVinSince = previous?.OtherVinSince ?? 0;
-            bool visiting = device.HomeVin.Length == 17 && device.Vin.Length == 17 && !string.Equals(device.Vin, device.HomeVin, StringComparison.OrdinalIgnoreCase);
-            if (visiting && device.OtherVinSince > 0 && now - device.OtherVinSince > 7 * 86400)
+            /* Which car this is was settled before (CanaryRouter). A check-in from before the device left this car, brought
+               late by a phone, doesn't bring it back. */
+            if (previous is { LeftAt: > 0 } && device.SeenAt < previous.LeftAt)
             {
-                _logger.LogInformation($"CANary: the device of vehicle {vehicleId} has been in another car for a week; that car is its home now");
-                device.HomeVin = device.Vin;
-                device.OtherVinSince = 0;
-                visiting = false;
+                device.LeftAt = previous.LeftAt;
+                device.LeftTo = previous.LeftTo;
             }
-            else if (visiting && device.OtherVinSince == 0)
+            if (device.Unsure && previous != null)
             {
-                device.OtherVinSince = now;
+                /* It was unplugged and may be in another car by now: only what is true of the device itself counts. */
+                previous.SeenAt = Math.Max(previous.SeenAt, device.SeenAt);
+                previous.SeenThrough = through;
+                previous.Checkins++;
+                previous.Unsure = true;
+                previous.Name = device.Name;
+                previous.Fw = device.Fw;
+                previous.PendingTrips = device.PendingTrips;
+                previous.StorageTotal = device.StorageTotal;
+                previous.StorageFree = device.StorageFree;
+                previous.LinkCode = device.LinkCode;
+                _store.SaveDevice(vehicleId, previous);
+                return new CanaryCheckinResult { OdometerUnit = _store.GetSettings(vehicleId).OdometerUnit is "km" ? "km" : "mi", HaveProfile = _store.HasProfile(device.ProfileHash), Older = older };
             }
-            else if (!visiting && device.Vin.Length == 17)
+            if (vehicleId < 0)
             {
-                device.OtherVinSince = 0;
+                if (device.OdometerKm is not > 0 && previous != null)
+                {
+                    device.OdometerKm = previous.OdometerKm; /* read before: it counts once the car is added */
+                    device.OdometerTime = previous.OdometerTime;
+                }
+                if (!older) _store.SaveDevice(vehicleId, device);
+                return new CanaryCheckinResult { HaveProfile = _store.HasProfile(device.ProfileHash), Older = older };
             }
 
             var settings = _store.GetSettings(vehicleId);
@@ -129,7 +147,7 @@ namespace CarCareTracker.Logic
             var result = new CanaryCheckinResult { OdometerUnit = settings.OdometerUnit, HaveProfile = _store.HasProfile(device.ProfileHash), Older = older };
             try
             {
-                if (settings.RecordOdometer && device.OdometerKm is > 0 && !visiting)
+                if (settings.RecordOdometer && device.OdometerKm is > 0)
                 {
                     int value = ToVehicleUnit(device.OdometerKm.Value, settings);
                     result.OdometerValue = value;
@@ -158,7 +176,7 @@ namespace CarCareTracker.Logic
                 return result;
             }
             _store.SaveDevice(vehicleId, device);
-            if (settings.ServiceReminders && device.Service.Count > 0 && !visiting)
+            if (settings.ServiceReminders && device.Service.Count > 0)
             {
                 try
                 {
@@ -170,6 +188,36 @@ namespace CarCareTracker.Logic
                 }
             }
             return result;
+        }
+
+        /// <summary>
+        /// What CANary read in a car before it was in the garage counts once it is: its odometer. Called after a new car was
+        /// added or claimed.
+        /// </summary>
+        public void Joined(int vehicleId, ClaimsPrincipal user, int userId)
+        {
+            if (_store.GetDevice(vehicleId) is not { OdometerKm: > 0 } device)
+            {
+                return;
+            }
+            var settings = _store.GetSettings(vehicleId);
+            if (settings.OdometerUnit is not ("mi" or "km"))
+            {
+                settings.OdometerUnit = OdometerUnit(vehicleId, user);
+                _store.SaveSettings(vehicleId, settings);
+            }
+            if (!settings.RecordOdometer)
+            {
+                return;
+            }
+            int value = ToVehicleUnit(device.OdometerKm.Value, settings);
+            if (RecordOdometer(vehicleId, value, device, user, userId))
+            {
+                device.LastOdometerRecorded = value;
+                device.LastOdometerRecordedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                device.LastOdometerReadAt = device.OdometerTime;
+                _store.SaveDevice(vehicleId, device);
+            }
         }
 
         /// <summary>
@@ -245,7 +293,7 @@ namespace CarCareTracker.Logic
             }
         }
 
-        private static int ToVehicleUnit(double km, CanarySettings settings)
+        internal static int ToVehicleUnit(double km, CanarySettings settings)
         {
             double value = settings.OdometerUnit == "mi" ? km * KmToMiles : km;
             /* odometers show whole units and never round up */
@@ -324,6 +372,7 @@ namespace CarCareTracker.Logic
                 Fw = Text(p, "fw"),
                 Board = Text(p, "board"),
                 Vin = Text(p, "vin"),
+                Unsure = Flag(p, "unsure"),
                 OdometerKm = Number(p, "odometer_km"),
                 OdometerTime = (long)(Number(p, "odometer_time") ?? 0),
                 BatteryV = Number(p, "battery_v"),
@@ -530,6 +579,14 @@ namespace CarCareTracker.Logic
             var garage = new HashSet<int>();
             try
             {
+                _router.Housekeeping();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning($"CANary: tidying the devices and new cars failed: {ex.Message}");
+            }
+            try
+            {
                 garage = _vehicles.GetVehicles().Select(x => x.Id).ToHashSet();
             }
             catch (Exception ex)
@@ -582,7 +639,7 @@ namespace CarCareTracker.Logic
                 return;
             }
             bool first = _recalls.Get(vehicleId) == null;
-            var check = await _recalls.CheckAsync(vehicleId, vehicle.Year, vehicle.Make, vehicle.Model, device.Vin);
+            var check = await _recalls.CheckAsync(vehicleId, vehicle.Year, vehicle.Make, vehicle.Model, Vin.Of(vehicle) is { Length: > 0 } own ? own : device.Vin);
             var fresh = _recalls.TakeNew(vehicleId);
             /* the first check only learns what exists; after that, a new campaign is news */
             if (first || fresh.Count == 0 || check.Error != null || !_store.GetSettings(vehicleId).Notify)

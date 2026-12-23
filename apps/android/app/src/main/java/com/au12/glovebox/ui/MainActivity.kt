@@ -135,6 +135,11 @@ class MainActivity : ComponentActivity() {
 
     fun requestPermissions() = permissionLauncher.launch(requiredPermissions())
 
+    /** Pairs with the CANary Glovebox knows by [device]: the one in a car of the garage. Glovebox has its code. */
+    fun connectCanary(device: String) {
+        if (permissionsGranted.value) canaryPairing.start(null, device = device) else requestPermissions()
+    }
+
     private fun refreshPermissions() {
         permissionsGranted.value = requiredPermissions()
             .filter { it != Manifest.permission.POST_NOTIFICATIONS }
@@ -192,7 +197,7 @@ private fun Root(activity: MainActivity) {
     BackHandler(enabled = tab == Tab.GARAGE && top != null && top !is Screen.Web) { nav.pop() }
     BackHandler(enabled = canaryOpen == null && tab != Tab.GARAGE) { tab = Tab.GARAGE }
     // screens that take the whole window: no tab bar while they are open
-    val full = tab == Tab.GARAGE && (top is Screen.Edit || top is Screen.Viewer || top is Screen.Web)
+    val full = tab == Tab.GARAGE && (top is Screen.Edit || top is Screen.Viewer || top is Screen.Web || top is Screen.AddCar)
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -206,7 +211,8 @@ private fun Root(activity: MainActivity) {
                         canaryOpen != null && tab == Tab.CAR -> Text(if (canaryOpen == false) settings.canaryName ?: "CANary" else settings.dongleName ?: "OBD dongle")
                         tab == Tab.CAR -> Column {
                             Text("Drive", style = MaterialTheme.typography.titleLarge)
-                            if (settings.vehicleName.isNotBlank()) Text(settings.vehicleName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            val car = rememberCarNow().name
+                            if (car.isNotBlank()) Text(car, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         else -> Text(tab.label, style = MaterialTheme.typography.titleLarge)
                     }
@@ -240,10 +246,12 @@ private fun Root(activity: MainActivity) {
         val insets = if (tab == Tab.GARAGE) Modifier.padding(bottom = pad.calculateBottomPadding()) else Modifier.padding(pad)
         Box(Modifier.fillMaxSize().then(insets)) {
             when (tab) {
-                Tab.GARAGE -> GarageStack(nav, garage)
-                Tab.CAR -> canaryOpen?.let { here -> CanaryDeviceScreen(here) { canaryOpen = null } } ?: DashboardScreen(activity, onOpenSettings = { tab = Tab.SETTINGS }, onOpenCanary = { canaryOpen = PhoneCanary.pagesHere(ctx) })
+                Tab.GARAGE -> GarageStack(activity, nav, garage)
+                Tab.CAR -> canaryOpen?.let { here -> CanaryDeviceScreen(here) { canaryOpen = null } } ?: DashboardScreen(activity, onOpenSettings = { tab = Tab.SETTINGS }, onOpenCanary = { canaryOpen = PhoneCanary.pagesHere(ctx) },
+                    onAddCar = { id -> nav.home(); nav.push(Screen.AddCar(id)); tab = Tab.GARAGE })
                 Tab.ACTIVITY -> ActivityScreen()
-                Tab.SETTINGS -> SettingsScreen(activity, onOpenDevice = { canaryOpen = false; tab = Tab.CAR }, onOpenPhone = { canaryOpen = true; tab = Tab.CAR })
+                Tab.SETTINGS -> SettingsScreen(activity, onOpenDevice = { canaryOpen = false; tab = Tab.CAR }, onOpenPhone = { canaryOpen = true; tab = Tab.CAR },
+                    onAddCar = { id -> nav.home(); nav.push(Screen.AddCar(id)); tab = Tab.GARAGE })
             }
         }
     }
@@ -251,7 +259,7 @@ private fun Root(activity: MainActivity) {
 
 /** The garage and everything under it, sliding in from the right as you go deeper and back out as you return. */
 @Composable
-private fun GarageStack(nav: Navigator, garage: com.au12.glovebox.data.GarageData) {
+private fun GarageStack(activity: MainActivity, nav: Navigator, garage: com.au12.glovebox.data.GarageData) {
     val depth = nav.stack.size
     androidx.compose.animation.AnimatedContent(
         targetState = depth to nav.top,
@@ -269,7 +277,7 @@ private fun GarageStack(nav: Navigator, garage: com.au12.glovebox.data.GarageDat
         Box(Modifier.fillMaxSize().background(gb.bg)) {
             when (screen) {
                 null -> Box(Modifier.statusBarsPadding()) { GarageScreen(nav) }
-                is Screen.Vehicle -> VehicleScreen(screen.id, nav)
+                is Screen.Vehicle -> VehicleScreen(screen.id, nav, onConnect = { device -> activity.connectCanary(device) })
                 is Screen.Records -> Column(Modifier.statusBarsPadding()) {
                     GbTopBar(Kinds.of(screen.kind).many, onBack = { nav.pop() }) {
                         IconButton(onClick = { nav.push(Screen.Web("/Vehicle/Index?vehicleId=${screen.vehicleId}&tab=${webTab(screen.kind)}")) }) {
@@ -293,6 +301,7 @@ private fun GarageStack(nav: Navigator, garage: com.au12.glovebox.data.GarageDat
                     GbTopBar("CANary", v?.name, onBack = { nav.pop() })
                     if (v != null) CanaryPanel(v) else EmptyState("This vehicle is no longer in your garage", "")
                 }
+                is Screen.AddCar -> Box(Modifier.statusBarsPadding().navigationBarsPadding()) { AddCarScreen(screen.newCar, nav) }
                 is Screen.Web -> Column(Modifier.statusBarsPadding().navigationBarsPadding()) {
                     GbTopBar("Glovebox", onBack = { nav.pop() })
                     WebScreen(screen.page) { nav.pop() }

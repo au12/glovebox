@@ -72,6 +72,23 @@
         <p class="cn-help">For cars that count down to their next service themselves, such as a BMW's oil and spark plug service. CANary makes one reminder for each, tagged canary, and moves its due point when the car's count moves. Your own changes to its wording and alerts stay. @(Model.Device?.Service.Count > 0 ? $"This car reports: {string.Join(", ", Model.Device.Service.Select(x => x.Name))}." : "This car has not reported a service counter yet.")</p>
     </form>
 
+    @if (Model.Stays is { } stays && Model.Device is { OnPhone: false })
+    {
+        <h3>Which car it is in</h3>
+        <p class="cn-help">CANary goes by the VIN it reads from the car, so it can be moved without setting anything up: its drives go to the car they were recorded in.</p>
+        <partial name="_CanaryStays" model="stays" />
+        @if (stays.Names.Count > 1)
+        {
+            <select class="form-select gb-stays-move" data-device="@stays.Device" onchange="canaryPut(this)" aria-label="It's in another car">
+                <option value="">That's wrong: it's in another car</option>
+                @foreach (var v in stays.Names.Where(x => x.Key != Model.Vehicle.Id).OrderBy(x => x.Value))
+                {
+                    <option value="@v.Key">@v.Value</option>
+                }
+            </select>
+        }
+    }
+
     <partial name="_Connect" model="Model" />
 
     <h3>Maintenance</h3>

@@ -287,10 +287,10 @@ namespace CarCareTracker.Controllers
                 Response.StatusCode = 400;
                 return Json(OperationResponse.Failed("Input object invalid, Year, Make, Model, Identifier, and FuelType cannot be empty."));
             }
-            if (input.Identifier == "LicensePlate" && string.IsNullOrWhiteSpace(input.LicensePlate))
+            if (input.Identifier == "LicensePlate" && string.IsNullOrWhiteSpace(input.LicensePlate) && string.IsNullOrWhiteSpace(input.Vin))
             {
                 Response.StatusCode = 400;
-                return Json(OperationResponse.Failed("Input object invalid, LicensePlate cannot be empty."));
+                return Json(OperationResponse.Failed("Input object invalid, LicensePlate cannot be empty without a Vin."));
             }
             if (input.ExtraFields == null)
             {
@@ -314,7 +314,8 @@ namespace CarCareTracker.Controllers
                     Year = int.Parse(input.Year),
                     Make = input.Make,
                     Model = input.Model,
-                    LicensePlate = input.LicensePlate,
+                    LicensePlate = input.LicensePlate ?? string.Empty,
+                    Vin = Vin.Clean(input.Vin),
                     VehicleIdentifier = input.Identifier,
                     UseHours = string.IsNullOrWhiteSpace(input.UseEngineHours) ? false : bool.Parse(input.UseEngineHours),
                     OdometerOptional = string.IsNullOrWhiteSpace(input.OdometerOptional) ? false : bool.Parse(input.OdometerOptional),
@@ -387,10 +388,11 @@ namespace CarCareTracker.Controllers
                 Response.StatusCode = 400;
                 return Json(OperationResponse.Failed("Input object invalid, Id, Year, Make, Model, Identifier, and FuelType cannot be empty."));
             }
-            if (input.Identifier == "LicensePlate" && string.IsNullOrWhiteSpace(input.LicensePlate))
+            if (input.Identifier == "LicensePlate" && string.IsNullOrWhiteSpace(input.LicensePlate) && string.IsNullOrWhiteSpace(input.Vin)
+                && Vin.Of(int.TryParse(input.Id, out int vehicleWithVin) ? _dataAccess.GetVehicleById(vehicleWithVin) : null).Length == 0)
             {
                 Response.StatusCode = 400;
-                return Json(OperationResponse.Failed("Input object invalid, LicensePlate cannot be empty."));
+                return Json(OperationResponse.Failed("Input object invalid, LicensePlate cannot be empty without a Vin."));
             }
             if (input.ExtraFields == null)
             {
@@ -420,11 +422,15 @@ namespace CarCareTracker.Controllers
                     existingVehicle.Year = int.Parse(input.Year);
                     existingVehicle.Make = input.Make;
                     existingVehicle.Model = input.Model;
-                    existingVehicle.LicensePlate = input.LicensePlate;
+                    existingVehicle.LicensePlate = input.LicensePlate ?? string.Empty;
                     existingVehicle.VehicleIdentifier = input.Identifier;
                     existingVehicle.UseHours = string.IsNullOrWhiteSpace(input.UseEngineHours) ? false : bool.Parse(input.UseEngineHours);
                     existingVehicle.OdometerOptional = string.IsNullOrWhiteSpace(input.OdometerOptional) ? false : bool.Parse(input.OdometerOptional);
                     existingVehicle.ExtraFields = input.ExtraFields;
+                    if (!string.IsNullOrWhiteSpace(input.Vin))
+                    {
+                        Vin.Set(existingVehicle, input.Vin); //left out: the VIN stays as it is
+                    }
                     existingVehicle.Tags = string.IsNullOrWhiteSpace(input.Tags) ? new List<string>() : input.Tags.Split(' ').Distinct().ToList();
                     switch (input.FuelType)
                     {

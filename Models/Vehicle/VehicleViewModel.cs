@@ -24,6 +24,7 @@ namespace CarCareTracker.Models
         public decimal TotalCost { get; set; }
         public string DistanceUnit { get; set; } = string.Empty;
         //Glovebox garage card
+        public string Vin { get; set; } = string.Empty;
         public List<DueItem> DueItems { get; set; } = new List<DueItem>();
         public int OverdueCount { get; set; }
         public int UrgentCount { get; set; }

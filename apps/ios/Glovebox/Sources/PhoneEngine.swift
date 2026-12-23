@@ -60,6 +60,13 @@ final class PhoneEngine: @unchecked Sendable {
     /// One round of uploads.
     func sync() { pe_sync(h) }
     func endDrive(_ why: String) { pe_end_drive(h, why) }
+    /// What this phone is called: on every drive it records, and in the check-ins.
+    func phoneName(_ name: String) { pe_phone_name(h, name) }
+    /// The VIN of the car the dongle is in; "?" while it may be another car than before, "" when the car says none.
+    var vin: String {
+        var v = [CChar](repeating: 0, count: 24)
+        return pe_vin(h, &v, v.count) ? String(cString: v) : "?"
+    }
     /// The supply voltage, measured by the dongle without a word on the car's bus.
     func voltage() -> Double? { let v = pe_voltage(h); return v.isNaN ? nil : v }
 

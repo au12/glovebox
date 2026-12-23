@@ -258,12 +258,14 @@ def main():
         visit = dict(checkin, vin="WBA4B3C50GG000001", odometer_km=42000.0, odometer_time=now + 300, time=now + 300)
         status, reply = srv.json("POST", f"/api/canary/checkin?vehicleId={vehicle}", body=json.dumps(visit).encode(), headers={"Content-Type": "application/json"})
         check("a check-in from another car records no odometer", status == 200 and reply and not reply.get("odometer", {}).get("recorded"), f"{status} {reply}")
+        check("it is said to be a car that isn't in the garage, by its VIN", reply and reply.get("how") == "new" and (reply.get("new_car") or {}).get("vin") == "WBA4B3C50GG000001" and "vehicle_id" not in reply, f"{reply}")
         other = ("\n".join("#vin WBA4B3C50GG000001" if l.startswith("#vin ") else l for l in raw.decode().splitlines()) + "\n").encode()
         trip3 = "20261216T210406Z-other"
         status, reply = srv.json("POST", f"/api/canary/trips/{trip3}/chunk?vehicleId={vehicle}&offset=0&total={len(other)}&crc={zlib.crc32(other) & 0xFFFFFFFF:08x}&device=canary-smoke&start={now - 600}",
                                  body=other, headers={"Content-Type": "application/octet-stream"})
         status2, page = srv.get(f"/Canary/Trip?vehicleId={vehicle}&tripId={trip3}")
-        check("a drive of another car is accepted but not kept", bool(reply and reply.get("complete")) and status2 == 404, f"{status} {reply} page {status2}")
+        check("a drive of another car never lands on this one, whatever car the sender names", bool(reply and reply.get("complete")) and status2 == 404 and reply.get("how") == "new"
+              and (data / "canary" / "new" / "1" / "trips" / f"{trip3}.cnl.gz").exists(), f"{status} {reply} page {status2}")
         srv.json("POST", f"/api/canary/checkin?vehicleId={vehicle}", body=json.dumps(dict(checkin2, time=now + 400)).encode(), headers={"Content-Type": "application/json"})
 
         print("Packed drives and the dash's oil service")
@@ -338,7 +340,7 @@ def main():
         # a phone reading the car through an OBD dongle: its odometer counts, but it doesn't take the car's own device's place
         before = json.loads(device_path.read_text())
         dongle = {"device": "phone-smoke001", "name": "Veepeak", "fw": "0.9.0-app", "board": "Glovebox app (OBD dongle)", "vin": checkin2.get("vin"), "profile": checkin2.get("profile"),
-                  "odometer_km": round((checkin2.get("odometer_km") or 165800) + 40), "odometer_time": now, "time": now + 500, "tz_offset_min": -300, "worst": "ok", "dongle": {"id": "ELM327 v1.5", "ms": 71}}
+                  "odometer_km": round((checkin2.get("odometer_km") or 165800) + 40), "odometer_time": now, "time": now + 500, "tz_offset_min": -300, "worst": "ok", "dongle": {"id": "ELM327 v1.5", "ms": 71}, "phone": "Pixel 5e6f"}
         status, reply = srv.json("POST", f"/api/canary/checkin?vehicleId={vehicle}", body=json.dumps(dongle).encode(), headers=aj)
         after = json.loads(device_path.read_text())
         check("a phone with a dongle checks in without becoming the car's device", status == 200 and reply.get("ok") and after["device"] == before["device"] and after["linkCode"] == before["linkCode"], f"{status} {reply} {after.get('Device')}")
@@ -368,7 +370,7 @@ def main():
         carried = "20261216T233406Z-smoke"
         qc = f"vehicleId={vehicle}&device=canary-smoke&start={now - 500}"
         status, reply = bring(0, other, len(other))
-        check("a drive of another car is said to be done with but not kept, so the phone lets go of it", status == 200 and reply.get("complete") is True and reply.get("kept") is False, f"{status} {reply}")
+        check("a drive of another car is taken, and kept apart from this one", status == 200 and reply.get("complete") is True and reply.get("kept", True) is True and reply.get("how") == "new", f"{status} {reply}")
         status, view = srv.json("GET", f"/api/app/canary/status?vehicleId={vehicle}", headers=app)
         dev = (view or {}).get("device") or {}
         check("the phone can ask which drives are here, so it doesn't collect them again", status == 200 and {trip, trip_packed} <= set(dev.get("driveIds") or []) and carried not in dev["driveIds"]
@@ -408,6 +410,69 @@ def main():
         check("the drive's charts get the marked moment", bool(series) and any(m.get("note") == "rattle over bumps" for m in series.get("marks", [])), str(series)[:200])
         check("the sync hands the owner's phone the device's pairing code", (v1 or {}).get("canaryDevice", {}).get("linkCode") == "482913", str((v1 or {}).get("canaryDevice")))
         check("an unchanged sync says so instead of sending everything again", status == 200 and again.get("unchanged") is True, str(again)[:200])
+
+        print("VINs, and which car a CANary is in (0.14)")
+        status, cars = srv.json("GET", "/api/vehicles")
+        mine = next(c for c in cars if c["id"] == vehicle)
+        check("the VIN CANary read is saved to the vehicle", mine.get("vin") == "3VV2B7AX5JM012345", str(mine)[:300])
+        page = srv.get(f"/Vehicle/GetVehicleOverview?vehicleId={vehicle}")[1].decode("utf-8", "replace")
+        check("the vehicle page has the VIN's label, with its barcode and a copy button", "View VIN" in page and "gb-vin-bars" in page and ">3VV2B7AX5JM012345<" in page and "gbCopyVin" in page, page[:200])
+        status, found = srv.json("GET", "/api/app/vin/wba4b3c5-0gg0-00001", headers=app)
+        check("a VIN says what it can by itself, and more when the lookup answers", status == 200 and found.get("vin") == "WBA4B3C50GG000001" and found.get("make") == "BMW" and found.get("year") == 2016 and found.get("whole") is True, f"{status} {found}")
+        status, sync = srv.json("GET", "/api/app/sync", headers=app)
+        waiting = (sync or {}).get("newCars") or []
+        check("the phone is offered the car that isn't in the garage, with its drives", len(waiting) == 1 and waiting[0]["vin"] == "WBA4B3C50GG000001" and waiting[0]["make"] == "BMW" and waiting[0]["drives"] == 2, str(waiting)[:400])
+        whose = {p["phone"]: p["driver"] for p in sync.get("canaryPhones") or []}
+        check("the sync says whose phones have been along, one that reads through a dongle too", len(whose) >= 2 and all(whose.values()) and "Pixel 5e6f" in whose, str(sync.get("canaryPhones"))[:300])
+        check("the sync says the server decides by VIN, and where each CANary is", (sync.get("server") or {}).get("canaryByVin") is True and any(c["device"] == "canary-smoke" and c["vehicleId"] == vehicle and len(c["stays"]) >= 3 for c in sync.get("canaries") or []), str(sync.get("canaries"))[:400])
+        garage = srv.get("/Home/Garage")[1].decode("utf-8", "replace")
+        check("so is the web's garage", "CANary is in a car that isn" in garage and "WBA4B3C50GG000001" in garage)
+        status, reply = srv.json("POST", "/api/app/vehicles", body=json.dumps({"year": 2016, "make": "BMW", "model": "435i", "newCar": waiting[0]["id"], "fuelType": "Gasoline"}).encode(), headers=dict(app, **{"Content-Type": "application/json"}))
+        bmw = (reply or {}).get("id") or 0
+        check("adding it takes one tap: no plate needed, and its drives join it", status == 201 and bmw > 0 and reply.get("drives") == 2, f"{status} {reply}")
+        cars = srv.json("GET", "/api/vehicles")[1]
+        bmw_car = next((c for c in cars if c["id"] == bmw), {})
+        check("it has the VIN, and the odometer CANary read there", bmw_car.get("vin") == "WBA4B3C50GG000001" and not bmw_car.get("licensePlate") and srv.get(f"/api/vehicle/odometerrecords/latest?vehicleId={bmw}")[1].decode().strip('"') == str(int(42000 * 0.621371)), f"{str(bmw_car)[:200]} {srv.get(f'/api/vehicle/odometerrecords/latest?vehicleId={bmw}')[1]}")
+        check("nothing is left waiting", (srv.json("GET", "/api/app/sync", headers=app)[1] or {}).get("newCars") == [] and not (data / "canary" / "new" / "1").exists())
+        moved = dict(checkin2, vin="WBA4B3C50GG000001", odometer_km=42100.0, odometer_time=now + 900, time=now + 900, name="Mover")
+        status, reply = srv.json("POST", f"/api/canary/checkin?vehicleId={vehicle}", body=json.dumps(moved).encode(), headers={"Content-Type": "application/json"})
+        check("moved to a car in the garage: it goes by the VIN and says so", status == 200 and reply.get("vehicle_id") == bmw and reply.get("how") == "vin" and (reply.get("moved_from") or {}).get("vehicle_id") == vehicle, f"{status} {reply}")
+        view = srv.json("GET", f"/api/app/canary/status?vehicleId={vehicle}", headers=app)[1]
+        check("the car it left knows where it went", (view.get("device") or {}).get("leftTo") == "2016 BMW 435i", str(view.get("device"))[:200])
+        report = srv.get(f"/Canary/Report?vehicleId={vehicle}")[1].decode("utf-8", "replace")
+        check("and its report says so", "is in the 2016 BMW 435i now" in report)
+        status, reply = srv.json("POST", "/api/canary/checkin", body=json.dumps(dict(moved, vin="", unsure=True, odometer_km=0)).encode(), headers={"Content-Type": "application/json"})
+        check("unplugged, and no VIN yet: still counted there, but not sure", status == 200 and reply.get("how") == "unsure" and reply.get("vehicle_id") == bmw, f"{status} {reply}")
+        srv.json("POST", "/api/canary/checkin", body=json.dumps(dict(checkin2, time=now + 1000)).encode(), headers={"Content-Type": "application/json"})
+        check("and back, with no car named at all", srv.json("GET", f"/api/app/canary/status?vehicleId={vehicle}", headers=app)[1]["device"].get("leftAt") is None)
+        both = "20261216T234406Z-smoke"
+        piece = raw[:1000]
+        q2 = f"device=canary-smoke&vin=3VV2B7AX5JM012345&offset=0&total={len(raw)}&crc={zlib.crc32(piece) & 0xFFFFFFFF:08x}"
+        srv.json("POST", f"/api/canary/trips/{both}/chunk?{q2}&phone=Pixel%201a2b", body=piece, headers=dict(app, **{"Content-Type": "application/octet-stream"}))
+        status, reply = srv.json("POST", f"/api/canary/trips/{both}/chunk?{q2}&phone=iPhone%203c4d", body=piece, headers=dict(app, **{"Content-Type": "application/octet-stream"}))
+        check("two phones with the same drive: the second is told who sends it and when to ask again", status == 409 and reply.get("code") == "busy" and reply.get("by") == "Pixel 1a2b" and 60 < reply.get("retry_s", 0) <= 90, f"{status} {reply}")
+        status, reply = srv.json("GET", f"/api/canary/trips/{both}/status?device=canary-smoke&vin=3VV2B7AX5JM012345&phone=Pixel%201a2b", headers=app)
+        check("the first one goes on", status == 200 and reply.get("received") == 1000 and reply.get("vehicle_id") == vehicle, f"{status} {reply}")
+        status, reply = srv.json("PUT", f"/api/app/vehicles/{other_car}/vin", body=json.dumps({"vin": "3VV2B7AX5JM012345"}).encode(), headers=dict(app, **{"Content-Type": "application/json"}))
+        check("one VIN, one vehicle", status == 409 and "Tiguan" in reply.get("error", ""), f"{status} {reply}")
+        status, reply = srv.json("PUT", f"/api/app/vehicles/{other_car}/vin", body=json.dumps({"vin": "1hgcm82633a0o4352"}).encode(), headers=dict(app, **{"Content-Type": "application/json"}))
+        check("a letter no VIN has is pointed out", status == 400 and "I, O or Q" in reply.get("error", ""), f"{status} {reply}")
+        status, reply = srv.json("PUT", f"/api/app/vehicles/{other_car}/vin", body=json.dumps({"vin": "1hgcm82633a004352"}).encode(), headers=dict(app, **{"Content-Type": "application/json"}))
+        check("any vehicle can have one", status == 200 and reply.get("vin") == "1HGCM82633A004352" and reply.get("checkDigit") is True, f"{status} {reply}")
+        rental = dict(moved, vin="KM8J3CA46JU000001")
+        srv.json("POST", "/api/canary/checkin", body=json.dumps(rental).encode(), headers={"Content-Type": "application/json"})
+        waiting = srv.json("GET", "/api/app/canary/cars", headers=app)[1]["newCars"]
+        status, reply = srv.json("POST", f"/api/app/canary/cars/{waiting[0]['id']}/dismiss", body=b"{}", headers=dict(app, **{"Content-Type": "application/json"}))
+        status2, reply2 = srv.json("POST", "/api/canary/checkin", body=json.dumps(rental).encode(), headers={"Content-Type": "application/json"})
+        check("not my car: nothing is kept of it from then on", status == 200 and status2 == 200 and reply2.get("ignored") is True and srv.json("GET", "/api/app/canary/cars", headers=app)[1]["newCars"] == [], f"{status} {reply} {reply2}")
+        srv.json("POST", "/api/canary/checkin", body=json.dumps(dict(checkin2, time=now + 1100)).encode(), headers={"Content-Type": "application/json"})
+        page = srv.get("/Admin")[1].decode("utf-8", "replace")
+        check("the admin page shows where each CANary is and was, and what someone said isn't theirs", "Where it has been" in page and "2016 BMW 435i" in page and "KM8J3CA46JU000001" in page)
+        srv.json("GET", f"/api/canary/trips/{carried}/status?device=canary-smoke&vin=WBA4B3C50GG000001", headers=app)
+        status, reply = srv.json("PUT", f"/api/app/vehicles/{vehicle}/drives/{trip2}/driver", body=json.dumps({"driver": "Sam"}).encode(), headers=dict(app, **{"Content-Type": "application/json"}))
+        csv = srv.get(f"/Canary/MileageLog?vehicleId={vehicle}&from=2000-01-01&format=csv")[1].decode()
+        check("the mileage log says who drove", status == 200 and csv.startswith("Date,Start,Minutes") and "Driver" in csv.splitlines()[0] and any(",business,Sam" in l for l in csv.splitlines()), csv[:300])
+
         status, report = srv.json("GET", f"/api/app/canary?vehicleId={vehicle}", headers=app)
         check("the CANary report comes as data, codes with their stored conditions", status == 200 and report.get("ok") and report["selfTests"] and any(c["code"] == "P0301" and c["frame"] for c in report["codes"]),
               str(report)[:300])

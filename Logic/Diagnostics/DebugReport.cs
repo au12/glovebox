@@ -142,6 +142,17 @@ namespace CarCareTracker.Diagnostics
             {
                 enabled = _canary.Enabled,
                 lastAnalysisError = _canary.LastAnalysisError == null ? null : DebugMode.Clean(_canary.LastAnalysisError),
+                /* which car each device is in, and how that was known */
+                homes = !_canary.Enabled ? null : _canary.Cars.Homes().Select(h => new
+                {
+                    device = h.Key,
+                    vehicle = h.Value.VehicleId,
+                    vin = DebugMode.Clean(h.Value.Vin),
+                    seenAt = h.Value.SeenAt,
+                    unsure = h.Value.Unsure,
+                    stays = h.Value.Stays.Take(10).Select(x => new { vehicle = x.VehicleId, vin = DebugMode.Clean(x.Vin), from = x.From, to = x.To, how = x.How })
+                }).ToList(),
+                newCars = !_canary.Enabled ? null : _canary.Cars.NewCars().Select(c => new { id = c.Id, vin = DebugMode.Clean(c.Vin), car = c.Name, device = c.Device, since = c.Since, seenAt = c.SeenAt, drives = _canary.TripsSnapshot(c.Id).Count }).ToList(),
                 devices = !_canary.Enabled ? null : _canary.Vehicles().Select(id =>
                 {
                     var d = _canary.GetDevice(id);
@@ -154,7 +165,8 @@ namespace CarCareTracker.Diagnostics
                         firmware = d?.Fw,
                         board = d?.Board,
                         vin = DebugMode.Clean(d?.Vin),
-                        homeVin = DebugMode.Clean(d?.HomeVin),
+                        leftAt = d?.LeftAt,
+                        unsure = d?.Unsure,
                         state = d?.State,
                         profile = d?.ProfileId,
                         profileHash = d?.ProfileHash,
@@ -181,6 +193,7 @@ namespace CarCareTracker.Diagnostics
                             analysis = t.V,
                             checks = t.Checks.Count,
                             worst = t.Worst.ToString(),
+                            vin = t.Vin.Length == 0 ? "none" : DebugMode.Clean(t.Vin),
                             end = t.EndReason
                         })
                     };
@@ -292,6 +305,11 @@ namespace CarCareTracker.Diagnostics
                 {
                     continue;
                 }
+                if (d.LeftAt > 0)
+                {
+                    found.Add(("info", $"{car}: CANary left this car at {Utc(d.LeftAt)}{(d.LeftTo.Length > 0 ? $" and is in the {d.LeftTo} now" : "")}. What it records there goes to that car."));
+                    continue;
+                }
                 var trips = _canary.TripsSnapshot(id);
                 long lastDrive = trips.Select(t => t.ReceivedAt).DefaultIfEmpty(0).Max();
                 if (DrivesNotArriving(d, lastDrive) is { } stuck)
@@ -310,14 +328,19 @@ namespace CarCareTracker.Diagnostics
                 {
                     found.Add(("bad", $"{car}: CANary checks in without a key while sign-in is on, so its own uploads are turned away. Set it up again from the app."));
                 }
-                if (d.OtherVinSince > 0)
+                if (d.Unsure)
                 {
-                    found.Add(("info", $"{car}: CANary has been in another car since {Utc(d.OtherVinSince)}. That car's odometer and drives are not recorded here."));
+                    found.Add(("warn", $"{car}: CANary was unplugged and hasn't read a VIN since, so it may be in another car. Turning the ignition on settles it, unless the car gives no VIN."));
                 }
                 if (d.SeenAt > 0 && now - d.SeenAt > 14 * 86400)
                 {
                     found.Add(("warn", $"{car}: Glovebox hasn't heard from CANary in {(now - d.SeenAt) / 86400} days."));
                 }
+            }
+            foreach (var c in _canary.Cars.NewCars())
+            {
+                int waiting = _canary.TripsSnapshot(c.Id).Count;
+                found.Add(("warn", $"CANary {c.Device} is in a car that isn't in the garage ({(c.Name.Length > 0 ? c.Name : c.Vin.Length > 0 ? "its maker isn't known" : "it gives no VIN")}). {waiting} drive{(waiting == 1 ? " is" : "s are")} kept for it until someone adds the car."));
             }
             if (_canary.LastAnalysisError is { } bad)
             {

@@ -37,13 +37,24 @@ interface LinkHost {
 }
 
 /** What a CANary said about itself when the phone said hello (0.8 and later). */
-data class Hello(val device: String, val name: String, val firmware: String, val boot: Int, val uptimeS: Long, val debug: Boolean)
+data class Hello(val device: String, val name: String, val firmware: String, val boot: Int, val uptimeS: Long, val debug: Boolean,
+    /** It lets one phone have it at a time (0.10) and this one is it; it wants to hear when the phone leaves on purpose. */
+    val onePhone: Boolean = false)
+
+/** The phone that has CANary, when this one doesn't: its name towards CANary, whether it is connected right now, and when to ask again. */
+data class Seat(val by: String, val here: Boolean, val waitS: Int) {
+    companion object {
+        fun of(o: JSONObject?): Seat? = o?.takeIf { it.has("yours") && !it.optBoolean("yours") }?.let { Seat(it.optString("phone"), it.optBoolean("here"), it.optInt("wait_s", 120).coerceIn(5, 600)) }
+    }
+}
 
 sealed interface SignIn {
     /** [hello] is null for a CANary from before 0.8: the old way of working. */
     data class Ok(val deviceId: String, val name: String, val hello: Hello?) : SignIn
     /** The device said no; its code is what helps. [reason] is in the device's words. */
     data class Refused(val reason: String) : SignIn
+    /** The device knows this phone, but another one has it for this drive. The thing to do is hang up. */
+    data class Taken(val deviceId: String, val name: String, val seat: Seat) : SignIn
     data object NoAnswer : SignIn
 }
 
@@ -117,9 +128,10 @@ class LinkSession(private val pipe: LinkPipe, private val scope: CoroutineScope,
     /**
      * Signs in with this phone's [key]; a device that doesn't know it yet gets the [code], if there is one, and
      * then is asked whether it takes a first phone without one. Then says hello, which is how the two find out
-     * what the other can do. [me] is what the device shows for this phone.
+     * what the other can do. [me] is what the device shows for this phone. [take]: its owner wants CANary on this
+     * phone although another one has it.
      */
-    suspend fun signIn(key: String, code: String?, me: JSONObject): SignIn {
+    suspend fun signIn(key: String, code: String?, me: JSONObject, take: Boolean = false): SignIn {
         var reply = pair("key", LinkCodec.signIn(key), FIRST_MS) ?: return SignIn.NoAnswer
         if (!reply.ok && code != null) reply = pair("code", LinkCodec.pairWithCode(code, key), QUIET_MS) ?: return SignIn.NoAnswer
         if (!reply.ok) {
@@ -127,16 +139,23 @@ class LinkSession(private val pipe: LinkPipe, private val scope: CoroutineScope,
             if (first.ok || code == null) reply = first
         }
         if (!reply.ok) return SignIn.Refused(reply.reason)
-        val r = api("POST", "/api/link/hello", null, me.toString())
+        val r = api("POST", "/api/link/hello", null, (if (take) JSONObject(me.toString()).put("take", true) else me).toString())
         val o = if (r.status == 200) runCatching { JSONObject(String(r.body, Charsets.UTF_8)) }.getOrNull() else null
         if (o != null && o.optInt("v") >= 2) {
-            hello = Hello(o.optString("device"), o.optString("name"), o.optString("fw"), o.optInt("boot"), o.optLong("uptime_s"), o.optBoolean("debug"))
+            Seat.of(o.optJSONObject("seat"))?.let { seat ->
+                Trace.log("link") { "signed in to ${reply.deviceId}, but ${seat.by} has it (${if (seat.here) "here" else "gone a moment ago"}); again in ${seat.waitS} s" }
+                return SignIn.Taken(reply.deviceId, reply.name, seat)
+            }
+            hello = Hello(o.optString("device"), o.optString("name"), o.optString("fw"), o.optInt("boot"), o.optLong("uptime_s"), o.optBoolean("debug"), o.has("seat"))
         } else if (r.status == 503 || r.status == 504) {
             return SignIn.NoAnswer
         }
         Trace.log("link") { "signed in to ${reply.deviceId} ${hello?.let { "CANary ${it.firmware}, protocol 2, up ${it.uptimeS} s, start ${it.boot}" } ?: "(before 0.8: uploads go through the phone)"}" }
         return SignIn.Ok(reply.deviceId, reply.name, hello)
     }
+
+    /** Says goodbye, so that the next phone need not wait whether this one comes back. Only when the phone leaves on purpose. */
+    suspend fun leave() { if (hello?.onePhone == true) api("POST", "/api/link/leave", quiet = 1_500) }
 
     private suspend fun pair(how: String, payload: ByteArray, quiet: Long): LinkCodec.PairReply? {
         val wait = CompletableDeferred<LinkCodec.PairReply>()

@@ -31,8 +31,9 @@ enum FactsNow {
     static func ask() async -> Asked {
         let s = AppSettings.shared, store = Carrier.shared.store
         let device = s.canary?.device ?? ""
-        let known = store.get(device)?.vehicleId ?? 0
-        let car = known > 0 ? known : s.vehicleId
+        // for a CANary in a car that isn't in the garage there is no car to ask about, only the server itself
+        let c = store.get(device), known = c?.vehicleId ?? 0
+        let car = known > 0 || c?.how.isEmpty == false ? known : s.vehicleId
         var a = Asked()
         a.freeMb = await Task.detached { Files.freeBytes() / (1024 * 1024) }.value
         if s.signedIn {
@@ -92,9 +93,9 @@ enum FactsNow {
         return f
     }
 
-    /// Everything there is to know without asking anyone, with the last answers put in.
-    static func now(_ asked: Asked = Asked()) -> Facts {
-        let s = AppSettings.shared, link = CanaryLink.shared, carrier = Carrier.shared
+    /// Everything there is to know without asking anyone, with the last answers put in. `names`: people's too; never for a report.
+    static func now(_ asked: Asked = Asked(), names: Bool = true) -> Facts {
+        let s = AppSettings.shared, link = CanaryLink.shared, carrier = Carrier.shared, garage = AppModel.shared.garage
         let now = Date().timeIntervalSince1970
         let c = carrier.carried(s.canary?.device)
         let ready = link.state.isReady, collects = link.state.collects
@@ -131,8 +132,14 @@ enum FactsNow {
         f.serverVersion = asked.serverVersion
         f.canaryOn = asked.canaryOn
         f.canEnable = asked.canEnable
+        f.byVin = garage.canaryByVin
+        f.carHow = c?.how ?? ""
+        f.newCar = c.flatMap { $0.newCar != 0 ? $0.newCarName : nil }
+        f.unsure = c?.unsure ?? false
+        f.heard = c.map { $0.checkinAt == 0 || $0.checkinDelivered } ?? true
+        f.elsewhere = link.state.elsewhere.map { (names ? garage : GarageData()).phoneWithCanary($0.by) } ?? ""
         if let c, c.vehicleId > 0 {
-            f.carName = AppModel.shared.garage.vehicle(c.vehicleId)?.name ?? (c.vehicleName.isEmpty ? "car \(c.vehicleId)" : c.vehicleName)
+            f.carName = garage.vehicle(c.vehicleId)?.name ?? (c.vehicleName.isEmpty ? "car \(c.vehicleId)" : c.vehicleName)
         } else if ready && !collects || f.dongle != nil {
             f.carName = AppModel.shared.garage.vehicle(s.vehicleId)?.name ?? ""
         }

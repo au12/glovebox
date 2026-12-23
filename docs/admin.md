@@ -82,6 +82,11 @@ its name and firmware, when Glovebox last heard from it, the drives on file and 
 the space they take, its pairing code for a phone, its VIN, and its key (whose it is, where it was
 made, whether the device uses it yet), with **Open the report** and **Remove its key**.
 
+**Where it has been** lists the cars a device was in, and **It's in another car** puts it in one by hand. Below are the **cars that
+aren't in the garage**: those CANary found, to add or not, and those someone said aren't yours, with **It is, after all**
+([Which car a CANary is in](canary.md#which-car-a-canary-is-in)). **Who drove** gives each phone that comes along a name for the
+mileage log.
+
 With CANary 0.8 a phone brings the drives with its own sign-in, and "Last heard from" says through which
 one. A device needs a key of its own only for sending them itself, over its own Wi-Fi: it gets one when a
 Wi-Fi network is added from the app, or from the car's CANary settings on the web. Setting it up again makes a new key and keeps the old one until the device checks in with

@@ -58,6 +58,22 @@ struct GloveboxClient {
     /// Which of this account's cars a VIN belongs to (Glovebox 0.8+).
     func canaryVehicle(vin: String) async throws -> Data { try await request("GET", "/api/app/canary/vehicle?vin=\(enc(vin))") }
 
+    // MARK: VINs, and which car a CANary is in (Glovebox 0.14)
+
+    /// What a VIN says about a car: year, make, model, fuel, a line of details, and a car in the garage that has it.
+    func vin(_ vin: String) async throws -> [String: Any] { Json.object(try await request("GET", "/api/app/vin/\(enc(vin))")) ?? [:] }
+    func setVin(_ vehicleId: Int, _ vin: String) async throws { _ = try await request("PUT", "/api/app/vehicles/\(vehicleId)/vin", body: try json(["vin": vin])) }
+    /// Adds a vehicle; "newCar" names a car CANary found, whose drives then join it. Returns its number.
+    func addVehicle(_ car: [String: Any]) async throws -> Int { Json.int((Json.object(try await request("POST", "/api/app/vehicles", body: try json(car))) ?? [:])["id"]) }
+    /// "It's one of my cars": the new car's drives join `vehicleId`, which gets the VIN.
+    func claimCar(_ newCar: Int, vehicleId: Int) async throws { _ = try await request("POST", "/api/app/canary/cars/\(newCar)/claim", body: try json(["vehicleId": vehicleId])) }
+    /// "Not my car": what was kept of it goes, and nothing more is kept.
+    func dismissCar(_ newCar: Int) async throws { _ = try await request("POST", "/api/app/canary/cars/\(newCar)/dismiss", body: Data("{}".utf8)) }
+    /// This CANary is in that car, whatever Glovebox thinks.
+    func canaryPut(_ device: String, vehicleId: Int) async throws { _ = try await request("POST", "/api/app/canary/devices/\(enc(device))/car", body: try json(["vehicleId": vehicleId])) }
+    /// The name the drives with a phone get in the mileage log. Returns the one that counts now.
+    func namePhone(_ phone: String, driver: String) async throws -> String { Json.str((Json.object(try await request("POST", "/api/app/canary/phones", body: try json(["phone": phone, "driver": driver]))) ?? [:])["driver"]) }
+
     func meta() async throws -> Data { try await request("GET", "/api/app/meta") }
     func records(vehicleId: Int, kind: String) async throws -> Data { try await request("GET", "/api/app/vehicles/\(vehicleId)/records/\(enc(kind))") }
 

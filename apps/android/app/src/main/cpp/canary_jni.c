@@ -226,6 +226,23 @@ JNIEXPORT jdoubleArray JNICALL Java_com_au12_glovebox_canary_CanaryNative_now(JN
     return a;
 }
 
+JNIEXPORT void JNICALL Java_com_au12_glovebox_canary_CanaryNative_phoneName(JNIEnv *env, jclass cls, jlong hh, jstring jname)
+{
+    (void)cls;
+    const char *name = CHARS(jname);
+    pe_phone_name(HOST(hh)->engine, name);
+    DONE(jname, name);
+}
+
+/* The VIN, "?" while it may be another car than before, "" when the car says none. */
+JNIEXPORT jbyteArray JNICALL Java_com_au12_glovebox_canary_CanaryNative_vin(JNIEnv *env, jclass cls, jlong hh)
+{
+    (void)cls;
+    char vin[24];
+    bool sure = pe_vin(HOST(hh)->engine, vin, sizeof(vin));
+    return text_of(env, sure ? vin : "?");
+}
+
 JNIEXPORT void JNICALL Java_com_au12_glovebox_canary_CanaryNative_syncStep(JNIEnv *env, jclass cls, jlong hh)
 {
     (void)env; (void)cls;

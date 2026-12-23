@@ -12,11 +12,13 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.au12.glovebox.data.EventLog
+import com.au12.glovebox.data.Garage
 import com.au12.glovebox.data.LiveStatus
 import com.au12.glovebox.data.TripPhase
 import com.au12.glovebox.data.Settings
 import com.au12.glovebox.data.TripStore
 import com.au12.glovebox.data.UploadOutcome
+import com.au12.glovebox.data.UploadUnit
 import com.au12.glovebox.service.TripNotifier
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -44,8 +46,13 @@ class UploadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
             report(km, UploadOutcome.NOT_CONFIGURED)
             return@withContext Result.success()
         }
-        val value = settings.toUploadValue(km)
-        if (state.lastUploadedValue >= 0 && value < state.lastUploadedValue + settings.minDelta) {
+        // read in another car than the one the dongle is in now: it goes to that one, in its unit
+        val car = state.pendingCar.takeIf { it > 0 } ?: settings.vehicleId
+        val own = car == settings.vehicleId
+        val value = if (own) settings.toUploadValue(km)
+            else settings.copy(uploadUnit = if (Garage.get(applicationContext).current.vehicle(car)?.odometerUnit == "km") UploadUnit.KILOMETERS else UploadUnit.MILES, offset = 0).toUploadValue(km)
+        fun sent(what: Long) = if (own) store.markUploaded(km, what) else store.clearPendingIfAtMost(km)
+        if (own && state.lastUploadedValue >= 0 && value < state.lastUploadedValue + settings.minDelta) {
             store.clearPendingIfAtMost(km)
             report(km, UploadOutcome.BELOW_MIN)
             return@withContext Result.success()
@@ -54,16 +61,16 @@ class UploadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         try {
             // Never create a record lower than what LubeLogger already knows (e.g. you logged a
             // fill-up by hand with a higher reading).
-            val latest = runCatching { client.latestOdometer(settings.vehicleId) }.getOrNull()
+            val latest = runCatching { client.latestOdometer(car) }.getOrNull()
             if (latest != null && latest >= value) {
                 EventLog.log("Not sent: Glovebox already has $latest ≥ $value")
-                store.markUploaded(km, latest)
+                sent(latest)
                 report(km, UploadOutcome.ALREADY_THERE)
                 return@withContext Result.success()
             }
-            val msg = client.addOdometer(settings.vehicleId, value)
-            EventLog.log("Sent odometer $value ${settings.uploadUnit.label} to Glovebox ($msg)")
-            store.markUploaded(km, value)
+            val msg = client.addOdometer(car, value)
+            EventLog.log("Sent odometer $value to Glovebox${if (own) "" else " for the car the dongle was in before"} ($msg)")
+            sent(value)
             report(km, UploadOutcome.UPLOADED)
             Result.success()
         } catch (e: LubeLoggerClient.HttpError) {

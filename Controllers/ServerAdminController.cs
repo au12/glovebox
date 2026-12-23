@@ -40,13 +40,14 @@ namespace CarCareTracker.Controllers
         private readonly IMailHelper _mail;
         private readonly CanaryStore _canary;
         private readonly CanaryKeys _canaryKeys;
+        private readonly CanaryRouter _canaryRouter;
         private readonly KeyActivity _activity;
         private readonly ILogger<ServerAdminController> _logger;
         private readonly IConfiguration _configuration;
 
         public ServerAdminController(ILoginLogic loginLogic, IUserLogic userLogic, IUserRecordDataAccess users, ITokenRecordDataAccess tokens,
             IApiKeyRecordDataAccess keys, IUserAccessDataAccess access, IVehicleDataAccess vehicles, IConfigHelper config, IMailHelper mail,
-            CanaryStore canary, CanaryKeys canaryKeys, KeyActivity activity, ILogger<ServerAdminController> logger, IConfiguration configuration)
+            CanaryStore canary, CanaryKeys canaryKeys, CanaryRouter canaryRouter, KeyActivity activity, ILogger<ServerAdminController> logger, IConfiguration configuration)
         {
             _configuration = configuration;
             _loginLogic = loginLogic;
@@ -60,6 +61,7 @@ namespace CarCareTracker.Controllers
             _mail = mail;
             _canary = canary;
             _canaryKeys = canaryKeys;
+            _canaryRouter = canaryRouter;
             _activity = activity;
             _logger = logger;
         }
@@ -203,13 +205,15 @@ namespace CarCareTracker.Controllers
             long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             if (_canary.Enabled)
             {
+                var names = vehicles.ToDictionary(v => v.Id, CanaryRouter.NameOf);
                 foreach (var v in vehicles)
                 {
                     var device = _canary.GetDevice(v.Id);
-                    if (device == null)
+                    if (device == null || device.LeftAt > 0)
                     {
-                        continue;
+                        continue; /* one that left is shown in the car it is in now */
                     }
+                    var home = _canary.Cars.DeviceIn(v.Id);
                     var state = _canaryKeys.State(v.Id);
                     var current = _canaryKeys.Current(v.Id);
                     var row = new AdminDevice
@@ -221,7 +225,9 @@ namespace CarCareTracker.Controllers
                         DongleId = device.DongleId,
                         DongleMs = device.DongleMs,
                         Firmware = device.Fw,
-                        Vin = device.HomeVin.Length == 17 ? device.HomeVin : device.Vin,
+                        Stays = home is { } h ? new CanaryStaysViewModel { Device = h.Key, Home = h.Value, Names = names } : null,
+                        Unsure = device.Unsure,
+                        Vin = Vin.Of(v) is { Length: > 0 } own ? own : device.Vin,
                         SeenAt = device.SeenAt,
                         FirstSeenAt = device.FirstSeenAt,
                         Checkins = device.Checkins,
@@ -253,6 +259,16 @@ namespace CarCareTracker.Controllers
                     }
                     m.Devices.Add(row);
                 }
+                m.NewCars = _canaryRouter.NewCars(CanaryCaller.From(User)).Select(c => new AdminNewCar
+                {
+                    Name = c.Name, Vin = c.Vin, Drives = _canary.TripsSnapshot(c.Id).Count, SeenAt = c.SeenAt, DeviceName = _canary.GetDevice(c.Id)?.Name ?? string.Empty
+                }).ToList();
+                m.NotMine = _canary.Cars.NotMine().OrderByDescending(x => x.Value.At)
+                    .Select(x => new AdminNotMine { Key = x.Key, Car = x.Value.Car, By = x.Value.By, At = x.Value.At }).ToList();
+                m.Carriers = _canary.Cars.Phones().OrderByDescending(x => x.Value.SeenAt).Select(x => new AdminCarrier
+                {
+                    Phone = x.Key, Shown = x.Value.Phone.Length > 0 ? x.Value.Phone : x.Key, User = x.Value.User, Driver = _canary.Cars.DriverOf(x.Key), SeenAt = x.Value.SeenAt
+                }).ToList();
             }
 
             /* the address phones and CANary get */
@@ -264,6 +280,11 @@ namespace CarCareTracker.Controllers
             m.ServerAddressProblem = AddressProblem(m.ServerAddress);
 
             /* what needs doing, most important first */
+            foreach (var c in m.NewCars)
+            {
+                m.Notices.Add(new AdminNotice { Level = "info", Section = "canary", Action = "Open CANary",
+                    Text = $"CANary is in a car that isn't in the garage{(c.Name.Length > 0 ? $": {c.Name}" : "")}. Add it from the garage page." });
+            }
             if (!m.AuthEnabled)
             {
                 m.Notices.Add(new AdminNotice { Level = "warn", Section = "signin", Action = "Turn on sign-in",

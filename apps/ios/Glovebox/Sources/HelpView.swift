@@ -176,6 +176,7 @@ struct CheckView: View {
     @EnvironmentObject private var carrier: Carrier
     @State private var asked = FactsNow.Asked()
     @State private var choosing = false
+    @State private var adding = false
     @State private var setUp = false
     @State private var account = false
     @State private var automate = false
@@ -206,9 +207,11 @@ struct CheckView: View {
             ForEach(model.garage.vehicles) { v in
                 Button(v.name) {
                     if settings.canary == nil { settings.vehicleId = v.id; phone.refresh() }
-                    if let d = settings.canary?.device, !d.isEmpty { carrier.choose(d, vehicleId: v.id, name: v.name) } }
+                    if let d = settings.canary?.device, !d.isEmpty { Task { await carrier.choose(d, vehicleId: v.id, name: v.name) } }
+                }
             }
         }
+        .sheet(isPresented: $adding) { AddCarView(newCar: model.garage.newCars.first?.id ?? 0) { _ in } }
     }
 
     private func again() {
@@ -219,7 +222,7 @@ struct CheckView: View {
         Task { asked = await FactsNow.ask() }
     }
 
-    private var fixer: Fixer { Fixer(setUp: { setUp = true }, chooseCar: { choosing = true }, signIn: { account = true }, automate: { automate = true }) }
+    private var fixer: Fixer { Fixer(setUp: { setUp = true }, chooseCar: { choosing = true }, addCar: { adding = true }, signIn: { account = true }, automate: { automate = true }) }
 
     @ViewBuilder private func headline(_ problem: Check?, _ allWell: String) -> some View {
         if let problem {

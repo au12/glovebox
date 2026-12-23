@@ -106,6 +106,39 @@ final class GarageTests: XCTestCase {
         XCTAssertEqual(older.vehicles[0].canaryDevice?.recordsOdometer, true)
     }
 
+    func testReadsWhatA014ServerKnowsAboutTheCars() throws {
+        let text = String(decoding: sample, as: UTF8.self)
+            .replacingOccurrences(of: #""canary":true},"#, with: #""canary":true,"canaryByVin":true},"#)
+            .replacingOccurrences(of: #"{"id":1,"#, with: #"{"id":1,"vin":"WBA4B3C57GG000001","#)
+            .replacingOccurrences(of: #""vehicles":["#, with: #"""
+            "newCars":[{"id":3,"vin":"1FTFW1E51NFA00001","name":"2022 Ford F-150","year":2022,"make":"Ford","model":"F-150","fuelType":"Gasoline","details":"3.5L V6","device":"canary-1a7b","deviceName":"CANary","since":1766246400,"seenAt":1766250000,"drives":2,"near":{"id":2,"name":"2018 Volkswagen Tiguan"}},{"id":0}],
+            "canaries":[{"device":"canary-1a7b","linkCode":"271828","name":"CANary","firmware":"0.10.0","vehicleId":0,"newCar":3,"vin":"1FTFW1E51NFA00001","seenAt":1766250000,"unsure":false,
+              "stays":[{"vehicleId":0,"car":"2022 Ford F-150","vin":"1FTFW1E51NFA00001","from":1766246400,"to":0,"how":"new","by":""},{"vehicleId":1,"car":"2016 BMW 435i","from":1760000000,"to":1766246400,"how":"person","by":"adam"}]},{"device":""}],
+            "canaryPhones":[{"phone":"iPhone 3c4","driver":"Sarah"},{"phone":"","driver":"x"}],"vehicles":[
+            """#)
+        let g = try GarageParser.parse(Data(text.utf8))
+        XCTAssertTrue(g.canaryByVin)
+        XCTAssertEqual("WBA4B3C57GG000001", g.vehicle(1)?.vin)
+        XCTAssertEqual(1, g.byVin("wba4b3c57gg000001")?.id)
+        XCTAssertNil(g.byVin(""))
+        XCTAssertEqual(1, g.newCars.count)
+        XCTAssertEqual(["3", "2022 Ford F-150", "2", "2"], g.newCars.first.map { ["\($0.id)", $0.title, "\($0.drives)", "\($0.nearId)"] })
+        XCTAssertEqual(1, g.canaries.count)
+        XCTAssertEqual(["not in the garage", "put there by adam"], g.canary("canary-1a7b")?.stays.map(\.said))
+        XCTAssertEqual(["iPhone 3c4": "Sarah"], g.canaryPhones)
+        // the code to pair with: by its id, or by the name it has over Bluetooth
+        XCTAssertEqual("271828", g.codeFor(device: "canary-1a7b", name: "", mine: 1))
+        XCTAssertEqual("271828", g.codeFor(device: "", name: "CANary-1A7B", mine: 1))
+        XCTAssertEqual("482913", g.codeFor(device: "", name: "CANary-1a2b", mine: 0))
+        XCTAssertNil(g.codeFor(device: "", name: "CANary-9999", mine: 1), "one Glovebox doesn't know gets no other one's code")
+        XCTAssertEqual("482913", g.codeFor(device: "", name: "CANary", mine: 1), "a name that says nothing")
+        XCTAssertNil(g.codeFor(device: "", name: "CANary", mine: 0))
+        let older = try GarageParser.parse(sample)
+        XCTAssertFalse(older.canaryByVin)
+        XCTAssertTrue(older.newCars.isEmpty && older.canaries.isEmpty)
+        XCTAssertEqual("", older.vehicle(1)?.vin)
+    }
+
     func testReadsTheLinkCode() {
         XCTAssertEqual(Links.parse("glovebox://link?server=https%3A%2F%2Fcars.example.com%2F&token=0123456789abcdef0123456789abcdef"),
                        Links.Link(server: "https://cars.example.com", token: "0123456789abcdef0123456789abcdef"))

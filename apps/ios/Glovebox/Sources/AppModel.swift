@@ -29,6 +29,37 @@ final class AppModel: ObservableObject {
 
     var settings: AppSettings { .shared }
 
+    // MARK: what was just saved, shown without waiting for the next sync
+
+    private func amend(_ change: (inout [String: Any]) -> Void) {
+        guard let d = try? Data(contentsOf: Files.garage), var root = Json.object(d) else { return }
+        change(&root)
+        root["version"] = "" // the next sync brings the server's own
+        guard let out = try? JSONSerialization.data(withJSONObject: root), let g = try? GarageParser.parse(out) else { return }
+        try? out.write(to: Files.garage, options: .atomic)
+        garage = g
+    }
+
+    func setVin(_ vehicleId: Int, _ vin: String) {
+        amend { root in
+            root["vehicles"] = GarageParser.list(root["vehicles"]).map { v in
+                var v = v
+                if GarageParser.int(v["id"]) == vehicleId { v["vin"] = vin }
+                return v
+            }
+        }
+    }
+
+    func setDriver(_ phone: String, _ driver: String) {
+        amend { root in
+            root["canaryPhones"] = GarageParser.list(root["canaryPhones"]).map { p in
+                var p = p
+                if GarageParser.str(p["phone"]) == phone { p["driver"] = driver }
+                return p
+            }
+        }
+    }
+
     // MARK: outbox
 
     func queue(_ kind: String, vehicleId: Int, body: [String: Any], attachments: [OutboxItem.Attachment] = [], reminderId: Int = 0, alsoDone: [Int] = []) {
@@ -172,6 +203,7 @@ final class AppModel: ObservableObject {
                 try data.write(to: Files.garage, options: .atomic)
                 garage = g
                 recordsChanged += 1
+                await Carrier.shared.settleAll() // a car added on the web, or a CANary put in another one there
             } else {
                 try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: Files.garage.path)
                 if sent > 0 { recordsChanged += 1 }

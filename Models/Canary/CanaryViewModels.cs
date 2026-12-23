@@ -28,6 +28,17 @@ namespace CarCareTracker.Models
         /// <summary>The key the device uses (or was last given), for people who can edit the vehicle.</summary>
         public CarCareTracker.Logic.CanaryIssuedKey? CurrentKey { get; set; }
         public CarCareTracker.Logic.CanaryKeyState? KeyState { get; set; }
+        /// <summary>The CANary that is in this car now and the cars it has been in; null for an OBD dongle, which has no home.</summary>
+        public CanaryStaysViewModel? Stays { get; set; }
+    }
+
+    /// <summary>One CANary and where it has been.</summary>
+    public class CanaryStaysViewModel
+    {
+        public string Device { get; set; } = string.Empty;
+        public CanaryDeviceHome Home { get; set; } = new();
+        /// <summary>What the vehicles are called now.</summary>
+        public Dictionary<int, string> Names { get; set; } = new();
     }
 
     /// <summary>One drive opened from the raw-data section.</summary>
@@ -40,6 +51,8 @@ namespace CarCareTracker.Models
         public double? OdoEnd { get; set; }
         public double Distance { get; set; }
         public string Purpose { get; set; } = string.Empty;
+        /// <summary>Who drove or rode along: said for this drive, or from the phone that had CANary for it.</summary>
+        public string Driver { get; set; } = string.Empty;
     }
 
     public class CanaryMileageViewModel
@@ -50,6 +63,10 @@ namespace CarCareTracker.Models
         public DateTime To { get; set; }
         public string Unit { get; set; } = "mi";
         public List<CanaryMileageRow> Rows { get; set; } = new();
+        /// <summary>The names in use, offered when someone changes one.</summary>
+        public List<string> Drivers { get; set; } = new();
+        /// <summary>The phones that had CANary for one of these drives: their name towards CANary, what Glovebox lists them as, and the driver's name.</summary>
+        public List<(string Phone, string Shown, string Driver)> Phones { get; set; } = new();
     }
 
     public class CanaryHandoffViewModel
@@ -74,6 +91,7 @@ namespace CarCareTracker.Models
         public bool CanEdit { get; set; }
         /// <summary>A service reset on the dash that this drive shows (the counter since the service back to near 0).</summary>
         public List<CanaryServiceReset> ServiceResets { get; set; } = new();
+        public string Driver { get; set; } = string.Empty;
         public bool TimeKnown => Trip.Start > 0;
     }
 }

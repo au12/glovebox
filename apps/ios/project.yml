@@ -54,7 +54,7 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
-        NSCameraUsageDescription: Scan the code from Glovebox's "Link a phone" to sign in, and photograph receipts for your records.
+        NSCameraUsageDescription: Scan the code from Glovebox's "Link a phone" to sign in, read a car's VIN off its sticker, and photograph receipts for your records.
         NSBluetoothAlwaysUsageDescription: Glovebox connects to the CANary device or OBD dongle in your car over Bluetooth, to show its readings and bring its drives to your Glovebox server.
         NSLocalNetworkUsageDescription: Glovebox connects to your Glovebox server on your home network.
         # bluetooth-central: the link to CANary, or to an OBD dongle, picks up when you get in the car, even with the app closed.
@@ -97,6 +97,8 @@ targets:
       - path: Glovebox/Sources/Courier.swift
       - path: Glovebox/Sources/Deliverer.swift
       - path: Glovebox/Sources/VinGuess.swift
+      - path: Glovebox/Sources/Vin.swift
+      - path: Glovebox/Sources/CarNow.swift
       - path: Glovebox/Sources/Checkup.swift
       - path: Glovebox/Sources/DeviceTrace.swift
       - path: Glovebox/Sources/ZipFile.swift

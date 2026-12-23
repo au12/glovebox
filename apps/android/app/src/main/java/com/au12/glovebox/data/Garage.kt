@@ -1,6 +1,7 @@
 package com.au12.glovebox.data
 
 import android.content.Context
+import com.au12.glovebox.canary.LinkCodec
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,10 +21,51 @@ data class GarageData(
     val currency: String = "",
     val account: GAccount = GAccount(),
     val vehicles: List<GVehicle> = emptyList(),
+    /** The server works out which car something from CANary is for by the VIN it read (0.14). */
+    val canaryByVin: Boolean = false,
+    /** Cars CANary found that aren't in the garage yet: the app offers to add them (0.14). */
+    val newCars: List<GNewCar> = emptyList(),
+    /** Every CANary this account may manage, with the car it is in and those it was in (0.14). */
+    val canaries: List<GCanaryHome> = emptyList(),
+    /** Whose the phones are that CANary talks to: a phone's name towards CANary, and its driver's (0.14). */
+    val canaryPhones: Map<String, String> = emptyMap(),
     /** The shared list of service names description fields suggest (Settings > Records > Service types; 0.9). */
     val serviceNames: List<String> = emptyList(),
 ) {
     fun vehicle(id: Int): GVehicle? = vehicles.firstOrNull { it.id == id }
+
+    /** The car with this VIN. */
+    fun byVin(vin: String): GVehicle? = if (vin.length != 17) null else vehicles.firstOrNull { it.vin.equals(vin, true) }
+
+    /**
+     * Whose odometer the dongle on this phone reads: the car with the VIN its car said, else [mine], the one it belongs
+     * to. -1 when that can't be right: the VIN isn't that car's and nobody's here, or ("?") its car says none although
+     * the one before did.
+     */
+    fun carOf(vin: String, mine: Int): Int = when {
+        vin == "?" -> -1
+        vin.length != 17 -> mine
+        else -> byVin(vin)?.id ?: if (vehicle(mine)?.vin?.length == 17) -1 else mine
+    }
+
+    /** Where a CANary is, as Glovebox knows it: over Wi-Fi or through another phone it may have heard from it since. */
+    fun canary(device: String): GCanaryHome? = if (device.isBlank()) null else canaries.firstOrNull { it.device == device }
+
+    /**
+     * The pairing code Glovebox has for a CANary: by its own id once that is known, else by what it calls itself over
+     * Bluetooth ("CANary-0a7b", the end of its id). One that Glovebox doesn't know gets none, since another one's code
+     * is only a wrong one. A name that says nothing leaves this phone's car's, or the only one there is.
+     */
+    fun codeFor(device: String, name: String, mine: Int): String? {
+        val known = (canaries.map { it.device to it.linkCode } + vehicles.mapNotNull { v -> v.canaryDevice?.takeIf { !it.onPhone }?.let { it.id to it.linkCode } }).filter { it.first.isNotBlank() && it.second != null }.distinctBy { it.first }
+        if (device.isNotBlank()) return known.firstOrNull { it.first == device }?.second
+        val end = Regex("^CANary-([0-9A-Za-z]{4})$", RegexOption.IGNORE_CASE).find(name.trim())?.groupValues?.get(1)
+        if (end != null) return known.filter { it.first.endsWith(end, true) }.map { it.second }.singleOrNull()
+        return vehicle(mine)?.canaryDevice?.linkCode ?: known.map { it.second }.singleOrNull()
+    }
+
+    /** Whoever has CANary, for a sentence: "Sarah" when Glovebox knows whose phone it is, else "Another phone (iPhone)". */
+    fun phoneWithCanary(phone: String): String = canaryPhones[phone]?.ifBlank { null } ?: LinkCodec.shownPhone(phone).let { if (it == "another phone") "Another phone" else "Another phone ($it)" }
 
     /** A server older than Glovebox 0.7 doesn't say who is signed in; its cars have no figures, photos or history. */
     val full: Boolean get() = account.known
@@ -89,6 +131,8 @@ data class GVehicle(
     val stats: GStats = GStats(),
     /** What was logged on this car lately, most recent first: what its description fields suggest first (0.9). */
     val recentDescriptions: List<String> = emptyList(),
+    /** Empty when it isn't known (or the server is older than 0.14). */
+    val vin: String = "",
 ) {
     /** What's due as the web overview lists it: a service goal's lines folded into their job's row (Goals.nest). */
     val rows: List<GDue> get() = Goals.nest(due)
@@ -181,6 +225,35 @@ data class GCanaryDevice(
     val onPhone: Boolean get() = id.startsWith("phone-") || id.startsWith("iphone-")
 }
 
+/** A car CANary is in, or was in, that isn't in the garage yet. [near]: a car of yours whose VIN is a character or two off. */
+data class GNewCar(
+    val id: Int, val vin: String, val name: String, val year: Int, val make: String, val model: String, val fuelType: String, val details: String,
+    val device: String, val deviceName: String, val drives: Int, val seenAt: Long, val nearId: Int = 0, val nearName: String = "",
+) {
+    val title: String get() = name.ifBlank { if (vin.isBlank()) "A car that gives no VIN" else "A car whose maker isn't known" }
+}
+
+/** A CANary and the cars it has been in, newest first. */
+data class GCanaryHome(
+    val device: String, val name: String, val firmware: String, val vehicleId: Int, val newCar: Int, val vin: String, val seenAt: Long, val unsure: Boolean, val stays: List<GStay>,
+    /** Its Bluetooth pairing code. */
+    val linkCode: String? = null,
+)
+
+/** [to] 0: it is there now. [how]: "vin", "person", "setup", "guess", "only", "new"… */
+data class GStay(val vehicleId: Int, val car: String, val from: Long, val to: Long, val how: String, val by: String) {
+    /** How that was known, for people. */
+    val said: String get() = when (how) {
+        "vin" -> "by its VIN"
+        "person" -> if (by.isBlank()) "put there by hand" else "put there by $by"
+        "setup" -> "set up for it"
+        "guess" -> "the only car it could be"
+        "only" -> "the only car there was"
+        "new" -> if (vehicleId > 0) "found there by its VIN" else "not in the garage"
+        else -> if (by.isBlank()) "" else "put there by $by"
+    }
+}
+
 data class GNote(val id: Int, val title: String, val text: String, val pinned: Boolean, val files: List<GFile>, val tags: List<String> = emptyList())
 
 data class GDocument(val kind: String, val recordId: Int, val date: String, val odometer: Int, val description: String, val files: List<GFile>)
@@ -222,6 +295,18 @@ object GarageParser {
                 admin = account.bool("admin"),
             ),
             vehicles = (0 until vehicles.length()).mapNotNull { vehicles.optJSONObject(it) }.map(::vehicle).distinctBy { it.id },
+            canaryByVin = server.bool("canaryByVin"),
+            newCars = root.objects("newCars").map { c ->
+                val near = c.obj("near")
+                GNewCar(c.int("id"), c.str("vin"), c.str("name"), c.int("year"), c.str("make"), c.str("model"), c.str("fuelType"), c.str("details"), c.str("device"), c.str("deviceName"),
+                    c.int("drives").coerceAtLeast(0), c.optLong("seenAt", 0).coerceAtLeast(0), near.int("id"), near.str("name"))
+            }.filter { it.id > 0 }.distinctBy { it.id },
+            canaries = root.objects("canaries").map { c ->
+                GCanaryHome(c.str("device"), c.str("name"), c.str("firmware"), c.int("vehicleId"), c.int("newCar"), c.str("vin"), c.optLong("seenAt", 0).coerceAtLeast(0), c.bool("unsure"),
+                    c.objects("stays").map { s -> GStay(s.int("vehicleId"), s.str("car"), s.optLong("from", 0), s.optLong("to", 0), s.str("how"), s.str("by")) },
+                    c.str("linkCode").takeIf { it.length == 6 && it.all(Char::isDigit) })
+            }.filter { it.device.isNotBlank() }.distinctBy { it.device },
+            canaryPhones = root.objects("canaryPhones").associate { it.str("phone") to it.str("driver") }.filterKeys { it.isNotBlank() },
             serviceNames = root.strings("serviceNames").map { it.trim() }.filter { it.isNotEmpty() && it.length <= 120 }.distinctBy { it.lowercase() },
         )
     }
@@ -235,6 +320,7 @@ object GarageParser {
             make = o.str("make"),
             model = o.str("model"),
             plate = o.str("plate"),
+            vin = o.str("vin"),
             image = o.str("image").takeIf { it.startsWith("/") && !it.startsWith("//") },
             odometer = o.int("odometer").coerceAtLeast(0),
             odometerUnit = o.str("odometerUnit").ifBlank { "mi" },
@@ -338,6 +424,26 @@ class Garage private constructor(context: Context) {
         _flow.value = parsed
         lastSync.value = System.currentTimeMillis()
         lastError.value = null
+    }
+
+    /** Shows a VIN that was just saved without waiting for the next sync. */
+    fun setVin(vehicleId: Int, vin: String) = runCatching {
+        val root = JSONObject(file.readText())
+        root.objects("vehicles").firstOrNull { it.int("id") == vehicleId }?.put("vin", vin)
+        root.put("version", "") // the next sync brings the server's own
+        val at = lastSync.value
+        store(root.toString())
+        lastSync.value = at
+    }
+
+    /** The same for the name of whoever drives with a phone. */
+    fun setDriver(phone: String, driver: String) = runCatching {
+        val root = JSONObject(file.readText())
+        root.objects("canaryPhones").firstOrNull { it.str("phone") == phone }?.put("driver", driver)
+        root.put("version", "")
+        val at = lastSync.value
+        store(root.toString())
+        lastSync.value = at
     }
 
     fun touched() {

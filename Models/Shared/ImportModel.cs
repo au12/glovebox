@@ -281,6 +281,8 @@ namespace CarCareTracker.Models
         public string Make { get; set; } = string.Empty;
         public string Model { get; set; } = string.Empty;
         public string LicensePlate { get; set; } = string.Empty;
+        /// <summary>Glovebox: with a VIN, the license plate may stay empty.</summary>
+        public string Vin { get; set; } = string.Empty;
         public string Identifier { get; set; } = "LicensePlate";
         public string FuelType { get; set; } = "Gasoline";
         [JsonConverter(typeof(FromBoolOptional))]

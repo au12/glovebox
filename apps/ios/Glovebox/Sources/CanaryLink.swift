@@ -41,6 +41,8 @@ final class CanaryLink: NSObject, ObservableObject {
     private var wantScan = false
     private var typed: [String: String] = [:]
     private var toPair: UUID?
+    /// The one to pair with, by Glovebox's name for it, while looking for it.
+    private var wanted: String?
     private var settings: AppSettings { .shared }
 
     private override init() { super.init() }
@@ -61,9 +63,10 @@ final class CanaryLink: NSObject, ObservableObject {
 
     // MARK: pairing
 
-    func scan() {
+    func scan(for device: String? = nil) {
         start()
         found = []
+        wanted = device
         wantScan = true
         guard let central, central.state == .poweredOn else { return } // starts once Bluetooth is ready
         central.scanForPeripherals(withServices: [Self.service])
@@ -78,7 +81,8 @@ final class CanaryLink: NSObject, ObservableObject {
     func pair(_ p: CBPeripheral) {
         stopScan()
         let id = p.identifier.uuidString
-        settings.sawCanary(id: id, name: p.name ?? "CANary", device: "")
+        settings.sawCanary(id: id, name: p.name ?? "CANary", device: wanted.flatMap { Self.isIt(p, $0) ? $0 : nil } ?? "")
+        wanted = nil
         CriticalAlerts.requestPermission()
         guard let central else { return }
         links[id]?.end()
@@ -96,6 +100,23 @@ final class CanaryLink: NSObject, ObservableObject {
         pair(p)
     }
 
+    /// Whether this one calls itself by the end of that CANary's id ("CANary-0a7b").
+    static func isIt(_ p: CBPeripheral, _ device: String) -> Bool {
+        device.count > 4 && (p.name ?? "").lowercased() == "canary-" + device.suffix(4).lowercased()
+    }
+
+    /// "Use this phone instead": takes CANary over from the phone that has it: the one the screens show, or the one that is elsewhere.
+    func take() {
+        guard let id = states.first(where: { $0.value.elsewhere != nil })?.key ?? settings.canaryPeripheral else { return }
+        links[id]?.again(take: true)
+    }
+
+    /// The app came to the front: a CANary that another phone had is asked again, though not all the time.
+    func lookAgain() {
+        connectAll()
+        links.values.forEach { $0.askAgain() }
+    }
+
     /// Connects now: the person asked, or typed a code in.
     func retry(code: String?) {
         guard let id = settings.canaryPeripheral else { return }
@@ -106,7 +127,7 @@ final class CanaryLink: NSObject, ObservableObject {
     /// Forgets the CANary the screens show. Drives already on the phone still go to Glovebox.
     func forget() {
         guard let id = settings.canaryPeripheral else { return }
-        links.removeValue(forKey: id)?.end()
+        links.removeValue(forKey: id)?.leave()
         states[id] = nil
         endings[id] = nil
         typed[id] = nil
@@ -170,7 +191,7 @@ final class CanaryLink: NSObject, ObservableObject {
 
     private func show() {
         let mine = settings.canaryPeripheral
-        let best = mine.flatMap { states[$0] }.flatMap { $0.isReady ? $0 : nil } ?? states.values.first { $0.isReady } ?? mine.flatMap { states[$0] } ?? states.values.first ?? .off
+        let best = mine.flatMap { states[$0] }.flatMap { $0.isReady ? $0 : nil } ?? states.values.first { $0.isReady } ?? states.values.first { $0.elsewhere != nil } ?? mine.flatMap { states[$0] } ?? states.values.first ?? .off
         if state != best { state = best }
         let c = shown?.collecting
         if collecting != c { collecting = c }
@@ -179,13 +200,8 @@ final class CanaryLink: NSObject, ObservableObject {
     /// The pairing code for a CANary: typed in, or the one Glovebox has for it.
     fileprivate func code(_ id: String) -> String? {
         if let t = typed[id] { return t }
-        let cars = AppModel.shared.garage.vehicles
-        let device = settings.canaries.first { $0.id == id }?.device ?? ""
-        if !device.isEmpty, let car = cars.first(where: { $0.canaryDevice?.id == device }) { return car.canaryDevice?.linkCode }
-        // a phone that has never talked to this one: the phone's car's, or the only code there is
-        if let mine = AppModel.shared.garage.vehicle(settings.vehicleId)?.canaryDevice?.linkCode { return mine }
-        let all = cars.compactMap { $0.canaryDevice?.linkCode }
-        return all.count == 1 ? all[0] : nil
+        let c = settings.canaries.first { $0.id == id }
+        return AppModel.shared.garage.codeFor(device: c?.device ?? "", name: c?.name ?? "", mine: settings.vehicleId)
     }
 
     fileprivate func signedIn(_ id: String) { typed[id] = nil }
@@ -277,6 +293,11 @@ final class CanaryConnection: NSObject {
     /// Connections in a row that ended almost at once.
     private var quick = 0
     private var triedCode: String?
+    /// "Use this phone instead" was tapped: the next hello takes CANary over, once.
+    private var taking = false
+    /// When this phone last heard that another one has CANary.
+    private var turnedAwayAt = Date.distantPast
+    private static let askAgainAfter = 20.0
 
     init(_ p: CBPeripheral, _ central: CBCentralManager, _ owner: CanaryLink) {
         id = p.identifier.uuidString
@@ -310,12 +331,28 @@ final class CanaryConnection: NSObject {
         default: break
         }
         pending = true
-        state = .connecting
+        // while another phone has it that stays on the screens, not that this one waits to ask again
+        if state.elsewhere == nil || delay == 0 { state = .connecting }
         central.connect(peripheral, options: delay > 0 ? [CBConnectPeripheralOptionStartDelayKey: delay] : nil)
     }
 
-    /// Drops what there is and connects anew, now.
-    func again() {
+    /// Another phone had it: asks again now, but not more often than every twenty seconds.
+    func askAgain() {
+        if state.elsewhere != nil, Date().timeIntervalSince(turnedAwayAt) > Self.askAgainAfter { again() }
+    }
+
+    /// Leaves for good and on purpose, so CANary is told: the next phone need not wait whether this one comes back.
+    func leave() {
+        guard state.isReady, let s = session else { return end() }
+        Task {
+            await s.leave()
+            end()
+        }
+    }
+
+    /// Drops what there is and connects anew, now. `take`: although another phone has it.
+    func again(take: Bool = false) {
+        taking = take
         quick = 0
         triedCode = nil
         let was = peripheral.state
@@ -372,6 +409,9 @@ final class CanaryConnection: NSObject {
         }
         if case .refused = state { return }
         if case .failed(_, true) = state { return }
+        // Another phone has it for this drive: this one keeps off, and asks again when CANary said. It frees its place a
+        // minute after that phone is gone; the pause is iOS's to count, so this works in the background too.
+        if case let .elsewhere(_, _, _, wait) = state { return connect(after: taking ? 0 : wait) }
         // Straight back. One that keeps ending at once gets longer and longer pauses, one that said it goes to sleep a
         // moment to do so. iOS counts the pause itself, so this works with the app in the background too.
         quick = !slept && lived < 8 ? quick + 1 : 0
@@ -416,14 +456,19 @@ final class CanaryConnection: NSObject {
         session = s
         state = .pairing
         Trace.log("ble", "ready after \(Int(Date().timeIntervalSince(connectedAt) * 1000)) ms, pieces of \(pipe.pieceSize) B")
-        let code = owner.code(id), key = AppSettings.shared.canaryKey()
+        let code = owner.code(id), key = AppSettings.shared.canaryKey(), take = taking
         triedCode = code
+        taking = false
         run { [weak self] in
             let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
-            let r = await s.signIn(key: key, code: code, me: ["phone": Carrier.phone, "app": version, "os": "ios", "courier": true])
+            let r = await s.signIn(key: key, code: code, me: ["phone": Carrier.phone, "app": version, "os": "ios", "courier": true], take: take)
             guard let self, self.session === s else { return }
             switch r {
             case let .ok(device, name, hello): self.signedIn(s, pipe, device, name, hello)
+            case let .taken(device, name, seat):
+                self.owner.signedIn(self.id)
+                AppSettings.shared.sawCanary(id: self.id, name: name, device: device)
+                self.elsewhere(device, name, seat.by, seat.waitS)
             case let .refused(reason):
                 self.state = .refused(reason: Self.friendly(reason), needCode: true)
                 EventLog.log("CANary turned this phone away: \(reason)")
@@ -432,6 +477,13 @@ final class CanaryConnection: NSObject {
                 if pipe.pairingFailed { self.pairingRefused() } else { self.drop("no answer to the sign-in") }
             }
         }
+    }
+
+    /// Another phone has CANary: hang up, and say who.
+    private func elsewhere(_ device: String, _ name: String, _ by: String, _ wait: Int) {
+        turnedAwayAt = Date()
+        state = .elsewhere(deviceId: device, name: name, by: by, waitS: wait)
+        drop("another phone has CANary")
     }
 
     private func signedIn(_ s: LinkSession, _ pipe: BlePipe, _ device: String, _ name: String, _ hello: Hello?) {
@@ -464,7 +516,12 @@ final class CanaryConnection: NSObject {
         })
     }
 
-    fileprivate func event(_ ev: String, _ why: String) {
+    fileprivate func event(_ ev: String, _ why: String, _ by: String) {
+        if ev == "bye", why == "taken" {
+            EventLog.log("CANary: \(LinkCodec.shownPhone(by)) has it now")
+            guard case let .ready(device, name, _, _) = state else { return }
+            return elsewhere(device, name, by, 120)
+        }
         if ev == "bye" {
             restarting = why == "restart"
             slept = !restarting
@@ -516,8 +573,8 @@ final class CanaryConnection: NSObject {
         func relay(_ request: LinkCodec.HttpRequest) async -> Data { await Carrier.relay(request) }
         func critical(_ json: Data) { DispatchQueue.main.async { MainActor.assumeIsolated { CriticalAlerts.post(json) } } }
         func event(_ event: [String: Any]) {
-            let ev = Json.str(event["ev"]), why = Json.str(event["why"])
-            main { $0.event(ev, why) }
+            let ev = Json.str(event["ev"]), why = Json.str(event["why"]), by = Json.str(event["by"])
+            main { $0.event(ev, why, by) }
         }
         func signedOut(_ reason: String) { main { $0.signedOut(reason) } }
         func broken(_ why: String) { main { l in l.broken(l.session, why) } }

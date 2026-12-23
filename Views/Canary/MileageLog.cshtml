@@ -30,8 +30,14 @@
         .totals b { font-size: 16px; display: block; }
         .totals span { color: var(--soft); font-size: 12px; }
         .p-print { display: none; }
+        input.who { width: 9.5em; }
+        td.d { white-space: nowrap; }
+        .phones { margin-top: 22px; }
+        .phones h2 { font-size: 15px; margin: 0 0 2px; }
+        .phones label { display: flex; align-items: center; justify-content: space-between; gap: 12px; max-width: 420px; margin: 6px 0; }
+        .scroll { overflow-x: auto; }
         footer { margin-top: 20px; color: var(--soft); font-size: 12px; }
-        @@media print { body { background: #fff; } main { margin: 0; border: 0; padding: 0; } form.range, .noprint { display: none; } select { display: none; } .p-print { display: inline; } }
+        @@media print { body { background: #fff; } main { margin: 0; border: 0; padding: 0; } form.range, .noprint { display: none; } select, input.who { display: none; } .p-print { display: inline; } }
     </style>
 </head>
 <body>
@@ -47,7 +53,7 @@
         <button type="button" onclick="window.print()">Print</button>
     </form>
     <div class="totals">
-        <div><b>@Model.Rows.Sum(r => r.Distance).ToString("N1") @Model.Unit</b><span>@Model.Rows.Count drives in all</span></div>
+        <div><b>@Model.Rows.Sum(r => r.Distance).ToString("N1") @Model.Unit</b><span>@(Model.Rows.Count == 1 ? "1 drive" : $"{Model.Rows.Count} drives") in all</span></div>
         @foreach (var t in totals)
         {
             <div><b>@t.Distance.ToString("N1") @Model.Unit</b><span>@Cap(t.Purpose), @t.Drives @(t.Drives == 1 ? "drive" : "drives")</span></div>
@@ -59,12 +65,12 @@
     }
     else
     {
-        <table>
-            <tr><th>Date</th><th>Start</th><th class="n">Minutes</th><th class="n">Odometer start</th><th class="n">Odometer end</th><th class="n">Distance</th><th>Purpose</th></tr>
+        <div class="scroll"><table>
+            <tr><th>Date</th><th>Start</th><th class="n">Minutes</th><th class="n">Odometer start</th><th class="n">Odometer end</th><th class="n">Distance</th><th>Purpose</th>@if (Model.Drivers.Count > 0 || Model.Shell.CanEdit) {<th>Driver</th>}</tr>
             @foreach (var r in Model.Rows)
             {
                 <tr>
-                    <td>@r.When.ToString("yyyy-MM-dd")</td>
+                    <td class="d">@r.When.ToString("yyyy-MM-dd")</td>
                     <td>@r.When.ToString("t", CultureInfo.CurrentCulture)</td>
                     <td class="n">@r.Minutes</td>
                     <td class="n">@(r.OdoStart?.ToString("N0") ?? "")</td>
@@ -83,9 +89,29 @@
                         }
                         <span class="@(Model.Shell.CanEdit ? "p-print" : "")">@Cap(r.Purpose)</span>
                     </td>
+                    @if (Model.Shell.CanEdit)
+                    {
+                        <td><input class="who" type="text" maxlength="60" list="drivers" value="@r.Driver" data-trip="@r.TripId" data-was="@r.Driver" onchange="setDriver(this)" aria-label="Driver" placeholder="-"><span class="p-print">@r.Driver</span></td>
+                    }
+                    else if (Model.Drivers.Count > 0)
+                    {
+                        <td>@r.Driver</td>
+                    }
                 </tr>
             }
-        </table>
+        </table></div>
+    }
+    <datalist id="drivers">@foreach (var d in Model.Drivers) {<option value="@d"></option>}</datalist>
+    @if (Model.Shell.CanEdit && Model.Phones.Count > 0)
+    {
+        <section class="phones noprint">
+            <h2>Whose phone is whose</h2>
+            <p class="sub">CANary talks to one phone at a time, and the drive remembers which. Its name here goes on every drive with that phone; a name typed in the table counts for that drive alone.</p>
+            @foreach (var p in Model.Phones)
+            {
+                <label>@p.Shown<input type="text" maxlength="60" value="@p.Driver" data-phone="@p.Phone" onchange="setPhone(this)" aria-label="Driver with @p.Shown"></label>
+            }
+        </section>
     }
     <footer>Distances come from the car's speed during each drive; the odometer columns are the car's own odometer, when CANary read it. Purposes are kept on the Glovebox server.</footer>
 </main>
@@ -96,6 +122,20 @@ function setPurpose(sel) {
         if (!r.ok) { alert('The purpose was not saved.'); return; }
         sel.nextElementSibling.textContent = sel.options[sel.selectedIndex].text === '-' ? '' : sel.options[sel.selectedIndex].text;
     });
+}
+function put(method, url, body, input) {
+    return fetch(url, { method: method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), credentials: 'same-origin' })
+        .then(function (r) { return r.json(); }).then(function (d) { if (!d.ok) throw new Error(d.error); return d; })
+        .catch(function (e) { input.value = input.dataset.was || ''; alert(e.message || 'The name was not saved.'); throw e; });
+}
+function setDriver(input) {
+    put('PUT', '/api/app/vehicles/@v.Id/drives/' + encodeURIComponent(input.dataset.trip) + '/driver', { driver: input.value }, input).then(function (d) {
+        input.value = input.dataset.was = d.driver;
+        input.nextElementSibling.textContent = d.driver;
+    }, function () { });
+}
+function setPhone(input) {
+    put('POST', '/api/app/canary/phones', { phone: input.dataset.phone, driver: input.value }, input).then(function () { location.reload(); }, function () { });
 }
 </script>
 </body>

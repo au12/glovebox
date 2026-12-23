@@ -17,6 +17,14 @@ private final class FakeCanary: @unchecked Sendable {
     var growing: String?
     var grown = 0
     var clock = 0
+    var firmware = "0.8.0"
+    /// The car it is in, and for a CANary since 0.10 the car each drive was made in.
+    var vin = "3VV2B7AX5JM012345"
+    var unsure = false
+    var vins: [String: String] = [:]
+    /// One phone at a time (0.10): who has it, nil for nobody; `onePhone` false for a CANary from before.
+    var onePhone = false
+    var seat: String?
     let profile = Data(#"{"id":"fake","monitors":[]}"#.utf8)
 
     init(_ drives: [(String, Data)], old: Bool = false) {
@@ -94,7 +102,15 @@ private final class FakeCanary: @unchecked Sendable {
             asked.append("\(method) \(path)")
             if old && (path.hasPrefix("/api/outbox") || path == "/api/link/hello" || path == "/api/checkin") { return json(["ok": false], 404) }
             switch path {
-            case "/api/link/hello": return json(["ok": true, "v": 2, "device": "canary-fake01", "name": "Fake", "fw": "0.8.0", "boot": 3, "uptime_s": 40, "debug": false] as [String: Any])
+            case "/api/link/hello":
+                let who = Json.object(Data(body.utf8)) ?? [:]
+                if seat == nil || Json.bool(who["take"]) { seat = Json.str(who["phone"]) }
+                var o: [String: Any] = ["ok": true, "v": 2, "device": "canary-fake01", "name": "Fake", "fw": firmware, "boot": 3, "uptime_s": 40, "debug": false]
+                if onePhone { o["seat"] = seat == Json.str(who["phone"]) ? ["yours": true] : ["yours": false, "phone": seat!, "here": true, "wait_s": 120] as [String: Any] }
+                return json(o)
+            case "/api/link/leave":
+                seat = nil
+                return json(["ok": true])
             case "/api/outbox":
                 let list: [[String: Any]] = drives.filter { !delivered.contains($0.id) }.map { d in
                     let now = d.id == growing
@@ -103,9 +119,10 @@ private final class FakeCanary: @unchecked Sendable {
                     if !now { o["crc"] = Crc32.hex(Crc32.of(d.bytes)); o["rawcrc"] = "0badcafe" }
                     if let h = held[d.id] { o["held_by"] = h; o["held_at"] = 1_797_800_000 }
                     if let c = copying[d.id] { o["copying_by"] = c }
+                    if let v = vins[d.id] { o["vin"] = v == "?" ? "" : v; o["unsure"] = v == "?" }
                     return o
                 }
-                return json(["device": "canary-fake01", "fw": "0.8.0", "time": clock, "rev": 1, "vin": "3VV2B7AX5JM012345", "car": "running", "driving": growing != nil, "can_sleep": false,
+                return json(["device": "canary-fake01", "fw": firmware, "time": clock, "rev": 1, "vin": unsure ? "" : vin, "unsure": unsure, "car": "running", "driving": growing != nil, "can_sleep": false,
                              "awake_because": "vehicle is awake", "profile": CourierStore.fnv(profile), "share": true, "drives": list, "more": 0] as [String: Any])
             case "/api/outbox/file":
                 guard let d = drives.first(where: { $0.id == q["id"] }) else { return json(["ok": false], 404) }
@@ -140,6 +157,10 @@ private final class FakeServer: GloveboxServer, @unchecked Sendable {
     var takesAtMost = Int.max
     var refuse: (String) -> ServerAnswer? = { _ in nil }
     var profiles = 0
+    /// A server since 0.14 works out the car from the VIN: what it says about a check-in, and where a drive with a VIN goes.
+    var byVin = false
+    var checkin = ""
+    var cars: [String: String] = [:]
 
     func send(_ method: String, _ path: String, contentType: String?, body: Data?) async -> ServerAnswer {
         log.append("\(method) \(path)")
@@ -149,13 +170,15 @@ private final class FakeServer: GloveboxServer, @unchecked Sendable {
         var q: [String: String] = [:]
         for kv in path.split(separator: "?").dropFirst().first?.split(separator: "&") ?? [] { let p = kv.split(separator: "=", maxSplits: 1).map(String.init); if p.count == 2 { q[p[0]] = p[1] } }
         let id = String(path.components(separatedBy: "/trips/").dropFirst().first?.split(separator: "/").first ?? "")
-        if path.hasPrefix("/api/canary/checkin") { return ServerAnswer(200, #"{"ok":true,"have_profile":\#(profiles > 0)}"#) }
+        let car = cars[q["vin"] ?? ""].map { "," + $0 } ?? ""
+        if path == "/api/canary/hello" { return ServerAnswer(200, #"{"canary_api":1,"server":"Glovebox"\#(byVin ? #","routes_by_vin":1"# : "")}"#) }
+        if path.hasPrefix("/api/canary/checkin") { return ServerAnswer(200, #"{"ok":true,"have_profile":\#(profiles > 0)\#(checkin.isEmpty ? "" : "," + checkin)}"#) }
         if path.hasPrefix("/api/canary/profile") { profiles += 1; return ServerAnswer(200, #"{"ok":true}"#) }
-        if path.contains("/status") { return ServerAnswer(200, #"{"ok":true,"received":\#(got[id]?.count ?? 0),"complete":\#(done.contains(id))}"#) }
+        if path.contains("/status") { return ServerAnswer(200, #"{"ok":true,"received":\#(got[id]?.count ?? 0),"complete":\#(done.contains(id))\#(car)}"#) }
         if Int(q["offset"]!) == got[id]?.count ?? 0 { got[id, default: Data()].append(body!) }
         let complete = got[id]!.count == Int(q["total"]!)
         if complete { done.append(id) }
-        return ServerAnswer(200, #"{"ok":true,"received":\#(got[id]!.count),"complete":\#(complete)}"#)
+        return ServerAnswer(200, #"{"ok":true,"received":\#(got[id]!.count),"complete":\#(complete)\#(car)}"#)
     }
 }
 
@@ -476,6 +499,165 @@ final class CourierTests: XCTestCase {
 
     // MARK: which car, and the record
 
+    // MARK: one phone at a time
+
+    func testAnotherPhoneHasItUntilThisOneTakesOver() async {
+        let d = FakeCanary([])
+        d.firmware = "0.10.0"
+        d.onePhone = true
+        d.seat = "iPhone 3c4d"
+        func session() -> (LinkSession, FakeCanary.Line) { let l = FakeCanary.Line(d), s = LinkSession(l, host: quietHost); l.session = s; return (s, l) }
+        let (first, l1) = session()
+        guard case let .taken(id, name, seat) = await first.signIn(key: key, code: nil, me: me) else { return XCTFail("it has a phone already") }
+        XCTAssertEqual("canary-fake01 Fake", "\(id) \(name)")
+        XCTAssertEqual(Seat(by: "iPhone 3c4d", here: true, waitS: 120), seat)
+        XCTAssertFalse(d.asked.contains { $0.contains("outbox") }, "nothing was asked of it")
+        let (s, l2) = session()
+        guard case let .ok(_, _, hello) = await s.signIn(key: key, code: nil, me: me, take: true) else { return XCTFail("its owner wants it here") }
+        XCTAssertEqual(true, hello?.onePhone)
+        XCTAssertEqual("Test", d.seat)
+        await s.leave()
+        XCTAssertNil(d.seat, "the next one need not wait")
+        _ = (l1, l2)
+    }
+
+    func testAPhoneIsCalledWhatItIs() {
+        XCTAssertEqual("Pixel 9", LinkCodec.shownPhone(LinkCodec.phoneName("Pixel 9", key: key)))
+        XCTAssertEqual("iPhone", LinkCodec.shownPhone("iPhone 3c4"))
+        XCTAssertEqual("another phone", LinkCodec.shownPhone(""))
+    }
+
+    // MARK: to the car it was made in
+
+    private let tiguan = "3VV2B7AX5JM012345", bmw = "WBA4B3C57GG000001"
+
+    /// Drives on the phone from a CANary since 0.10 that was moved in between: each says its car.
+    private func moved(_ name: String, _ vins: String...) -> CourierStore {
+        let store = CourierStore(dir.appendingPathComponent(name))
+        let drives = vins.enumerated().map { i, v in (id: "2026122\(9 - i)T170000Z-aaa\(i)", bytes: drive(5_000), vin: v) }
+        store.listed(CanaryOutbox(device: device, firmware: "0.10.0", vin: vins[0].count == 17 ? vins[0] : "", drives: drives.map { d in
+            Listed(id: d.id, start: 1_797_800_000, durationS: 600, km: 12.5, raw: d.bytes.count * 6, state: "ready", enc: "cnz", size: d.bytes.count, final: true, crc: Crc32.hex(Crc32.of(d.bytes)),
+                   rawCrc: "0badcafe", vin: d.vin == "?" ? "" : d.vin, unsure: d.vin == "?")
+        }))
+        for d in drives {
+            _ = store.append(device, d.id, from: 0, d.bytes)
+            XCTAssertTrue(store.finish(device, d.id))
+        }
+        store.checkin(device, Data("{}".utf8), at: 1_797_800_000)
+        return store
+    }
+
+    func testTheServerSaysWhichCar() async {
+        let store = moved("m1", bmw, tiguan, "", "?")
+        var news: [CarNews] = []
+        let server = FakeServer()
+        server.byVin = true
+        server.checkin = #""how":"vin","vehicle_id":2,"vehicle":"2016 BMW 435i","moved_from":{"vehicle_id":1,"vehicle":"2018 VW Tiguan"}"#
+        server.cars = [bmw: #""vehicle_id":2,"vehicle":"2016 BMW 435i""#, tiguan: #""vehicle_id":1,"vehicle":"2018 VW Tiguan""#]
+        let r = await Deliverer(store, server, phone: "Pixel 9 a1b", news: { news.append($0) }).run()
+        XCTAssertEqual(.nothing, r.blocked, "no car is needed before it goes")
+        XCTAssertTrue(server.log.contains("GET /api/canary/hello"))
+        XCTAssertTrue(server.log.filter { $0.contains("checkin") || $0.contains("trips") }.allSatisfy { $0.contains("phone=Pixel%209%20a1b") }, "the phone says which one it is")
+        let asked = server.log.filter { $0.contains("/status") }.compactMap { $0.components(separatedBy: "vin=").last?.components(separatedBy: "&").first }
+        XCTAssertEqual([bmw, tiguan, "%2D", "%3F"], asked, "each drive with its own car, or that it isn't known")
+        let c = store.get(device)
+        XCTAssertEqual(2, c?.vehicleId)
+        XCTAssertEqual("2016 BMW 435i", c?.vehicleName)
+        XCTAssertEqual(["2016 BMW 435i", "2018 VW Tiguan"], c?.drives.prefix(2).map(\.wentTo))
+        XCTAssertEqual([.moved(device: device, from: "2018 VW Tiguan", to: "2016 BMW 435i")], news, "its person hears of the move, once")
+        XCTAssertEqual("2018 VW Tiguan", CourierStore(dir.appendingPathComponent("m1")).get(device)?.drives[1].wentTo, "and it is still so after a restart")
+    }
+
+    func testACarThatIsNotInTheGarageIsAskedAbout() async {
+        let store = moved("m2", bmw)
+        var news: [CarNews] = []
+        let server = FakeServer()
+        server.byVin = true
+        server.checkin = #""how":"new","new_car":{"id":4,"vin":"\#(bmw)","name":"2016 BMW 435i"}"#
+        server.cars = [bmw: #""new_car":{"id":4,"name":"2016 BMW 435i"}"#]
+        func round() async -> Blocked { await Deliverer(store, server, phone: "Test", news: { news.append($0) }).run().blocked }
+        var said = await round()
+        XCTAssertEqual(.nothing, said)
+        let c = store.get(device)
+        XCTAssertEqual([0, 4], [c?.vehicleId, c?.newCar])
+        XCTAssertEqual(.delivered, c?.drives.first?.stage, "its drive is kept there")
+        XCTAssertEqual([.newCar(device: device, id: 4, name: "2016 BMW 435i")], news)
+        store.checkin(device, Data("{}".utf8), at: 1_797_800_100)
+        said = await round()
+        XCTAssertEqual(.nothing, said)
+        XCTAssertEqual(1, news.count, "said once, not with every check-in")
+    }
+
+    func testOneThatAnotherPhoneIsSendingWaitsAlone() async {
+        let store = moved("m3", tiguan, tiguan)
+        store.belongsTo(device, vehicleId: 1, name: "Tiguan", picked: false)
+        let ids = store.get(device)!.drives.map(\.id)
+        let server = FakeServer()
+        server.refuse = { $0.contains(ids[0]) ? ServerAnswer(409, #"{"ok":false,"code":"busy","by":"iPhone 3c4","retry_s":74,"received":2048}"#) : nil }
+        var now = Date().timeIntervalSince1970
+        func round() async -> Blocked { await Deliverer(store, server, phone: "Test", clock: { now }).run().blocked }
+        var said = await round()
+        XCTAssertEqual(.nothing, said)
+        XCTAssertEqual([ids[1]], server.done, "the other one arrived")
+        let d = store.get(device)!.drives.first { $0.id == ids[0] }!
+        XCTAssertEqual(.here, d.stage)
+        XCTAssertEqual("Being sent by iPhone", d.error)
+        XCTAssertEqual(0, d.tries, "no failed try")
+        XCTAssertEqual(now + 74, d.retryAt, accuracy: 3)
+        XCTAssertFalse(Deliverer(store, server, phone: "Test", clock: { now }).hasWork(store.get(device)!), "nothing to do until then")
+        now += 80
+        server.refuse = { $0.contains("\(ids[0])/status") ? ServerAnswer(200, #"{"ok":true,"received":5000,"complete":true}"#) : nil }
+        said = await round()
+        XCTAssertEqual(.nothing, said)
+        XCTAssertEqual(0, store.get(device)?.here, "the other phone brought it")
+    }
+
+    func testADriveInSomeoneElsesCarHoldsNothingUp() async {
+        let store = moved("m4", bmw, tiguan)
+        let server = FakeServer(), theirs = bmw
+        server.byVin = true
+        server.refuse = { $0.contains(theirs) || $0.contains("checkin") ? ServerAnswer(403, #"{"ok":false,"code":"not_yours","vehicle":"2016 BMW 435i"}"#) : nil }
+        server.cars = [tiguan: #""vehicle_id":1,"vehicle":"2018 VW Tiguan""#]
+        let r = await Deliverer(store, server, phone: "Test").run()
+        XCTAssertEqual(.nothing, r.blocked)
+        let c = store.get(device)!
+        XCTAssertEqual("not_yours", c.how)
+        XCTAssertTrue(c.checkinDelivered, "the check-in isn't tried for ever")
+        XCTAssertEqual([.here, .delivered], c.drives.map(\.stage))
+        XCTAssertTrue(c.drives[0].error.contains("2016 BMW 435i") && c.drives[0].error.contains("isn't shared with you"))
+    }
+
+    func testAnotherVinForgetsWhatWasPicked() {
+        let store = moved("m5", tiguan)
+        store.belongsTo(device, vehicleId: 1, name: "Tiguan", picked: true)
+        func box(_ vin: String, _ unsure: Bool) -> Carried { store.listed(CanaryOutbox(device: device, firmware: "0.10.0", vin: vin, unsure: unsure)) }
+        var c = box("", true)
+        XCTAssertTrue(c.unsure)
+        XCTAssertEqual(1, c.vehicleId, "until it has read one, the last car stays")
+        XCTAssertEqual(tiguan, c.vin)
+        c = box(tiguan, false)
+        XCTAssertFalse(c.unsure)
+        XCTAssertTrue(c.picked, "the same car: what was picked stands")
+        c = box(bmw, false)
+        XCTAssertEqual(0, c.vehicleId)
+        XCTAssertFalse(c.picked)
+        XCTAssertEqual(bmw, c.vin)
+    }
+
+    func testAnOlderServerStillGetsTheCarFromThePhone() async {
+        let store = moved("m6", bmw)
+        let none = await Deliverer(store, FakeServer(), phone: "Test").run()
+        XCTAssertEqual(.noCar, none.blocked, "it has to know")
+        store.belongsTo(device, vehicleId: 2, name: "BMW", picked: false)
+        let server = FakeServer()
+        let r = await Deliverer(store, server, phone: "Test").run()
+        XCTAssertEqual(.nothing, r.blocked)
+        XCTAssertTrue(server.log.filter { $0.contains("canary/") && !$0.contains("profile") }.allSatisfy { $0.contains("vehicleId=2") })
+        XCTAssertEqual("", store.get(device)?.how, "nothing is claimed about the server's mind")
+    }
+
+    // MARK: which car, and the record
+
     func testAVinFindsItsCarOnlyWhenItIsCertain() {
         let tiguan = VinGuess.Car(id: 1, year: 2018, make: "Volkswagen"), bmw = VinGuess.Car(id: 2, year: 2016, make: "BMW")
         XCTAssertEqual(tiguan, VinGuess.match("3VV2B7AX5JM012345", [tiguan, bmw]))
@@ -564,6 +746,61 @@ final class CourierTests: XCTestCase {
         var copying = good
         copying.copying = Collecting(drive: "x", have: 10, size: 100)
         XCTAssertTrue(Checkup.allWell(copying).contains("on its way"))
+    }
+
+    func testTheChecksKnowWhereCanaryIs() {
+        let good = Facts(link: .ready(deviceId: "d", name: "CANary", firmware: "0.10.0", collects: true), seenAgo: 0, firmware: "0.10.0", serverMs: 40, canaryOn: true, carName: "2018 VW Tiguan", byVin: true, carHow: "vin",
+                         inGlovebox: 14, heardAgo: 60)
+        XCTAssertNil(Checkup.problem(good))
+        func problem(_ change: (inout Facts) -> Void) -> Check? { var f = good; change(&f); return Checkup.problem(f) }
+        // another phone has it: nothing is wrong, and nothing is this phone's to do
+        var other = good
+        other.link = .elsewhere(deviceId: "d", name: "CANary", by: "iPhone 3c4")
+        other.elsewhere = "Sarah"
+        other.onCanary = 2
+        other.seenAgo = 600
+        XCTAssertNil(Checkup.problem(other))
+        XCTAssertEqual("All is well. Sarah has CANary for this drive.", Checkup.allWell(other))
+        XCTAssertEqual(.take, Checkup.run(other).first { $0.title == "CANary" }?.fix)
+        XCTAssertFalse(Checkup.run(other).contains { $0.text.contains("Copied the next time") })
+        // which car
+        let new = problem { $0.carName = ""; $0.newCar = "2016 BMW 435i"; $0.carHow = "new" }
+        XCTAssertEqual(.addCar, new?.fix)
+        XCTAssertEqual(true, new?.text.contains("2016 BMW 435i"))
+        XCTAssertNil(problem { $0.carName = ""; $0.carHow = ""; $0.heard = false }, "the server hasn't heard yet: it will say")
+        XCTAssertEqual(.chooseCar, problem { $0.carName = ""; $0.carHow = "unknown" }?.fix)
+        XCTAssertEqual(.chooseCar, problem { $0.unsure = true; $0.carHow = "unsure" }?.fix, "moved, and this car says no VIN")
+        XCTAssertEqual(true, problem { $0.carName = ""; $0.carHow = "not_yours" }?.text.contains("someone else"))
+        XCTAssertEqual(true, problem { $0.carName = ""; $0.carHow = "not_mine" }?.text.contains("not yours"))
+    }
+
+    func testThePhoneGoesWithTheCarItIsIn() throws {
+        func car(_ id: Int, _ name: String, _ vin: String) -> String { #"{"id":\#(id),"make":"\#(name)","vin":"\#(vin)","canEdit":true}"# }
+        let garage = try GarageParser.parse(Data(#"{"server":{"canaryByVin":true},"canaryPhones":[{"phone":"iPhone 3c4","driver":"Sarah"}],"vehicles":[\#(car(1, "Tiguan", tiguan)),\#(car(2, "BMW", bmw))]}"#.utf8))
+        var one = Carried(device: "canary-1"), two = Carried(device: "canary-2"), three = Carried(device: "canary-3")
+        one.vehicleId = 1
+        two.vehicleId = 2
+        three.newCar = 5
+        three.newCarName = "2020 Kia Soul"
+        func now(_ link: LinkState, shown: String? = "canary-2", dongle: Int = 0, driving: Bool = false) -> CarNow {
+            CarNow.of(garage: garage, carried: [one, two, three], link: link, shown: shown, dongleCar: dongle, hasDongle: dongle > 0, dongleDriving: driving)
+        }
+        func ready(_ d: String) -> LinkState { .ready(deviceId: d, name: "CANary", firmware: "0.10.0", collects: true) }
+        XCTAssertEqual(CarNow(id: 1, name: "Tiguan", here: true), now(ready("canary-1")))
+        XCTAssertEqual(CarNow(id: 1, name: "Tiguan", here: true), now(.elsewhere(deviceId: "canary-1", name: "CANary", by: "iPhone 3c4")), "riding along while her phone has it")
+        XCTAssertEqual(CarNow(id: 2, name: "BMW", here: false), now(.off), "parked: the one it was with last")
+        XCTAssertEqual(CarNow(id: 0, name: "2020 Kia Soul", here: true), now(ready("canary-3")))
+        XCTAssertEqual(CarNow(id: 2, name: "BMW", here: true), now(.off, shown: nil, dongle: 2, driving: true))
+        XCTAssertEqual(CarNow(id: 2, name: "BMW", here: true), now(.off, shown: "canary-1", dongle: 2, driving: true), "a dongle in one car, CANary in the other")
+        XCTAssertEqual(CarNow(id: 1, name: "Tiguan", here: true), now(ready("canary-1"), shown: "canary-1", dongle: 2, driving: true))
+        // whose odometer a dongle reads
+        XCTAssertEqual(2, garage.carOf("", mine: 2))
+        XCTAssertEqual(1, garage.carOf(tiguan, mine: 2))
+        XCTAssertEqual(-1, garage.carOf("1HGCM82633A004352", mine: 2), "a car nobody has")
+        XCTAssertEqual(-1, garage.carOf("?", mine: 2), "away since, and it says nothing")
+        XCTAssertEqual(2, try GarageParser.parse(Data(#"{"vehicles":[\#(car(2, "BMW", ""))]}"#.utf8)).carOf(bmw, mine: 2), "a server that knows no VINs")
+        XCTAssertEqual("Sarah", garage.phoneWithCanary("iPhone 3c4"))
+        XCTAssertEqual("Another phone (Pixel 9)", garage.phoneWithCanary("Pixel 9 a1b"))
     }
 
     func testStartsInARowAreCounted() {

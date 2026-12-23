@@ -68,6 +68,35 @@ class GarageParserTest {
         assertEquals(true, older.vehicles[0].canaryDevice?.recordsOdometer)
     }
 
+    @Test fun readsWhatA014ServerKnowsAboutTheCars() {
+        val newer = sample.replace("\"canary\":true", "\"canary\":true,\"canaryByVin\":true").replaceFirst("\"id\":1,", "\"id\":1,\"vin\":\"WBA4B3C57GG000001\",")
+            .replace("\"vehicles\":[", """"newCars":[{"id":3,"vin":"1FTFW1E51NFA00001","name":"2022 Ford F-150","year":2022,"make":"Ford","model":"F-150","fuelType":"Gasoline","details":"3.5L V6","device":"canary-1a7b","deviceName":"CANary","since":1766246400,"seenAt":1766250000,"drives":2,"near":{"id":2,"name":"2018 Volkswagen Tiguan"}},{"id":0}],
+              "canaries":[{"device":"canary-1a7b","linkCode":"271828","name":"CANary","firmware":"0.10.0","vehicleId":0,"newCar":3,"vin":"1FTFW1E51NFA00001","seenAt":1766250000,"unsure":false,
+                "stays":[{"vehicleId":0,"car":"2022 Ford F-150","vin":"1FTFW1E51NFA00001","from":1766246400,"to":0,"how":"new","by":""},{"vehicleId":1,"car":"2016 BMW 435i","from":1760000000,"to":1766246400,"how":"person","by":"adam"}]},{"device":""}],
+              "canaryPhones":[{"phone":"iPhone 3c4","driver":"Sarah"},{"phone":"","driver":"x"}],"vehicles":[""")
+        val g = GarageParser.parse(newer)
+        assertTrue(g.canaryByVin)
+        assertEquals("WBA4B3C57GG000001", g.vehicle(1)!!.vin)
+        assertEquals(1, g.byVin("wba4b3c57gg000001")!!.id)
+        assertNull(g.byVin(""))
+        val car = g.newCars.single()
+        assertEquals(listOf<Any>(3, "2022 Ford F-150", 2, 2), listOf(car.id, car.title, car.drives, car.nearId))
+        val c = g.canaries.single()
+        assertEquals(c, g.canary("canary-1a7b"))
+        assertEquals(listOf("not in the garage", "put there by adam"), c.stays.map { it.said })
+        assertEquals(mapOf("iPhone 3c4" to "Sarah"), g.canaryPhones)
+        // the code to pair with: by its id, or by the name it has over Bluetooth
+        assertEquals("271828", g.codeFor("canary-1a7b", "", 1))
+        assertEquals("271828", g.codeFor("", "CANary-1A7B", 1))
+        assertEquals("482913", g.codeFor("", "CANary-1a2b", 0))
+        assertNull("one Glovebox doesn't know gets no other one's code", g.codeFor("", "CANary-9999", 1))
+        assertEquals("a name that says nothing", "482913", g.codeFor("", "CANary", 1))
+        assertNull(g.codeFor("", "CANary", 0))
+        val older = GarageParser.parse(sample)
+        assertEquals(false, older.canaryByVin)
+        assertTrue(older.newCars.isEmpty() && older.canaries.isEmpty() && older.vehicle(1)!!.vin.isEmpty())
+    }
+
     @Test fun describesWhenThingsAreDue() {
         val bmw = GarageParser.parse(sample).vehicle(1)!!
         assertEquals("Due in 1,988 mi", Due.headline(bmw.due[0], bmw.unit))

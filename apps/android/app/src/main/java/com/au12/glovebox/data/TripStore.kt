@@ -13,6 +13,8 @@ data class TripState(
     val lastSource: String = "",
     /** Newest reading (km) that has not been confirmed by LubeLogger yet; -1 = nothing pending. */
     val pendingKm: Long = -1,
+    /** Whose it is, when the dongle has gone to another car since; 0: this phone's car. */
+    val pendingCar: Int = 0,
     /** Last value LubeLogger accepted, already in upload units (offset applied). */
     val lastUploadedValue: Long = -1,
     val lastUploadedAt: Long = 0,
@@ -26,7 +28,7 @@ data class TripState(
     val summary: TripSummary? = null,
 )
 
-enum class UploadOutcome { QUEUED, WAITING_WIFI, UPLOADED, ALREADY_THERE, BELOW_MIN, NOT_CONFIGURED, NO_ODOMETER, RETRYING, FAILED }
+enum class UploadOutcome { QUEUED, WAITING_WIFI, UPLOADED, ALREADY_THERE, BELOW_MIN, NOT_CONFIGURED, NO_ODOMETER, OTHER_CAR, RETRYING, FAILED }
 
 data class TripSummary(
     val startKm: Long,
@@ -53,6 +55,7 @@ class TripStore private constructor(context: Context) {
         lastKmAt = prefs.getLong("lastKmAt", 0),
         lastSource = prefs.getString("lastSource", "")!!,
         pendingKm = prefs.getLong("pendingKm", -1),
+        pendingCar = prefs.getInt("pendingCar", 0),
         lastUploadedValue = prefs.getLong("lastUploadedValue", -1),
         lastUploadedAt = prefs.getLong("lastUploadedAt", 0),
         lastUploadError = prefs.getString("lastUploadError", "")!!,
@@ -79,6 +82,7 @@ class TripStore private constructor(context: Context) {
             .putLong("lastKmAt", System.currentTimeMillis())
             .putString("lastSource", source)
             .putLong("pendingKm", km)
+            .putInt("pendingCar", 0)
             .commit()
         _flow.value = read()
     }
@@ -135,6 +139,15 @@ class TripStore private constructor(context: Context) {
         if (!waiting || uploadedKm < sum.endKm) return false
         saveSummary(sum.copy(upload = outcome, uploadMessage = message))
         return true
+    }
+
+    /** The dongle is in another car now: the last reading says nothing about this one. One still to be sent stays the car's it was read in. */
+    @Synchronized
+    fun movedOn(from: Int) {
+        val e = prefs.edit().putLong("lastKm", -1).putLong("lastKmAt", 0)
+        if (prefs.getLong("pendingKm", -1) > 0 && prefs.getInt("pendingCar", 0) == 0) e.putInt("pendingCar", from)
+        e.commit()
+        _flow.value = read()
     }
 
     /** Units/offset/vehicle changed: forget the old baseline so the next reading is uploaded. */

@@ -109,6 +109,7 @@ function saveVehicle(isEdit) {
         return this.value;
     }).toArray();
     var extraFields = getAndValidateExtraFields();
+    var vehicleVin = gbVinValue(); //Glovebox
     //validate
     var hasError = false;
     if (extraFields.hasError) {
@@ -133,7 +134,7 @@ function saveVehicle(isEdit) {
         $("#inputModel").removeClass("is-invalid");
     }
     if (vehicleIdentifier == "LicensePlate") {
-        if (vehicleLicensePlate.trim() == '') {
+        if (vehicleLicensePlate.trim() == '' && vehicleVin == '') { //Glovebox: a VIN is enough
             hasError = true;
             $("#inputLicensePlate").addClass("is-invalid");
         } else {
@@ -210,6 +211,7 @@ function saveVehicle(isEdit) {
         make: vehicleMake,
         model: vehicleModel,
         licensePlate: vehicleLicensePlate,
+        vin: vehicleVin, //Glovebox
         isElectric: vehicleIsElectric,
         isDiesel: vehicleIsDiesel,
         tags: vehicleTags,

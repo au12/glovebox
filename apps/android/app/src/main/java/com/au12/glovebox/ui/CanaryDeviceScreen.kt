@@ -40,6 +40,7 @@ import com.au12.glovebox.canary.PhoneCanary
 import com.au12.glovebox.data.LiveStatus
 import com.au12.glovebox.data.DueStatus
 import com.au12.glovebox.data.EventLog
+import com.au12.glovebox.data.Garage
 import com.au12.glovebox.data.Outbox
 import com.au12.glovebox.data.Settings
 import com.au12.glovebox.service.CanaryLinkService
@@ -100,7 +101,7 @@ fun CanaryDeviceScreen(onPhone: Boolean, onExit: () -> Unit) {
     LaunchedEffect(state) {
         when (state) {
             is LinkState.Ready -> { opened = true; away = false }
-            is LinkState.Refused -> opened = false
+            is LinkState.Refused, is LinkState.Elsewhere -> opened = false
             else -> { delay(2_500); away = true } // a short drop isn't worth a word
         }
     }
@@ -124,6 +125,7 @@ fun CanaryDeviceScreen(onPhone: Boolean, onExit: () -> Unit) {
     }
     when (val st = state) {
         is LinkState.Refused -> CodeEntry(st.reason) { code -> CanaryPairing.retry(ctx, code) }
+        is LinkState.Elsewhere -> Column(Modifier.padding(16.dp)) { ElsewhereCard(Garage.get(ctx).current.phoneWithCanary(st.by)) { CanaryLinkService.take(ctx) } }
         is LinkState.Failed -> Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Hint(st.reason)
             Button(onClick = { CanaryPairing.retry(ctx, null) }) { Text("Try again") }

@@ -540,7 +540,8 @@ namespace CarCareTracker.Helper
         {
             if (vehicle.VehicleIdentifier == "LicensePlate")
             {
-                return vehicle.LicensePlate;
+                //Glovebox: a vehicle added by its VIN may have no plate
+                return string.IsNullOrWhiteSpace(vehicle.LicensePlate) ? Vin.Short(Vin.Of(vehicle)) : vehicle.LicensePlate;
             }
             else
             {
@@ -558,7 +559,7 @@ namespace CarCareTracker.Helper
         {
             if (vehicle.VehicleIdentifier == "LicensePlate")
             {
-                return vehicle.LicensePlate;
+                return string.IsNullOrWhiteSpace(vehicle.LicensePlate) ? Vin.Short(vehicle.Vin) : vehicle.LicensePlate;
             }
             else
             {

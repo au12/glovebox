@@ -50,6 +50,7 @@ func canaryLine(_ f: Facts) -> (text: String, color: Color) {
         if f.copying?.driving == true { return ("Connected, recording this drive", GB.green) }
         return f.onCanary > 0 ? ("Connected, \(drives(f.onCanary)) to go", GB.amber) : ("Connected, every drive is in Glovebox", GB.green)
     }
+    if f.link.elsewhere != nil { return ("\(f.elsewhere) has it for this drive", GB.green) }
     if f.link == .pairing { return ("Signing in", GB.amber) }
     return f.seenAgo == nil ? ("Connects in the car", GB.text3) : ("Connects by itself in the car", GB.green)
 }
@@ -76,6 +77,8 @@ func label(_ fix: Fix) -> String? {
     case .enable: return "Switch CANary on"
     case .signIn: return "Sign in"
     case .chooseCar: return "Choose the car"
+    case .addCar: return "Add the car"
+    case .take: return "Use this phone instead"
     case .update: return "Open CANary"
     case .retry: return "Try now"
     case .automate: return "Set it up"
@@ -87,6 +90,7 @@ func label(_ fix: Fix) -> String? {
 struct Fixer {
     var setUp: () -> Void = {}
     var chooseCar: () -> Void = {}
+    var addCar: () -> Void = {}
     var signIn: () -> Void = {}
     var automate: () -> Void = {}
 
@@ -100,6 +104,8 @@ struct Fixer {
         case .enable: Task { _ = await CanarySetup.enableOnServer(); Carrier.shared.retry(); await AppModel.shared.sync(force: true) }
         case .signIn: signIn()
         case .chooseCar: chooseCar()
+        case .addCar: addCar()
+        case .take: CanaryLink.shared.take()
         case .update: Tabs.shared.tab = .canary
         case .retry: Carrier.shared.retry(); CanaryLink.shared.poke(); PhoneCanary.shared.sendSoon()
         case .automate: automate()
@@ -120,8 +126,11 @@ struct CanarySettingsView: View {
     /// The guided setup stays on screen from the first step to the last, even once a device is picked.
     @State private var settingUp: Bool?
     @State private var choosing = false
+    @State private var adding = false
     @State private var confirmForget = false
     @State private var account = false
+    /// What the server said when it didn't take the car that was chosen.
+    @State private var why: String?
 
     private var carried: Carried? { carrier.carried(settings.canary?.device) }
 
@@ -139,19 +148,28 @@ struct CanarySettingsView: View {
         .confirmationDialog("Which car is it in?", isPresented: $choosing, titleVisibility: .visible) {
             ForEach(model.garage.vehicles) { v in Button(v.name) { choose(v) } }
         } message: {
-            Text("Its drives and odometer go to this car.")
+            Text(model.garage.canaryByVin
+                 ? "Glovebox goes by the VIN the car says, so this is only needed when it says none, or when Glovebox has it wrong. That VIN is then this car's, and its drives move along."
+                 : "Its drives and odometer go to this car.")
         }
+        .alert("Glovebox didn't take that", isPresented: Binding(get: { why != nil }, set: { if !$0 { why = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(why ?? "")
+        }
+        .sheet(isPresented: $adding) { AddCarView(newCar: carried?.newCar ?? 0) { _ in } }
     }
 
     private func choose(_ v: GVehicle) {
-        if let device = settings.canary?.device, !device.isEmpty { carrier.choose(device, vehicleId: v.id, name: v.name) }
+        if let device = settings.canary?.device, !device.isEmpty { Task { why = await carrier.choose(device, vehicleId: v.id, name: v.name) } }
         if settings.vehicleId <= 0 { settings.vehicleId = v.id }
     }
 
-    private var fixer: Fixer { Fixer(setUp: { settingUp = true }, chooseCar: { choosing = true }, signIn: { account = true }) }
+    private var fixer: Fixer { Fixer(setUp: { settingUp = true }, chooseCar: { choosing = true }, addCar: { adding = true }, signIn: { account = true }) }
 
     private func page(_ f: Facts) -> some View {
         Form {
+            if f.link.elsewhere != nil { ElsewhereSection(who: f.elsewhere) }
             if let p = Checkup.problem(f), p.fix != .code { ProblemSection(problem: p, fixer: fixer) }
             if case .refused = f.link { CodeSection() }
             stands(f)
@@ -184,21 +202,24 @@ struct CanarySettingsView: View {
                     if let canary {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
                             Circle().fill(color(canary.verdict)).frame(width: 7, height: 7)
-                            Text(canary.text).font(.gbFootnote).foregroundStyle(GB.text2)
+                            Text(f.link.elsewhere != nil ? "With another phone for this drive" : canary.text).font(.gbFootnote).foregroundStyle(GB.text2)
                         }
                     }
                 }
             }
             RouteStrip(f: f)
-            Button { Tabs.shared.tab = .canary } label: { Label("Open CANary", systemImage: "waveform.path.ecg") }
-            if !f.link.isReady { Button { link.retry(code: nil) } label: { Label("Connect now", systemImage: "arrow.clockwise") } }
+            // its pages are the phone's that has it
+            if f.link.elsewhere == nil {
+                Button { Tabs.shared.tab = .canary } label: { Label("Open CANary", systemImage: "waveform.path.ecg") }
+                if !f.link.isReady { Button { link.retry(code: nil) } label: { Label("Connect now", systemImage: "arrow.clockwise") } }
+            }
         }
     }
 
     private func latest(_ c: Carried, _ f: Facts) -> some View {
-        let km = model.garage.vehicle(c.vehicleId)?.odometerUnit == "km"
+        let car = model.garage.vehicle(c.vehicleId)
         return Section("Latest drives") {
-            ForEach(c.drives.prefix(6)) { DriveRow(d: $0, f: f, km: km) }
+            ForEach(c.drives.prefix(6)) { DriveRow(d: $0, f: f, km: car?.odometerUnit == "km", car: car?.name ?? "") }
         }
     }
 
@@ -206,14 +227,17 @@ struct CanarySettingsView: View {
         let c = carried
         let car = c.flatMap { model.garage.vehicle($0.vehicleId) }
         let old = Checkup.run(f).contains { $0.fix == .update }
+        let home = c.flatMap { model.garage.canary($0.device) }
         return Section("Details") {
             Button { choosing = c != nil } label: {
                 LabeledContent("The car it's in") {
-                    Text(car?.name ?? (!f.carName.isEmpty ? f.carName : c == nil ? "Known once it has connected" : "Choose the car"))
-                        .foregroundStyle(car == nil && c != nil && f.carName.isEmpty ? GB.redText : GB.text2)
+                    Text(whereItIs(f, car, known: c != nil))
+                        .foregroundStyle(car == nil && c != nil && f.carName.isEmpty && f.newCar == nil ? GB.redText : GB.text2)
                 }
             }
             .tint(GB.text)
+            if let home, !home.stays.isEmpty { StaysRow(home: home) }
+            DriverRow()
             if let dev = car?.canaryDevice, dev.odometer > 0 {
                 LabeledContent("Odometer") {
                     if dev.recordsOdometer {
@@ -226,6 +250,13 @@ struct CanarySettingsView: View {
             if !f.firmware.isEmpty { LabeledContent("Firmware") { StatusLabel(f.firmware, old ? GB.amber : GB.green) } }
             NavigationLink { CheckView() } label: { Text("Check everything") }
         }
+    }
+
+    private func whereItIs(_ f: Facts, _ car: GVehicle?, known: Bool) -> String {
+        if let car { return f.byVin && f.carHow == "vin" ? "\(car.name), by its VIN" : car.name }
+        if !f.carName.isEmpty { return f.carName }
+        if let n = f.newCar { return "\(n.isEmpty ? "A car" : n), not in your garage yet" }
+        return !known ? "Known once it has connected" : f.byVin && !f.heard ? "Glovebox tells from its VIN" : "Choose the car"
     }
 }
 
@@ -306,6 +337,8 @@ private struct DriveRow: View {
     let d: Drive
     let f: Facts
     let km: Bool
+    /// The car CANary is in now: a drive that went to another one says so.
+    let car: String
 
     private var when: String {
         if d.start <= 0 { return "Date not known yet" }
@@ -315,10 +348,10 @@ private struct DriveRow: View {
 
     private var stands: (String, Color) {
         switch d.stage {
-        case .delivered: return ("In Glovebox", GB.green)
+        case .delivered: return (!d.wentTo.isEmpty && !car.isEmpty && d.wentTo != car ? "Went to the \(d.wentTo)" : "In Glovebox", GB.green)
         case .here:
             if f.delivery.busy && f.delivery.drive == d.id && f.delivery.size > 0 { return ("Sending, \(percent(f.delivery.sent, f.delivery.size))%", GB.amber) }
-            return d.error.isEmpty ? ("On this phone", GB.amber) : (d.error, GB.red)
+            return d.error.isEmpty ? ("On this phone", GB.amber) : (d.error, d.tries == 0 ? GB.amber : GB.red) // someone else sending it is nothing wrong
         case .collecting:
             if d.recording { return ("Recording", GB.amber) }
             if let c = f.copying, c.drive == d.id, c.size > 0 { return ("Copying, \(percent(c.have, c.size))%", GB.amber) }
@@ -334,7 +367,7 @@ private struct DriveRow: View {
                 Text("\(far), \((d.durationS + 30) / 60) min").font(.gbFootnote).foregroundStyle(GB.text2)
             }
             Spacer()
-            StatusLabel(stands.0, stands.1).font(.gbCallout).lineLimit(1)
+            StatusLabel(stands.0, stands.1).font(.gbCallout).lineLimit(2).multilineTextAlignment(.trailing)
         }
     }
 }
@@ -436,12 +469,16 @@ struct CanarySetupView: View {
     @State private var old = CanarySetup.OldWay.idle
     @State private var enabling = false
     @State private var enableError: String?
+    @State private var adding = false
+    /// What the server said when it didn't take the car that was chosen.
+    @State private var why: String?
 
     private var found: PairedCanary? { settings.canary.flatMap { before?.contains($0.id) == false ? $0 : nil } }
     private var state: LinkState { found.flatMap { link.states[$0.id] } ?? .off }
     private var ready: Bool { state.isReady }
     private var carried: Carried? { state.deviceId.flatMap(carrier.carried) }
-    private var carKnown: Bool { (carried?.vehicleId ?? 0) > 0 }
+    /// In the garage, or found by its VIN and not in it yet: then there is a car to add, not one to choose.
+    private var carKnown: Bool { (carried?.vehicleId ?? 0) > 0 || (carried?.newCar ?? 0) != 0 }
     private var heard: Bool { ready && (state.collects ? carried?.checkinDelivered == true : old == .heard) }
 
     var body: some View {
@@ -451,12 +488,20 @@ struct CanarySetupView: View {
                     .font(.gbFootnote).foregroundStyle(GB.text2)
             }
             step(1, "Find CANary", done: found != nil, current: found == nil, summary: found?.name) { find }
-            step(2, "Connect", done: ready, current: found != nil && !ready, summary: state.readyName ?? found?.name) { connect }
+            step(2, "Connect", done: ready || state.elsewhere != nil, current: found != nil && !ready && state.elsewhere == nil, summary: state.readyName ?? found?.name) { connect }
             if case .refused = state { CodeSection() }
-            step(3, "The car", done: ready && carKnown, current: ready && !carKnown, summary: carSummary) { chooseCar }
-            step(4, "Glovebox hears from it", done: heard, current: ready && carKnown && !heard, summary: "It just did") { glovebox }
-            if heard { works }
+            if case let .elsewhere(_, _, by, _) = state { goesAlong(by) } else {
+                if model.garage.canaryByVin && state.collects {
+                    // Glovebox tells the car from its VIN: hearing from it and knowing the car are one step
+                    step(3, "Glovebox knows the car", done: heard && carKnown, current: ready && !(heard && carKnown), summary: carSummary) { if heard { chooseCar } else { glovebox } }
+                } else {
+                    step(3, "The car", done: ready && carKnown, current: ready && !carKnown, summary: carSummary) { chooseCar }
+                    step(4, "Glovebox hears from it", done: heard, current: ready && carKnown && !heard, summary: "It just did") { glovebox }
+                }
+                if heard && carKnown { works }
+            }
         }
+        .sheet(isPresented: $adding) { AddCarView(newCar: carried?.newCar ?? 0) { _ in } }
         .onAppear {
             if before == nil {
                 before = Set(settings.canaries.map(\.id))
@@ -475,9 +520,20 @@ struct CanarySetupView: View {
     }
 
     private var carSummary: String? {
-        guard let c = carried, c.vehicleId > 0 else { return nil }
+        guard let c = carried else { return nil }
+        if c.vehicleId <= 0 { return c.newCar == 0 ? nil : "\(c.newCarName.isEmpty ? "A new car" : c.newCarName), not in your garage yet" }
         let name = model.garage.vehicle(c.vehicleId)?.name ?? c.vehicleName
-        return c.picked ? name : "\(name), by itself"
+        return c.picked ? name : c.how == "vin" ? "\(name), by its VIN" : "\(name), by itself"
+    }
+
+    /// Set up, but another phone has it right now.
+    private func goesAlong(_ by: String) -> some View {
+        Section {
+            Label("This phone is set up", systemImage: "checkmark.circle.fill").foregroundStyle(GB.greenText).font(.gbHeadline)
+            Text("It goes along from now on. \(model.garage.phoneWithCanary(by)) has CANary right now, and it talks to one phone at a time.").font(.gbCallout).foregroundStyle(GB.text2)
+            Button("Done") { onDone() }
+            Button("Use this phone instead") { link.take() }
+        }
     }
 
     private func tellOld() async { await CanarySetup.oldWay(carried?.vehicleId ?? 0) { old = $0 } }
@@ -528,8 +584,9 @@ struct CanarySetupView: View {
     @ViewBuilder private var chooseCar: some View {
         Text("Which car is it plugged into? Glovebox couldn't tell from the car's VIN.").foregroundStyle(GB.text2)
         ForEach(model.garage.vehicles) { v in
-            Button(v.name) { if let d = state.deviceId { carrier.choose(d, vehicleId: v.id, name: v.name) } }
+            Button(v.name) { if let d = state.deviceId { Task { why = await carrier.choose(d, vehicleId: v.id, name: v.name) } } }
         }
+        if let why { Text(why).font(.gbFootnote).foregroundStyle(GB.redText) }
         if model.garage.vehicles.isEmpty { Text("No cars on this phone yet. Add one in Glovebox, then sync.").foregroundStyle(GB.orangeText) }
     }
 
@@ -575,6 +632,10 @@ struct CanarySetupView: View {
     private var works: some View {
         Section {
             Label("It works", systemImage: "checkmark.circle.fill").foregroundStyle(GB.greenText).font(.gbHeadline)
+            if let c = carried, c.vehicleId <= 0, c.newCar != 0 {
+                Text("It is in a car that isn't in your garage yet. Its drives are kept until you add it.").font(.gbCallout).foregroundStyle(GB.text2)
+                Button { adding = true } label: { Label("Add the car", systemImage: "plus") }
+            }
             Text("Nothing else to set up. In the car the phone connects by itself, and every drive and the odometer reach Glovebox, now or as soon as the phone is online." +
                  (state.collects ? "" : " This CANary runs older firmware that needs the phone the whole time: update it from its page when you're parked, Settings › Update CANary."))
                 .font(.gbCallout).foregroundStyle(GB.text2)

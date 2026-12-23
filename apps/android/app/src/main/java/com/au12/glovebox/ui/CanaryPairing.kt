@@ -34,6 +34,8 @@ class CanaryPairing(private val activity: ComponentActivity) {
     private val cdm = activity.getSystemService(CompanionDeviceManager::class.java)
     private var handled: String? = null
     private var code: String? = null
+    /** The one that was asked for, by Glovebox's name for it. */
+    private var wanted: String? = null
 
     private val launcher = activity.registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
         if (res.resultCode != Activity.RESULT_OK) return@registerForActivityResult
@@ -50,12 +52,17 @@ class CanaryPairing(private val activity: ComponentActivity) {
         device?.let { saved(it.address, (p as? ScanResult)?.scanRecord?.deviceName) }
     }
 
-    /** Looks for CANary nearby, or for the one at [address]; [typedCode] is used when Glovebox has no code for the car. */
-    fun start(typedCode: String?, address: String? = null) {
+    /**
+     * Looks for CANary nearby, for the one at [address], or for the one Glovebox knows as [device] (it calls itself by
+     * the last four characters of that); [typedCode] is used when Glovebox has no code for the car.
+     */
+    fun start(typedCode: String?, address: String? = null, device: String? = null) {
         handled = null
         code = typedCode
+        wanted = device
         val filter = BluetoothLeDeviceFilter.Builder()
             .setScanFilter(ScanFilter.Builder().apply { if (address != null) setDeviceAddress(address) else setServiceUuid(ParcelUuid(BleConnection.SERVICE)) }.build())
+            .apply { if (address == null && device != null && device.length > 4) setNamePattern(java.util.regex.Pattern.compile(java.util.regex.Pattern.quote("CANary-" + device.takeLast(4)), java.util.regex.Pattern.CASE_INSENSITIVE)) }
             .build()
         val request = AssociationRequest.Builder().addDeviceFilter(filter).setSingleDevice(true).build()
         val cb = object : CompanionDeviceManager.Callback() {
@@ -79,7 +86,7 @@ class CanaryPairing(private val activity: ComponentActivity) {
     private fun saved(mac: String, name: String?) {
         if (handled == mac) return
         handled = mac
-        Settings.get(activity).sawCanary(mac.uppercase(), name ?: "CANary", "")
+        Settings.get(activity).sawCanary(mac.uppercase(), name ?: "CANary", wanted.orEmpty())
         PresenceService.watch(activity, mac.uppercase(), true)
         EventLog.log("CANary found: ${name ?: "?"}")
         CanaryLinkService.send(activity, CanaryLinkService.ACTION_START) { code?.let { putExtra(CanaryLinkService.EXTRA_CODE, it) } }

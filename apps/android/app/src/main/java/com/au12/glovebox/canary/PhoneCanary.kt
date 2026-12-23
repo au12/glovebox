@@ -46,10 +46,15 @@ object PhoneCanary {
         return s.phoneCanary && s.dongleMac != null && s.signedIn && s.vehicleId > 0 && CanaryNative.loaded && serverTakesIt(context, s.vehicleId)
     }
 
-    /** CANary is switched on there, and this car has no CANary device that does all of this better. */
+    /**
+     * CANary is switched on there, and the car has no CANary device that does all of this better. A car has one OBD port,
+     * so with a CANary in it the dongle is in another one; a server that goes by the VIN (0.14) finds out which. Unless
+     * this phone has that CANary connected right now: then both are here, on a splitter.
+     */
     private fun serverTakesIt(context: Context, vehicleId: Int): Boolean {
         val g = Garage.get(context).current
-        return g.canaryOnServer && g.vehicle(vehicleId)?.canaryDevice?.takeIf { !it.onPhone } == null
+        val device = g.vehicle(vehicleId)?.canaryDevice?.takeIf { !it.onPhone } ?: return g.canaryOnServer
+        return g.canaryOnServer && g.canaryByVin && CanaryLinkService.states.value.values.none { it is LinkState.Ready && it.deviceId == device.id }
     }
 
     private fun dir(context: Context) = File(context.filesDir, "canary")
@@ -92,6 +97,7 @@ object PhoneCanary {
             return false
         }
         EventLog.log("CANary: running on the phone")
+        CanaryNative.phoneName(handle, Settings.get(context).phoneName)
         configure(context)
         if (link != null) attach(link)
         return true
@@ -128,6 +134,9 @@ object PhoneCanary {
 
     /** What the engine knows about the car; null while it isn't running. */
     fun now(): EngineNow? = if (handle == 0L) null else EngineNow.of(CanaryNative.now(handle))
+
+    /** The VIN of the car the dongle is in; "?" while it may be another car than before, "" when it isn't known. */
+    fun vin(): String = if (handle == 0L) "" else String(CanaryNative.vin(handle), Charsets.US_ASCII)
 
     /** Points the engine at this phone's Glovebox server, token and car. */
     fun configure(context: Context) {

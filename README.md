@@ -34,6 +34,7 @@ Glovebox runs on the same code base and reads and writes exactly the same data, 
 - **A vehicle overview built around upcoming work.** The old dashboard of charts is replaced with what's coming up (with progress through each interval and an estimate of when it'll be due at your driving pace), recent history and the numbers that matter. Charts are still one tap away.
 - **Phone-first.** Bottom navigation, one-tap quick add for every record type, bottom-sheet forms and lists that turn into cards on small screens.
 - **Notes that read like notes.** Clicking a note shows the rendered markdown and its attachments. Editing is a button away instead of the default.
+- **The VIN one tap away.** **View VIN** under a car's name opens the label from its door frame: a barcode a parts counter can scan, and the number to copy. Adding a car takes its VIN, typed or scanned with the phone, and fills in the rest. See [The VIN of every car](docs/vin.md).
 - **Attachments open in the app.** Images, PDFs (rendered in the page, with zoom), video, audio, text, CSV and markdown open in a full-screen viewer with swipe and arrow-key navigation. Downloading is still there.
 - **Push notifications with ntfy.** Get a notification when a reminder is coming up, due soon, urgent or overdue, with quiet hours and optional repeats for overdue items.
 - **Service goals.** Group reminders into one repeating job: an oil change with its filter and tire rotation, a state inspection and its points, a major service. Lines due with the job show inside its row and ride along in its notification; one due sooner keeps its own row. **Log it** ticks off the lines done (the rest stay due) in one service record. Starters for oil, brakes, inspection and the big interval, in miles, kilometres or hours. See [Service goals](docs/goals.md).
@@ -157,6 +158,8 @@ Every account sets up its own notifications. Tokens and passwords are stored on 
 - **What the car says about itself:** its own self-test results against their limits, battery health around each start, and on cars that count down to their next service, an optional reminder that follows the car. See [docs/canary.md](docs/canary.md).
 - **Every drive, day by day,** with the raw recording behind it: pick any of the logged readings to chart, or download the log itself.
 - **Prints as a report** you can hand to a mechanic, explanations included.
+- **Goes by the VIN, not by who set it up.** Move a CANary to another car and its drives go to that one. In a car that isn't in your garage, Glovebox offers to add it, year, make and model filled in. See [Which car a CANary is in](docs/canary.md#which-car-a-canary-is-in).
+- **Any phone may come along.** The first to connect has CANary for the drive, the other steps in when it leaves, and the mileage log knows whose drive it was.
 - **Notifications through ntfy** when a warning, a critical finding or a stored code first appears, plus a short summary when a week has ended. A backlog uploaded days late does not page you.
 
 <table>
@@ -168,14 +171,14 @@ Every account sets up its own notifications. Tokens and passwords are stored on 
 
 ### Connecting a device
 
-The easy way is the [Glovebox app](docs/apps.md#canary-and-the-phone): in the car with the ignition on, open **Settings > Car device > Add a device** and tap the one it finds. The app works out which car it is in and shows "It works" once Glovebox has heard from it (switching CANary on first if you're the owner account). From then on the phone connects by itself in the car, collects every drive and delivers it, now or when it's next online. Nothing has to be set on the device.
+The easy way is the [Glovebox app](docs/apps.md#canary-and-the-phone): in the car with the ignition on, open **Settings > Car device > Add a device** and tap the one it finds. Glovebox knows the car by its VIN, or offers to add it, and the app shows "It works" once Glovebox has heard from the device (switching CANary on first if you're the owner account). From then on the phone connects by itself in the car, collects every drive and delivers it, now or when it's next online. Nothing has to be set on the device.
 
 No CANary device? An ordinary **OBD dongle** with Bluetooth works too: the app reads the car through it while you drive, more slowly and only with the phone in the car. See [The car's device](docs/apps.md#the-cars-device). For a dongle nobody has tried, **Test an OBD dongle** in the app makes the file that gets it supported.
 
 Without the app:
 
 1. Turn on **Admin > CANary**.
-2. Open the vehicle, choose **CANary**, then **Settings**, and note the three values shown: the address of your Glovebox, the vehicle number and, if your Glovebox has a login, a key (the page makes one for you).
+2. Open the vehicle, choose **CANary**, then **Settings**, and note the values shown: the address of your Glovebox, a key if your Glovebox has a login (the page makes one for you), and the vehicle number, which only counts for a car that gives no VIN.
 3. Enter them on the device's own page under **Settings > Glovebox**. The first check-in appears within a minute.
 
 Either way, nothing is sent anywhere but your Glovebox. **Admin > CANary** shows every device, when Glovebox last heard from it, and its key.
@@ -201,6 +204,7 @@ If the package page on GitHub shows the image as private after the first build, 
 
 - [CANary in Glovebox](docs/canary.md): the switch, the device API, what is kept and how a week of drives becomes a report
 - [Help, debug mode and reports](docs/debug.md): checking each step, the one file to send, what debug mode records and what it never does
+- [The VIN of every car](docs/vin.md): the label, scanning, filling in a car from its VIN, and what is asked of whom
 - [Phone apps](docs/apps.md): the Android and iPhone apps, signing a phone in, linking one with a QR code, CANary over Bluetooth, and the routes the apps use
 - [Development](docs/development.md): building, tests, releases and continuous integration
 - [Roadmap](ROADMAP.md): what shipped, what is planned (the iPhone and Android apps among it) and what was decided against

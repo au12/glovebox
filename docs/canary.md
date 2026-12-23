@@ -49,12 +49,71 @@ While it is off:
 
 Switching it off again hides everything and keeps every file. The choice is stored in `data/canary/server.json`. One exception to "off by default": a server that already holds CANary data from the earlier `canary` image starts with the switch on, so updating changes nothing for it.
 
+## Which car a CANary is in
+
+The car says it itself. From CANary 0.10 and Glovebox 0.14 every check-in and every drive goes by the **VIN** CANary
+read in that car, not by what someone chose on a phone or what the device was set up for. A CANary stays in its
+car; the phones are the ones that change, with whoever drives.
+
+**Moved to another car,** it needs no new setup. CANary reads the VIN at every start, and Glovebox puts each drive on
+the car it was made in: drives still waiting from the car before go to that one, new ones to the new car. The
+device moves along, its odometer counts for the new car, and you get a notice (on the phone, and through ntfy if that
+is on). One CANary can go through a whole fleet this way, a day in each van.
+
+**In a car that isn't in your garage,** Glovebox keeps the drives and asks, on the garage page and in the apps:
+
+- **Add it to the garage.** Year, make, model and fuel are filled in from the VIN; the drives join it.
+- **It's one of mine.** For a car that is there without its VIN. It gets the VIN and the drives.
+- **Not my car.** What was kept of it goes, and nothing more is kept while CANary is in that car. Undo it under
+  **Admin > CANary**.
+
+![A car that isn't in the garage yet](screenshots/desktop-new-car.jpg)
+
+How it decides, in order:
+
+1. The car with that VIN, or the one somebody said it is.
+2. The car the device was in or set up for, when that one has no VIN yet and its make, year and odometer don't say
+   otherwise. It gets the VIN.
+3. The only car it can be, by maker, model year and model. It gets the VIN.
+4. A new car.
+
+It never picks one of two. A VIN that is a character or two away from one of your cars' is probably that car's, mistyped:
+the question then offers to put it right. A car someone else on the same server keeps, and hasn't shared with you, is
+refused rather than offered as new.
+
+**A car that gives no VIN** (many from before 2008) stays the one its CANary was last in. If the device was unplugged in
+between, the odometer has to fit; if it doesn't, Glovebox asks. The first time, with several cars in the garage, it asks too.
+
+**Where it has been** lists every car a CANary was in, since when and how that is known: on the car's CANary settings,
+under **Admin > CANary** and in the apps (**Settings > Car device**). **It's in another car** beside it corrects
+Glovebox when it is wrong, and takes the drives recorded with that VIN along.
+
+![Where a CANary has been](screenshots/desktop-canary-history.jpg)
+
+### Several phones
+
+One phone has CANary at a time: the first that connects keeps it for the drive. Another paired phone is told who has it
+and keeps off. When the first has been gone for a minute the next one can step in, and **Use this phone instead** takes it
+over at once. See [Phone apps](apps.md#two-phones-in-one-car).
+
+The server has a lock of its own, for a drive that two phones hold copies of, or that a phone and CANary's own Wi-Fi would
+send at the same moment: one sends it, the other is told who does and when to ask again (409, `"code": "busy"`). A drive that
+arrives twice is kept once.
+
+### Who drove
+
+From CANary 0.10 a drive carries the phone that was along the longest. The page of the drive and the mileage log then
+name its owner. A phone goes by the name of its account; where two phones share a sign-in, give each a name
+(**Driver with this phone** in the app, or **Admin > CANary > Who drove**). Any one drive can be changed in the
+[mileage log](#mileage-log).
+
 ## How drives arrive
 
 **Through a phone** (CANary 0.8 and Glovebox 0.12). In the car the phone copies the check-in and the drives
 over Bluetooth, the current drive as it is being recorded. Whenever it is online, with or without the car, it
 brings them here with its own token: the check-in (`&via=phone&at=<when it was made>&phone=<which>`), the vehicle
-profile if the reply asks for it, then the drives, each going on from where the server says it stopped. A
+profile if the reply asks for it, then the drives, each with the VIN it was recorded with and each going on from where the
+server says it stopped. A
 check-in that is older than the one already here doesn't replace it, but its odometer still counts for its day.
 
 **On its own,** when the car is in range of a Wi-Fi network CANary knows:
@@ -87,14 +146,30 @@ redirect to the login page.
 
 | Request | Purpose | Reply |
 | --- | --- | --- |
-| `GET /api/canary/hello` | Is this a CANary-aware server? | `{"canary_api":1,"server":"Glovebox","version":"0.2.0"}` |
-| `POST /api/canary/checkin?vehicleId=N` | Check in; JSON body below | `{"ok":true,"have_profile":true,"time":1795412906,"odometer":{"recorded":true,"value":103002,"unit":"mi"}}` |
+| `GET /api/canary/hello` | Is this a CANary-aware server? | `{"canary_api":1,"server":"Glovebox","version":"0.14.0","routes_by_vin":1}` |
+| `POST /api/canary/checkin?vehicleId=N` | Check in; JSON body below | `{"ok":true,"have_profile":true,"time":1795412906,"how":"vin","vehicle_id":3,"vehicle":"2018 Volkswagen Tiguan","odometer":{"recorded":true,"value":103002,"unit":"mi"}}` |
 | `PUT /api/canary/profile?hash=H` | Store the resolved vehicle profile (JSON body, at most 1 MB). `H` is the FNV-1a 32-bit hash of the body in hex | `{"ok":true}` |
-| `GET /api/canary/trips/{id}/status?vehicleId=N` | How much of this drive is on the server | `{"ok":true,"received":65536,"complete":false}` |
-| `POST /api/canary/trips/{id}/chunk?vehicleId=N&offset=O&total=T&crc=C&device=D&start=S` | One piece of the raw log as the request body | `{"ok":true,"received":131072,"complete":false}` |
+| `GET /api/canary/trips/{id}/status?vehicleId=N&vin=V&device=D` | How much of this drive is on the server | `{"ok":true,"received":65536,"complete":false}` |
+| `POST /api/canary/trips/{id}/chunk?vehicleId=N&vin=V&offset=O&total=T&crc=C&device=D&start=S` | One piece of the raw log as the request body | `{"ok":true,"received":131072,"complete":false}` |
 
-Errors come back as `{"ok":false,"error":"..."}` with status 400, 404 (no such vehicle), 413 (piece
+Errors come back as `{"ok":false,"error":"..."}` with status 400, 403, 404 (no such vehicle), 409, 413 (piece
 too large) or 500.
+
+**Which car.** `vehicleId` is what the sender believes and may be left out or 0; the VIN decides (from 0.14, which says
+`routes_by_vin`). For a drive, `vin` is the one it was recorded with, `-` for a car that gives none and `?` when CANary had
+been unplugged and can't tell. Without `vin` the drive goes by what its recording says, else by `vehicleId`, as before. The
+answers say where it went:
+
+| In the reply | Meaning |
+| --- | --- |
+| `how` | How the car is known: `vin`, `person` (someone said so), `setup`, `guess`, `only`, `stayed` (no VIN: where it was all along), `unsure`, `new`, `unknown`, `not_mine` |
+| `vehicle_id`, `vehicle` | The car, when it is in the garage |
+| `new_car` | `{"id", "vin", "name"}`: a car that isn't in the garage yet |
+| `moved_from` | `{"vehicle_id", "vehicle"}`: this check-in moved the device here from another car |
+| `ignored` | `true`: someone said this isn't their car, so nothing was kept. The sender may let go of it |
+
+`403` with `"code": "not_yours"` and `vehicle`: it is someone else's car on this server. `409` with `"code": "busy"`,
+`by` and `retry_s`: somebody else is sending this drive right now.
 
 **Check-in body.** Every field is optional; a server reads what it understands and ignores the rest:
 
@@ -125,7 +200,9 @@ database is not touched, so it makes no difference whether Glovebox runs on Lite
 
 ```
 data/canary/
+  devices.json                  which car each CANary is in and has been in, whose phone is which, cars said not to be yours
   profiles/<hash>.json          vehicle profiles, shared by every vehicle that uses them
+  new/<number>/                 a car that isn't in the garage yet: its drives, as below, until it is added
   v<vehicle>/
     device.json                 the last check-in
     settings.json               this vehicle's CANary settings
@@ -233,17 +310,17 @@ With CANary 0.2.0 or later on the device:
 
 ## Another car
 
-CANary belongs to the car whose VIN it reported first. Plugged into another car (to look one over
-before buying it, with **Check a car** on CANary's pages, or a friend's car), its check-ins record no
-odometer or service counters, and its drives are accepted but not kept, so nothing from that car lands
-in this vehicle's records. If CANary reports only the other car for a week, that car becomes its home.
+Looking a car over before you buy it (**Check a car** on CANary's pages), or lending CANary to a friend? Nothing from
+that car lands on one of yours: it shows up as [a car that isn't in your garage](#which-car-a-canary-is-in). Say **Not my
+car** and nothing of it is kept; back in your own car, CANary goes on as before.
 
 ## Mileage log
 
 **Mileage log** on the report lists the drives CANary recorded between two dates: date, start time,
-minutes, the car's odometer at the start and end (when CANary read it), the distance, and a purpose
-you pick per drive (business, personal, commute, medical, charity), with totals per purpose. Print it
-or download it as CSV for taxes or reimbursements. Purposes are kept in `data/canary` (`purposes.json`).
+minutes, the car's odometer at the start and end (when CANary read it), the distance, [who
+drove](#who-drove), and a purpose you pick per drive (business, personal, commute, medical, charity), with totals per
+purpose. Print it or download it as CSV for taxes or reimbursements. Purposes, and drivers you changed, are kept in
+`data/canary` (`purposes.json`, `drivers.json`).
 
 ## Safety recalls
 

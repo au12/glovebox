@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Retakes Glovebox's screenshots against made-up data.
 
-    cd out && ./CarCareTracker &                      # a Glovebox with an EMPTY data folder
+    cd out && LANG=en_US.UTF-8 ./CarCareTracker &     # a Glovebox with an EMPTY data folder
     python3 tools/screens/screens.py http://127.0.0.1:8080 docs/screenshots
 
 It fills the server with three invented vehicles and their records, turns CANary on, uploads the
-recorded test drive from tools/CanarySelfTest/fixtures, and saves desktop-*.jpg and mobile-*.jpg.
+recorded test drive from tools/CanarySelfTest/fixtures, puts that CANary in two cars one after the
+other and a second one in a car that isn't in the garage (its make and model come from NHTSA, so
+this needs the internet), and saves desktop-*.jpg and mobile-*.jpg.
 Last, it turns sign-in on (owner "adam", password "glovebox-demo"), adds two people, phones, an
 invite and a key, sets the CANary device up with a key of its own, and saves the admin page
 (desktop-admin-*.jpg, mobile-admin-*.jpg).
@@ -31,6 +33,7 @@ from playwright.sync_api import sync_playwright
 REPO = Path(__file__).resolve().parents[2]
 FIXTURES = REPO / "tools" / "CanarySelfTest" / "fixtures"
 TODAY = dt.date.today()
+TIGUAN, BMW = "3VV2B7AX5JM012345", "WBA4B3C57GG000001"  # made up, as everything here
 
 
 def call(base, method, path, body=None, form=None, ctype="application/json"):
@@ -58,16 +61,17 @@ def seed(base):
     if call(base, "GET", "/api/vehicles"):
         raise SystemExit("This Glovebox already has vehicles. Start one with an empty data folder.")
     garage = [
-        ("2018", "Volkswagen", "Tiguan", "KLM-4821", 103000),
-        ("2016", "BMW", "435i xDrive", "RVT-2260", 86400),
-        ("2009", "Toyota", "Tacoma", "HAUL-09", 187300),
+        ("2018", "Volkswagen", "Tiguan", "KLM-4821", 103000, TIGUAN),
+        ("2016", "BMW", "435i xDrive", "RVT-2260", 86400, BMW),
+        ("2009", "Toyota", "Tacoma", "HAUL-09", 187300, "5TETX22N89Z000001"),
     ]
     ids = []
-    for year, make, model, plate, odo in garage:
+    for year, make, model, plate, odo, vin in garage:
         reply = call(base, "POST", "/api/vehicles/add", {"year": year, "make": make, "model": model, "identifier": "LicensePlate",
                                                          "licensePlate": plate, "fuelType": "Gasoline"})
         vid = reply["additionalData"]["vehicleId"]
         ids.append(vid)
+        call(base, "PUT", f"/api/app/vehicles/{vid}/vin", {"vin": vin})
         q = f"?vehicleId={vid}"
         for back, miles in ((-200, 6100), (-120, 3900), (-45, 1500), (-2, 60)):
             call(base, "POST", "/api/vehicle/odometerrecords/add" + q, {"date": day(back), "odometer": str(odo - miles), "notes": ""})
@@ -98,7 +102,12 @@ def seed(base):
     for b in profile:
         h = ((h ^ b) * 0x01000193) & 0xFFFFFFFF
     phash, now, v = f"{h:08x}", int(time.time()), ids[0]
-    call(base, "POST", f"/api/canary/checkin?vehicleId={v}", {"device": "canary-demo01", "fw": "0.1.3", "board": "wican-pro", "vin": "3VV2B7AX5JM012345",
+    # it was in the BMW before: brought by a phone, since that says when
+    for back, vin, km in ((26, BMW, 138900.0), (12, TIGUAN, 165200.0)):
+        at = now - back * 86400
+        call(base, "POST", f"/api/canary/checkin?via=phone&at={at}&phone=Pixel%209%203f2",
+             {"device": "canary-demo01", "name": "CANary-mo01", "fw": "0.10.0", "board": "wican-pro", "vin": vin, "odometer_km": km, "odometer_time": at, "state": "off", "time": at})
+    call(base, "POST", f"/api/canary/checkin?vehicleId={v}", {"device": "canary-demo01", "name": "CANary-mo01", "fw": "0.10.0", "board": "wican-pro", "vin": "3VV2B7AX5JM012345",
                                                                "profile": {"id": "vw-tiguan-mk2", "name": "Volkswagen Tiguan (2018+, 2.0 TSI)", "hash": phash},
                                                                "odometer_km": 165766.4, "odometer_time": now, "battery_v": 12.6, "state": "off", "time": now, "tz_offset_min": -300,
                                                                "battery": {"rest_v": 12.52, "crank_v": 10.4, "off_h": 11.2}})
@@ -112,12 +121,41 @@ def seed(base):
     return ids
 
 
+def found(base):
+    """A second CANary, in a car that isn't in the garage, with two drives."""
+    now = int(time.time())
+    raw = gzip.decompress((FIXTURES / "trip.cnl.gz").read_bytes())
+    call(base, "POST", "/api/canary/checkin", {"device": "canary-demo02", "name": "CANary-mo02", "fw": "0.10.0", "board": "wican-pro", "vin": "1FTFW1E51NFA00001",
+                                               "odometer_km": 48210.0, "odometer_time": now, "state": "off", "time": now})
+    other = raw.replace(b"3VV2B7AX5JM012345", b"1FTFW1E51NFA00001")
+    for n in range(2):
+        call(base, "POST", f"/api/canary/trips/{TODAY:%Y%m%d}T1{n}0000Z-dem{n}/chunk?vin=1FTFW1E51NFA00001&offset=0&total={len(other)}"
+                           f"&crc={zlib.crc32(other) & 0xFFFFFFFF:08x}&device=canary-demo02&start={now - 9000 + n * 3000}", other, ctype="application/octet-stream")
+    for _ in range(20):  # the lookup answers a moment later
+        cars = call(base, "GET", "/api/app/sync")["newCars"]
+        if cars and cars[0]["model"]:
+            break
+        time.sleep(1)
+
+
+def sections(browser, base):
+    """Switches every section on, which a new server leaves to its owner."""
+    pg = browser.new_page()
+    pg.goto(base + "/Home/Index?tab=settings", wait_until="networkidle")
+    pg.wait_for_selector("#visibleTabs input", state="attached", timeout=15000)
+    with pg.expect_response("**/Home/WriteToSettings"):
+        pg.evaluate("document.querySelectorAll('#visibleTabs input[type=checkbox]').forEach(c => c.checked = true); updateSettings()")
+    pg.close()
+
+
 def shoot(base, out, ids):
     out.mkdir(parents=True, exist_ok=True)
     sizes = {"desktop": (1440, 900, False), "mobile": (390, 844, True)}
     pages = [
         ("garage", "/Home/Index", None),
         ("overview", f"/Vehicle/Index?vehicleId={ids[0]}", None),
+        ("vin", f"/Vehicle/Index?vehicleId={ids[0]}", "vin"),
+        ("canary-history", f"/Vehicle/Index?vehicleId={ids[0]}", "stays"),
         ("canary", f"/Vehicle/Index?vehicleId={ids[0]}", "canary"),
         ("canary-own-tests", f"/Vehicle/Index?vehicleId={ids[0]}", "selftests"),
     ]
@@ -125,6 +163,7 @@ def shoot(base, out, ids):
     with sync_playwright() as p:
         chrome = os.environ.get("CHROME")
         browser = p.chromium.launch(executable_path=chrome) if chrome else p.chromium.launch()
+        sections(browser, base)
         for size, (w, h, mobile) in sizes.items():
             ctx = browser.new_context(viewport={"width": w, "height": h}, device_scale_factor=2, is_mobile=mobile, has_touch=mobile)
             pg = ctx.new_page()
@@ -142,6 +181,29 @@ def shoot(base, out, ids):
                                   clip={"x": 0, "y": box["y"] - 16, "width": w, "height": min(box["height"] + 32, h - box["y"] + 16)})
                     print("saved", f"{size}-{name}.jpg")
                     continue
+                if then == "vin":
+                    pg.locator(".gb-vin-toggle").first.click()
+                    pg.wait_for_timeout(900)
+                    box = pg.locator(".gb-ov-hero").first.bounding_box()
+                    pg.screenshot(path=str(out / f"{size}-{name}.jpg"), type="jpeg", quality=88,
+                                  clip={"x": 0, "y": 0, "width": w, "height": h} if mobile else {"x": box["x"] - 24, "y": box["y"] - 16, "width": min(box["width"] + 48, w - box["x"] + 24), "height": box["height"] + 32})
+                    print("saved", f"{size}-{name}.jpg")
+                    continue
+                if then == "stays":
+                    pg.evaluate("document.getElementById('canary-tab').click()")
+                    pg.wait_for_selector("#canary-tab-pane .cn-verdict, #canary-tab-pane h3", timeout=15000)
+                    pg.evaluate("canarySettings()")
+                    pg.wait_for_selector("#canarySettingsModal .gb-stays-move", timeout=15000)
+                    pg.wait_for_timeout(500)
+                    head = pg.locator("#canarySettingsModal h3", has_text="Which car it is in")
+                    head.evaluate("h => h.scrollIntoView({block: 'start'})")
+                    pg.wait_for_timeout(400)
+                    top, last = head.bounding_box(), pg.locator("#canarySettingsModal .gb-stays-move").bounding_box()
+                    body = pg.locator("#canarySettingsModal .modal-content").bounding_box()
+                    pg.screenshot(path=str(out / f"{size}-{name}.jpg"), type="jpeg", quality=90,
+                                  clip={"x": body["x"], "y": top["y"] - 4, "width": body["width"], "height": last["y"] + last["height"] - top["y"] + 24})
+                    print("saved", f"{size}-{name}.jpg")
+                    continue
                 if then == "canary":
                     pg.evaluate("document.getElementById('canary-tab').click()")
                     pg.wait_for_selector("#canary-tab-pane .cn-verdict, #canary-tab-pane h3", timeout=15000)
@@ -150,6 +212,29 @@ def shoot(base, out, ids):
                 pg.wait_for_timeout(900)
                 pg.screenshot(path=str(out / f"{size}-{name}.jpg"), type="jpeg", quality=88)
                 print("saved", f"{size}-{name}.jpg")
+            ctx.close()
+        # the README's two: a car on the desk by day and on the phone by night
+        for name, (w, h, mobile), scale, scheme in (("desktop-overview-light", sizes["desktop"], 1, "light"), ("mobile-overview-dark", sizes["mobile"], 2, "dark")):
+            ctx = browser.new_context(viewport={"width": w, "height": h}, device_scale_factor=scale, is_mobile=mobile, has_touch=mobile, color_scheme=scheme)
+            pg = ctx.new_page()
+            pg.goto(f"{base}/Vehicle/Index?vehicleId={ids[0]}", wait_until="networkidle")
+            if scheme == "dark":
+                pg.evaluate("document.documentElement.setAttribute('data-bs-theme', 'dark')")
+            pg.wait_for_timeout(1500)
+            if mobile:
+                pg.evaluate("window.scrollTo(0, document.querySelector('.gb-ov-ident').getBoundingClientRect().top + window.scrollY - 60)")
+                pg.wait_for_timeout(500)
+            pg.screenshot(path=str(out / f"{name}.png"))
+            print("saved", f"{name}.png")
+            ctx.close()
+        found(base)
+        for size, (w, h, mobile) in sizes.items():
+            ctx = browser.new_context(viewport={"width": w if mobile else 1000, "height": h}, device_scale_factor=2, is_mobile=mobile, has_touch=mobile)
+            pg = ctx.new_page()
+            pg.goto(base + "/Home/Index", wait_until="networkidle")
+            pg.wait_for_timeout(700)
+            pg.locator(".gb-newcar").first.screenshot(path=str(out / f"{size}-new-car.jpg"), type="jpeg", quality=90)
+            print("saved", f"{size}-new-car.jpg")
             ctx.close()
         people(base, ids)
         for size, (w, h, mobile) in sizes.items():
@@ -209,7 +294,7 @@ def people(base, ids):
     setup = with_key("POST", f"/api/app/canary/setup?vehicleId={ids[0]}", owner, {})
     now = int(time.time())
     with_key("POST", f"/api/canary/checkin?vehicleId={ids[0]}", setup["apiKey"],
-             {"device": "canary-demo01", "name": "CANary-7F3A", "fw": "0.8.0", "board": "wican-pro", "vin": "3VV2B7AX5JM012345",
+             {"device": "canary-demo01", "name": "CANary-mo01", "fw": "0.10.0", "board": "wican-pro", "vin": "3VV2B7AX5JM012345",
               "odometer_km": 165790.0, "odometer_time": now, "battery_v": 12.6, "state": "off", "time": now, "tz_offset_min": -300, "link_code": "482913"})
     # debug mode on, and a report a phone sent
     with_key("POST", "/api/app/debug", owner, {"on": True})

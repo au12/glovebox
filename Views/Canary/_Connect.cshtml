@@ -54,7 +54,8 @@
             <dd><code id="cnServerUrl">@Model.ServerUrl</code><button type="button" class="btn btn-outline-secondary btn-sm" onclick="canaryCopy('cnServerUrl', this)"><i class="bi bi-clipboard"></i><span class="gb-btn-label">Copy</span></button>
                 <small>The address CANary uses from Wi-Fi, set under Admin &rsaquo; Server.</small></dd>
             <dt>Vehicle number</dt>
-            <dd><code id="cnVehicleNumber">@Model.Vehicle.Id</code></dd>
+            <dd><code id="cnVehicleNumber">@Model.Vehicle.Id</code>
+                <small>CANary 0.10 and later goes by the VIN it reads, so this only matters in a car that gives none.</small></dd>
             <dt>API key</dt>
             @if (Model.AuthEnabled)
             {

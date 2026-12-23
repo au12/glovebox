@@ -20,6 +20,7 @@ import android.graphics.Canvas
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -67,6 +68,7 @@ class ScreensTest {
     @get:Rule val compose = createEmptyComposeRule()
 
     private lateinit var server: ServerSocket
+    @Volatile private var sync = SYNC
     private val app: Application get() = RuntimeEnvironment.getApplication()
 
     @Before
@@ -83,7 +85,8 @@ class ScreensTest {
                             """[{"id":1,"year":2016,"make":"BMW","model":"435i xDrive Gran Coupe","licensePlate":""},""" +
                                 """{"id":2,"year":2018,"make":"Volkswagen","model":"Tiguan","licensePlate":""}]"""
                         path.startsWith("/api/vehicle/odometerrecords/latest") -> "61207"
-                        path.startsWith("/api/app/sync") -> SYNC
+                        path.startsWith("/api/app/sync") -> sync
+                        path.startsWith("/api/app/vin/") -> """{"vin":"$NEW_VIN","whole":true,"checkDigit":true,"year":2022,"make":"Ford","model":"F-150","fuelType":"Gasoline","details":"SuperCrew, 3.5L V6","source":"nhtsa","vehicle":null}"""
                         path.startsWith("/api/app/canary/status") -> STATUS
                         path.startsWith("/api/app/canary") -> CANARY
                         path.startsWith("/api/canary") -> """{"ok":true,"have_profile":true,"received":0}"""
@@ -128,6 +131,7 @@ class ScreensTest {
             putString("odoSource", "KOMBI")
             putStringSet("carBtMacs", setOf("54:2B:57:0C:44:10"))
         }
+        sync = SYNC
         Garage.get(app).store(SYNC)
         val trips = TripStore.get(app)
         trips.recordReading(98_502, "KOMBI")
@@ -170,6 +174,24 @@ class ScreensTest {
 
     @Test @Config(qualifiers = "+night") fun vehicleDark() = shoot("vehicle-dark", open = CAR, waitFor = "Coming up")
 
+    @Test fun vehicleVin() = shoot("vehicle-vin", open = CAR, then = "View VIN", waitFor = "Hide VIN")
+
+    @Test @Config(qualifiers = "+night") fun vehicleVinDark() = shoot("vehicle-vin-dark", open = CAR, then = "View VIN", waitFor = "Hide VIN")
+
+    /** CANary read a VIN that nobody in the garage has. */
+    private fun newCar() {
+        sync = SYNC.replace("\"newCars\":[]", "\"newCars\":[$NEW_CAR]")
+        Garage.get(app).store(sync)
+    }
+
+    @Test fun newCarFound() { newCar(); shoot("new-car", waitFor = "Add it to the garage") }
+
+    @Test @Config(qualifiers = "+night") fun newCarFoundDark() { newCar(); shoot("new-car-dark", waitFor = "Add it to the garage") }
+
+    @Test fun addCar() { newCar(); shoot("add-car", then = "Add it to the garage", waitFor = "Add to the garage") }
+
+    @Test fun addACarByHand() { shoot("add-a-car", listTo = "Add a car", then = "Add a car", waitFor = "Add to the garage") }
+
     @Test fun service() = shoot("service", open = CAR, tile = "Service", waitFor = "Brake pads and rotors")
 
     @Test fun serviceRecord() = shoot("service-record", open = CAR, tile = "Service", then = "Brake pads and rotors", waitFor = "Wear sensors replaced too")
@@ -189,7 +211,9 @@ class ScreensTest {
     @Test fun activity() = shoot("activity", tab = "Activity")
 
     /** A CANary that slept off with one drive on the phone (no internet yet) and one half copied. */
-    private fun canaryPaired() {
+    private fun canaryPaired(vin: String = "WBA4B3C57GG000001") {
+        sync = SYNC.replace("\"electric\":false,\"tags\":[],", "\"electric\":false,\"tags\":[],\"canaryDevice\":{\"id\":\"canary-demo01\",\"name\":\"CANary\",\"linkCode\":\"482913\",\"firmware\":\"0.10.0\",\"seenAt\":${System.currentTimeMillis() / 1000 - 1800},\"vin\":\"WBA4B3C57GG000001\",\"odometer\":61236,\"odometerAt\":${System.currentTimeMillis() / 1000 - 1900},\"recordsOdometer\":true},")
+        Garage.get(app).store(sync)
         Settings.get(app).update { remove("dongleMac"); remove("dongleName") }
         LiveStatus.update { Status() }
         Settings.get(app).sawCanary("34:85:18:00:00:01", "CANary", "canary-demo01")
@@ -203,8 +227,8 @@ class ScreensTest {
                 "%08x".format(java.util.zip.CRC32().apply { update(body) }.value), "00000000", "", 0, false, 100) to body
         }
         val drives = listOf(listed(1.2, 18.4, 24, 40_000), listed(9.5, 18.1, 26, 60_000), listed(27.0, 6.2, 11, 9_000), listed(33.0, 7.0, 13, 9_100), listed(50.0, 112.6, 81, 200_000))
-        store.listed(Outbox("canary-demo01", "0.8.1", now, 5, "WBA4B3C50GG000000", "off", false, true, "", false, "", false, true, drives.map { it.first }))
-        store.belongsTo("canary-demo01", 1, "2016 BMW 435i xDrive Gran Coupe", false)
+        store.listed(Outbox("canary-demo01", "0.10.0", now, 5, vin, "off", false, true, "", false, "", false, true, drives.map { it.first }))
+        store.placed("canary-demo01", 1, "2016 BMW 435i xDrive Gran Coupe", "vin")
         store.append("canary-demo01", drives[0].first.id, 0, drives[0].second.copyOf(26_000))
         store.append("canary-demo01", drives[1].first.id, 0, drives[1].second)
         check(store.finish("canary-demo01", drives[1].first.id))
@@ -215,6 +239,57 @@ class ScreensTest {
     }
 
     @Test fun canaryConnection() { canaryPaired(); shoot("canary-connection", tab = "Settings", then = "Car device", waitFor = "The car it's in") }
+
+    @Test fun canaryHistory() = show("canary-history", { Heading("Where it has been") }) { StaysList(Garage.get(app).current.canary("canary-demo01")!!) }
+
+    @Test fun canaryDetails() { canaryPaired(); shoot("canary-details", tab = "Settings", then = "Car device", scrollTo3 = "Driver with this phone", waitFor = "Where it has been") }
+
+    /** His phone in her car, while hers has CANary. */
+    @Test fun canaryElsewhere() {
+        canaryPaired()
+        val f = com.au12.glovebox.canary.Facts(link = com.au12.glovebox.canary.LinkState.Elsewhere("canary-demo01", "CANary", "iPhone 3c4"), elsewhere = "Sarah", firmware = "0.10.0", seenAgoS = 600, onCanary = 1, onPhone = 1,
+            carName = "2016 BMW 435i xDrive Gran Coupe", byVin = true, carHow = "vin", serverMs = 40, canaryOn = true, inGlovebox = 47, heardAgoS = 60)
+        show("canary-elsewhere", { Heading("Car device") }) { CanaryBody(f, "CANary", Carrier.store(app).get("canary-demo01"), Garage.get(app).current, {}, {}, {}, {}, {}) }
+    }
+
+    /** What the link says, for a screen that asks it (there is no radio here). */
+    @Suppress("UNCHECKED_CAST")
+    private fun link(state: com.au12.glovebox.canary.LinkState) {
+        val f = com.au12.glovebox.service.CanaryLinkService::class.java.getDeclaredField("_state").apply { isAccessible = true }
+        (f.get(null) as kotlinx.coroutines.flow.MutableStateFlow<com.au12.glovebox.canary.LinkState>).value = state
+    }
+
+    /** Set up in a car nobody has added yet: Glovebox says what car it is, and there is nothing to choose, only to add. */
+    @Test fun setUpInANewCar() {
+        canaryPaired(vin = NEW_VIN)
+        sync = SYNC.replace("\"newCars\":[]", "\"newCars\":[${NEW_CAR.replace("canary-demo02", "canary-demo01")}]")
+            .replace("\"vehicleId\":1,\"newCar\":0,\"vin\":\"WBA4B3C57GG000001\"", "\"vehicleId\":0,\"newCar\":3,\"vin\":\"$NEW_VIN\"")
+        Garage.get(app).store(sync)
+        Carrier.store(app).placed("canary-demo01", 0, "", "new", 3, "2022 Ford F-150")
+        link(com.au12.glovebox.canary.LinkState.Ready("canary-demo01", "CANary-mo01", "0.10.0", true))
+        try {
+            var added = 0
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { act ->
+                    act.setContent {
+                        GloveboxTheme {
+                            androidx.compose.material3.Surface(androidx.compose.ui.Modifier.fillMaxSize()) {
+                                Column(androidx.compose.ui.Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) { CanarySetupFlow(act, {}, {}, { added = it }) }
+                            }
+                        }
+                    }
+                }
+                compose.waitForIdle()
+                compose.onNodeWithText("2022 Ford F-150, not in your garage yet").assertExists()
+                draw(scenario, "canary-setup-new-car")
+                compose.onNodeWithText("Add the car").performClick()
+                compose.waitForIdle()
+                check(added == 3) { "the new car's number goes along" }
+            }
+        } finally { link(com.au12.glovebox.canary.LinkState.Off) }
+    }
+
+    @Test fun drivingWithCanary() { canaryPaired(); shoot("drive-canary", tab = "Drive", waitFor = "ODOMETER") }
 
     @Test fun carDevice() = shoot("car-device", tab = "Settings", then = "Car device", waitFor = "Test this dongle")
 
@@ -249,10 +324,10 @@ class ScreensTest {
         shoot("help", tab = "Settings", scrollTo = "Help and support", then = "Help and support", waitFor = "Mark this moment")
     }
 
-    @Test fun settings() = shoot("settings", tab = "Settings", waitFor = "This phone's car")
+    @Test fun settings() = shoot("settings", tab = "Settings", waitFor = "The dongle's car")
 
     @Test @Config(qualifiers = "+night")
-    fun settingsDark() = shoot("settings-dark", tab = "Settings", waitFor = "This phone's car")
+    fun settingsDark() = shoot("settings-dark", tab = "Settings", waitFor = "The dongle's car")
 
     @Composable private fun Heading(text: String) = androidx.compose.material3.Text(text, style = androidx.compose.material3.MaterialTheme.typography.titleLarge)
 
@@ -275,7 +350,7 @@ class ScreensTest {
         }
     }
 
-    private fun shoot(name: String, tab: String? = null, waitFor: String? = null, open: String? = null, tile: String? = null, then: String? = null, scrollTo: String? = null, then2: String? = null) {
+    private fun shoot(name: String, tab: String? = null, waitFor: String? = null, open: String? = null, tile: String? = null, then: String? = null, scrollTo: String? = null, then2: String? = null, scrollTo3: String? = null, listTo: String? = null) {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             compose.waitForIdle()
             if (open != null) {
@@ -294,6 +369,7 @@ class ScreensTest {
                 compose.waitForIdle()
             }
             if (scrollTo != null) compose.onAllNodesWithText(scrollTo)[0].performScrollTo()
+            if (listTo != null) compose.onAllNodes(hasScrollToNodeAction())[0].performScrollToNode(hasText(listTo))
             for (tap in listOfNotNull(then, then2)) {
                 compose.waitUntil(10_000) { compose.onAllNodes(hasText(tap)).fetchSemanticsNodes().isNotEmpty() }
                 compose.onAllNodesWithText(tap)[0].performClick()
@@ -302,6 +378,7 @@ class ScreensTest {
             if (waitFor != null) compose.waitUntil(10_000) {
                 compose.onAllNodes(hasText(waitFor)).fetchSemanticsNodes().isNotEmpty()
             }
+            if (scrollTo3 != null) compose.onAllNodesWithText(scrollTo3)[0].performScrollTo()
             compose.waitForIdle()
             compose.onRoot().assertExists()
             draw(scenario, name)
@@ -335,10 +412,16 @@ class ScreensTest {
         /** Glovebox 0.12's /api/app/canary/status. */
         val STATUS = """{"ok":true,"enabled":true,"canEnable":true,"serverTime":1797800000,"device":{"id":"canary-demo01","name":"CANary","drives":47,"seenAt":${System.currentTimeMillis() / 1000 - 1800},"driveIds":[]}}"""
 
-        /** Made-up data in the shape Glovebox 0.7's /api/app/sync returns. */
-        val SYNC = """{"version":"3f2a9c01aa77b0de","server":{"glovebox":"0.7.0","canary":true,"locale":"en-US","currency":"$"},
+        const val NEW_VIN = "1FTFW1E51NFA00001"
+        val NEW_CAR = """{"id":3,"vin":"$NEW_VIN","name":"2022 Ford F-150","year":2022,"make":"Ford","model":"F-150","fuelType":"Gasoline","details":"SuperCrew, 3.5L V6","device":"canary-demo02","deviceName":"CANary","since":1766246400,"seenAt":1766250000,"drives":2,"near":null}"""
+
+        /** Made-up data in the shape Glovebox 0.14's /api/app/sync returns. */
+        val SYNC = """{"version":"3f2a9c01aa77b0de","server":{"glovebox":"0.14.0","canary":true,"canaryByVin":true,"locale":"en-US","currency":"$"},
+          "newCars":[],"canaryPhones":[{"phone":"${Settings.get(RuntimeEnvironment.getApplication()).phoneName}","driver":"Adam"},{"phone":"iPhone 3c4","driver":"Sarah"}],
+          "canaries":[{"device":"canary-demo01","name":"CANary","firmware":"0.10.0","vehicleId":1,"newCar":0,"vin":"WBA4B3C57GG000001","seenAt":1797800000,"unsure":false,
+            "stays":[{"vehicleId":1,"car":"2016 BMW 435i xDrive Gran Coupe","vin":"WBA4B3C57GG000001","from":1797500000,"to":0,"how":"vin","by":""},{"vehicleId":2,"car":"2018 Volkswagen Tiguan","vin":"3VV2B7AX5JM012345","from":1792000000,"to":1797500000,"how":"setup","by":"adam"}]}],
           "account":{"name":"adam","permissions":["View","Edit"],"sections":[],"hideCosts":false},"vehicles":[
-          {"id":1,"year":2016,"make":"BMW","model":"435i xDrive Gran Coupe","plate":"","identifier":"GBX 435","image":null,"odometer":61207,"odometerUnit":"mi",
+          {"id":1,"vin":"WBA4B3C57GG000001","year":2016,"make":"BMW","model":"435i xDrive Gran Coupe","plate":"","identifier":"GBX 435","image":null,"odometer":61207,"odometerUnit":"mi",
            "odometerDate":"2026-12-16","dailyDistance":31.5,"usesHours":false,"canEdit":true,"canDelete":false,"canary":true,"electric":false,"tags":[],
            "due":[{"id":2,"description":"Registration","urgency":"PastDue","status":"overdue","dueDate":"2026-12-01","dueOdometer":null,"dueDays":-16,"dueDistance":0,"estimatedDays":-16,"notes":"","recurring":true,"progress":1.0},
                   {"id":4,"description":"Oil service (counted by the car)","urgency":"Urgent","status":"soon","dueDate":null,"dueOdometer":63195,"dueDays":0,"dueDistance":1988,"estimatedDays":63,"notes":"","recurring":true,"progress":0.8,"headsUpMark":0.7,"headsUpDistance":1500},
@@ -351,7 +434,7 @@ class ScreensTest {
            "counts":{"reminder":3,"service":2,"repair":0,"upgrade":1,"fuel":24,"odometer":40,"tax":1,"note":1,"plan":2,"supply":3,"equipment":1,"inspection":0},
            "stats":{"fuelEconomy":"24.1","fuelEconomyUnit":"mpg","lastFuelDate":"2026-12-12","openPlans":2,"costThisYear":2314.85,"costTotal":6120.10,"costPerDistance":0.11},
            "fillUps":[],"recalls":[]},
-          {"id":2,"year":2018,"make":"Volkswagen","model":"Tiguan","plate":"","identifier":"","image":null,"odometer":48120,"odometerUnit":"mi",
+          {"id":2,"vin":"3VV2B7AX5JM012345","year":2018,"make":"Volkswagen","model":"Tiguan","plate":"","canaryDevice":{"id":"canary-demo07","name":"CANary","linkCode":"482913","firmware":"0.10.0","seenAt":1797800000,"odometer":48120,"odometerAt":1797800000,"recordsOdometer":true},"identifier":"","image":null,"odometer":48120,"odometerUnit":"mi",
            "usesHours":false,"canEdit":true,"canary":false,"dailyDistance":22.0,
            "due":[{"id":9,"description":"Tire rotation","urgency":"NotUrgent","status":"info","dueDate":null,"dueOdometer":50000,"dueDays":0,"dueDistance":1880,"estimatedDays":85,"notes":"","recurring":true,"progress":0.75,"headsUpMark":0.7}],
            "notes":[],"documents":[],"history":[],"counts":{},"stats":{}}]}"""

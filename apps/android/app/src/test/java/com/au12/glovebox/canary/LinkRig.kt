@@ -23,6 +23,10 @@ import java.net.Socket
  * tools/link-rig/run.sh, which starts all three and makes the connection bad on purpose.
  *
  *   LinkRig link=127.0.0.1:8199 server=http://127.0.0.1:8080 vehicle=1 dir=/tmp/phone want=12 seconds=120
+ *
+ * The server works out the car from the VIN. `vehicle` counts for one that can't (`old-server`), and when the person
+ * says which car it is (`pick`). `again`: seconds until it asks again while another phone has CANary; `take`: seconds
+ * after which its person taps "Use this phone instead".
  */
 object LinkRig {
     private class SocketPipe(private val socket: Socket, override val pieceSize: Int) : LinkPipe {
@@ -55,7 +59,12 @@ object LinkRig {
         val deliverer = Deliverer(store, object : GloveboxServer {
             override fun send(method: String, path: String, contentType: String?, body: ByteArray?) =
                 if (System.currentTimeMillis() < offlineUntil) GloveboxServer.Answer(0, "offline on purpose") else server.send(method, path, contentType, body)
-        }, me)
+        }, me, news = { println("   news: $it") })
+        val again = o["again"]?.toLong()
+        var takeAt = 0L
+        var taking = false
+        /** For the check that CANary never has two phones: when this one had it. */
+        fun seat(has: Boolean) = println((if (has) "   HAS " else "   LET ") + System.currentTimeMillis())
         val scope = CoroutineScope(Dispatchers.IO)
         val work = Channel<Unit>(Channel.CONFLATED)
         var courier: Courier? = null
@@ -63,9 +72,18 @@ object LinkRig {
             while (true) {
                 withTimeoutOrNull(3_000) { work.receive() }
                 val r = deliverer.run()
+                // a car that gives no VIN: its person says which one it is, as Carrier.choose passes it on
+                val c = store.all().firstOrNull()
+                if (o["pick"] != null && c != null && c.checkinDelivered && c.vehicleId != vehicle) {
+                    println("   the app asks which car (${c.how}); told it $vehicle")
+                    store.belongsTo(c.device, vehicle, "the rig's car", true)
+                    println("   the server: " + runCatching { server.canaryPut(c.device, vehicle) }.fold({ "took it" }, { it.message }))
+                    work.trySend(Unit)
+                }
                 if (r.blocked != Blocked.NOTHING) { println("   deliver: ${r.blocked} ${r.detail}"); delay(1_000) } else courier?.poke()
             }
         }
+        var goodbye = ""
         var connections = 0
         var relays = 0
         val started = System.currentTimeMillis()
@@ -90,7 +108,10 @@ object LinkRig {
                     return LinkCodec.httpReply(a.status, System.currentTimeMillis() / 1000, "", a.body.toByteArray())
                 }
                 override fun critical(json: String) = println("   critical: ${json.take(120)}")
-                override fun event(event: JSONObject) { courier?.poke() }
+                override fun event(event: JSONObject) {
+                    if (event.optString("ev") == "bye") goodbye = event.optString("why")
+                    if (goodbye == "taken") gone.complete() else courier?.poke()
+                }
                 override fun signedOut(reason: String) { println("   signed out: $reason"); gone.complete() }
                 override fun broken(why: String) { println("   broken: $why"); gone.complete() }
             })
@@ -106,10 +127,19 @@ object LinkRig {
                 session.close()
                 gone.complete()
             }
-            when (val r = session.signIn(o["key"] ?: "rigphonekey0123456789", o["code"], JSONObject().put("phone", me).put("app", "0.12.0").put("os", "rig").put("courier", true))) {
+            var pause = 300L
+            when (val r = session.signIn(o["key"] ?: "rigphonekey0123456789", o["code"], JSONObject().put("phone", me).put("app", "0.14.0").put("os", "rig").put("courier", true), take = taking)) {
+                is SignIn.Taken -> {
+                    println("   ${r.seat.by} has it; it said to ask again in ${r.seat.waitS} s")
+                    if (takeAt == 0L && o["take"] != null) takeAt = System.currentTimeMillis() + o.getValue("take").toLong() * 1000
+                    pause = if (takeAt > 0) maxOf(300, takeAt - System.currentTimeMillis()) else (again ?: r.seat.waitS.toLong()) * 1000
+                    taking = takeAt > 0
+                }
                 is SignIn.Ok -> {
+                    seat(true)
+                    if (taking) { println("   took it"); taking = false; takeAt = 0 }
                     store.named(r.deviceId, r.name)
-                    if (store.get(r.deviceId)!!.vehicleId == 0) store.belongsTo(r.deviceId, vehicle, "the rig's car", false)
+                    if (store.get(r.deviceId)!!.vehicleId == 0 && o["old-server"] != null) store.belongsTo(r.deviceId, vehicle, "the rig's car", false)
                     if (r.hello != null) {
                         val c = Courier(store, session, me, arrived = { work.trySend(Unit) })
                         courier = c
@@ -125,13 +155,16 @@ object LinkRig {
                         println("   before 0.8: waiting while it sends through the phone")
                         while (!gone.isCompleted && System.currentTimeMillis() < until) delay(500)
                     }
+                    // CANary said another phone took it: this one keeps off, as the app does
+                    if (goodbye == "taken") { println("   another phone took it"); pause = (again ?: 120) * 1000; goodbye = "" }
+                    seat(false)
                 }
                 else -> println("   sign-in: $r")
             }
             session.close()
             part.cancel()
             runCatching { socket.close() }
-            delay(300)
+            if (!finished()) delay(pause)
         }
         scope.cancel()
         Trace.flush()
@@ -141,6 +174,8 @@ object LinkRig {
         println("%s: %d drives delivered and confirmed of %d wanted, %d connections, %d relays, %.1f s".format(
             if (ok) "OK" else "NOT DONE", good, want, connections, relays, (System.currentTimeMillis() - started) / 1000.0))
         drives.filter { it.stage != Stage.DELIVERED }.forEach { println("   ${it.id} ${it.stage} ${it.have}/${it.size} ${it.error}") }
+        drives.filter { it.stage == Stage.DELIVERED }.groupingBy { it.wentTo }.eachCount().forEach { (car, n) -> println("   $n went to: ${car.ifBlank { "(not said)" }}") }
+        store.all().forEach { println("   CANary is in: ${it.vehicleName.ifBlank { it.newCarName.ifBlank { "?" } }} (${it.how}${if (it.unsure) ", unsure" else ""})") }
         Runtime.getRuntime().halt(if (ok) 0 else 1) // open sockets and threads don't matter any more
     }
 }

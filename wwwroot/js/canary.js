@@ -133,6 +133,15 @@ function canarySaveSettings() {
     });
 }
 
+/* "It's in another car": the device's VIN and the drives recorded with it go there */
+function canaryPut(select) {
+    gbPutDevice(select, function () {
+        $('#canarySettingsModal').modal('hide');
+        canaryLoad();
+        canaryBadge();
+    });
+}
+
 function canaryReanalyze() {
     $.post('/Canary/Reanalyze', { vehicleId: canaryVehicle() }, function (data) {
         if (data.success) {

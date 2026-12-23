@@ -1136,3 +1136,233 @@ $(function () {
         gbOpenGoalEditor(vehicleId, goal === 'new' ? null : goal);
     }
 });
+
+/* ==========================================================================
+   VINs (0.14): the label under a car's name, the field in the vehicle dialog
+   that fills in the rest, and the cars CANary found that aren't here yet.
+   ========================================================================== */
+function gbToggleVin(button) {
+    var open = button.getAttribute('aria-expanded') !== 'true';
+    var fold = document.getElementById(button.getAttribute('aria-controls'));
+    button.setAttribute('aria-expanded', open ? 'true' : 'false');
+    $(button).find('span').text(open ? button.dataset.hide : button.dataset.show);
+    fold.classList.toggle('open', open);
+    fold.inert = !open;
+}
+function gbCopyText(text, done) {
+    if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).then(done, function () { gbCopyFallback(text) && done(); });
+    } else if (gbCopyFallback(text)) { /* plain http on a home network has no clipboard API */
+        done();
+    }
+}
+function gbCopyFallback(text) {
+    var box = $('<textarea readonly style="position:fixed;top:0;left:-999px"></textarea>').val(text).appendTo('body');
+    box[0].select();
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    box.remove();
+    return ok;
+}
+function gbCopyVin(button) {
+    var label = $(button).closest('.gb-vin-label');
+    gbCopyText(label.find('.gb-vin-text').text(), function () {
+        /* said on the label itself: a toast would cover the VIN on a phone */
+        var icon = $(button).find('i').attr('class', 'bi bi-check-lg'), word = label.find('.gb-vin-word');
+        button.classList.add('done');
+        word.text(button.dataset.done).addClass('done');
+        clearTimeout(button.gbTimer);
+        button.gbTimer = setTimeout(function () {
+            icon.attr('class', 'bi bi-clipboard');
+            button.classList.remove('done');
+            word.text('VIN').removeClass('done');
+        }, 1800);
+    });
+}
+function gbAddVin(vehicleId) {
+    $(document).one('shown.bs.modal', '#editVehicleModal', function () { gbVinInput().trigger('focus'); });
+    editVehicle(vehicleId);
+}
+
+/* The dialog. A VIN kept in an extra field stays there and gets the same help. */
+function gbVinInput() {
+    var own = $('#inputVin');
+    if (own.length) { return own; }
+    return $('.gb-vin-field').closest('.modal-body').find('.extra-field').filter(function () {
+        return /^(vin|vinnumber|vehicleidentificationnumber|fin|fahrgestellnummer)$/i.test($(this).children('label').text().replace(/[^a-z]/gi, ''));
+    }).find('input').first();
+}
+function gbVinClean(text) {
+    var kept = String(text || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    return kept.length === 18 && kept[0] === 'I' ? kept.slice(1) : kept; /* an import label's barcode starts with an I */
+}
+function gbVinValue() { return gbVinClean(gbVinInput().val()); }
+function gbVinHint(text, kind) {
+    $('.gb-vin-hint').text(text || '').attr('data-kind', kind || '');
+}
+function gbVinInit(vin) {
+    var box = $('.gb-vin-field'), input = gbVinInput();
+    if (!box.length || !input.length) { return; }
+    if (!input.val() && vin) { input.val(vin); }
+    if (!$('#inputVin').length) {
+        /* the extra field: its own label and place, our buttons beside it */
+        input.attr({ autocapitalize: 'characters', autocomplete: 'off', spellcheck: 'false' }).addClass('gb-vin-input');
+        if (!input.parent().hasClass('input-group')) {
+            input.wrap('<div class="input-group"></div>').parent()
+                .append('<button type="button" class="btn btn-secondary d-none" data-vin="scan" onclick="gbVinScan()"><i class="bi bi-upc-scan"></i></button>')
+                .append($('<button type="button" class="btn btn-secondary" data-vin="fill" onclick="gbVinLookUp(true)"></button>').text(box.data('fill')))
+                .after(box.find('.gb-vin-hint'));
+        }
+    }
+    input.off('.gbvin').on('input.gbvin', function () {
+        var v = gbVinValue();
+        input.removeClass('is-invalid');
+        if (!v) { return gbVinHint(''); }
+        if (v.length === 17) { return gbVinLookUp(false); }
+        gbVinHint(/[IOQ]/.test(v) ? box.data('letters') : v.length + ' ' + box.data('short'), /[IOQ]/.test(v) ? 'warn' : '');
+    }).on('blur.gbvin', function () { input.val(gbVinValue()); });
+    if ('BarcodeDetector' in window && window.isSecureContext && navigator.mediaDevices) {
+        $('[data-vin=scan]').removeClass('d-none');
+    }
+}
+/* Fills in what the VIN says. Only empty fields, and those it filled in itself: what someone typed stays. */
+function gbVinLookUp(asked) {
+    var box = $('.gb-vin-field'), v = gbVinValue(), button = $('[data-vin=fill]');
+    if (v.length < 5) { gbVinInput().trigger('focus'); return; }
+    if (v.length === 17 && /[IOQ]/.test(v)) { return gbVinHint(box.data('letters'), 'warn'); }
+    button.prop('disabled', true);
+    gbApi('GET', '/api/app/vin/' + encodeURIComponent(v)).done(function (d) {
+        if (gbVinValue() !== v) { return; } /* they went on typing */
+        var filled = 0;
+        [['#inputYear', d.year], ['#inputMake', d.make], ['#inputModel', d.model]].forEach(function (f) {
+            var field = $(f[0]);
+            if (!f[1]) { return; }
+            filled++;
+            if (!field.val() || field.attr('data-from-vin')) { field.val(f[1]).attr('data-from-vin', '1').removeClass('is-invalid'); }
+        });
+        if (d.fuelType && (box.data('new') || asked)) { $('#inputFuelType').val(d.fuelType); }
+        var self = typeof getVehicleModelData === 'function' ? getVehicleModelData().id : 0;
+        if (d.vehicle && d.vehicle.id !== self) { return gbVinHint(d.vehicle.name + ' ' + box.data('known'), 'warn'); }
+        if (d.checkDigit === false && box.data('read') !== v) { return gbVinHint(box.data('check'), 'warn'); } /* one the car said itself is right */
+        var car = [d.year, d.make, d.model].filter(Boolean).join(' ');
+        gbVinHint(filled ? car + (d.details ? ': ' + d.details : '') : asked ? box.data('nothing') : '', filled ? 'ok' : '');
+    }).fail(function () {
+        if (asked) { gbVinHint(box.data('offline'), 'warn'); }
+    }).always(function () { button.prop('disabled', false); });
+}
+$(document).on('input', '#inputYear, #inputMake, #inputModel', function () { this.removeAttribute('data-from-vin'); });
+
+/* The barcode in the door frame, with the camera: where the browser can read barcodes itself (Chrome on Android). */
+function gbVinScan() {
+    var modal = $('<div class="gb-scan" role="dialog" aria-modal="true"><video playsinline muted></video><div class="gb-scan-frame"></div><p></p><button type="button" class="btn btn-secondary"></button></div>').appendTo('body');
+    var box = $('.gb-vin-field'), video = modal.find('video')[0], stream = null, over = false;
+    modal.find('p').text(box.data('aim'));
+    function close() {
+        over = true;
+        if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); }
+        modal.remove();
+        $(document).off('keydown.gbscan');
+    }
+    modal.find('button').text(box.data('cancel')).on('click', close);
+    $(document).on('keydown.gbscan', function (e) { if (e.key === 'Escape') { e.stopImmediatePropagation(); close(); } });
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } }).then(function (s) {
+        stream = s;
+        if (over) { return close(); }
+        video.srcObject = s;
+        return video.play().then(function () { return BarcodeDetector.getSupportedFormats(); }).then(function (all) {
+            var reader = new BarcodeDetector({ formats: ['code_39', 'code_128', 'data_matrix', 'qr_code'].filter(function (f) { return all.indexOf(f) >= 0; }) });
+            (function look() {
+                if (over) { return; }
+                reader.detect(video).then(function (codes) {
+                    var hit = codes.map(function (c) { return gbVinIn(c.rawValue); }).filter(Boolean)[0];
+                    if (hit) {
+                        close();
+                        gbVinInput().val(hit);
+                        gbVinLookUp(false);
+                    } else { setTimeout(look, 120); }
+                }, function () { setTimeout(look, 400); });
+            })();
+        });
+    }).catch(function () {
+        close();
+        errorToast(box.data('nocamera'));
+    });
+}
+/* A code can hold more than the VIN (a QR code with the car's papers): the 17 characters that can be one. */
+function gbVinIn(text) {
+    var t = String(text || '').toUpperCase();
+    var m = t.match(/(?:^|[^A-Z0-9])I?([A-HJ-NPR-Z0-9]{17})(?![A-Z0-9])/);
+    return m && /[A-Z]/.test(m[1]) && /[0-9]/.test(m[1]) ? m[1] : '';
+}
+
+/* "It's in another car": which car a CANary is in, said by hand. Asks first: its drives move along. */
+function gbPutDevice(select, done) {
+    var vehicleId = Number(select.value), name = $(select).find('option:selected').text();
+    if (!vehicleId) { return; }
+    Swal.fire({
+        title: 'CANary is in the ' + name + '?',
+        text: 'From now on its drives go there, and the ones it recorded with the same VIN move along. If this car gives CANary a VIN, it is saved to the ' + name + '.',
+        showCancelButton: true, confirmButtonText: 'Yes, it is', cancelButtonText: 'Keep as it is'
+    }).then(function (r) {
+        if (!r.isConfirmed) { select.value = ''; return; }
+        gbApi('POST', '/api/app/canary/devices/' + encodeURIComponent(select.dataset.device) + '/car', { vehicleId: vehicleId })
+            .done(function (d) { successToast(d.drives > 0 ? d.name + ': ' + d.drives + (d.drives === 1 ? ' drive' : ' drives') + ' moved' : d.name); done(); })
+            .fail(function (x) { select.value = ''; errorToast(gbApiError(x)); });
+    });
+}
+
+/* ───── a car CANary found that isn't in the garage ───── */
+function gbNewCarAsk(id, ask) {
+    $('#gbNewCar_' + id + ' .gb-newcar-actions').prop('hidden', ask);
+    $('#gbNewCar_' + id + ' .gb-newcar-ask').prop('hidden', !ask);
+}
+function gbNewCarDone(id, message) {
+    $('#gbNewCar_' + id).addClass('gone');
+    successToast(message);
+    setTimeout(loadGarage, 250);
+}
+function gbNewCarClaim(id, vehicleId) {
+    if (!vehicleId) { return; }
+    gbApi('POST', '/api/app/canary/cars/' + id + '/claim', { vehicleId: Number(vehicleId) })
+        .done(function (d) { gbNewCarDone(id, d.name); }).fail(function (xhr) { errorToast(gbApiError(xhr)); loadGarage(); });
+}
+/* From the list: asked once more, for a list moves with the arrow keys and under a thumb. */
+function gbNewCarPick(id, select) {
+    var vehicleId = Number(select.value), name = $(select).find('option:selected').text();
+    if (!vehicleId) { return; }
+    Swal.fire({
+        title: 'It is the ' + name + '?',
+        text: 'The drives kept for this car go to the ' + name + ', and it gets the VIN if it has none.',
+        showCancelButton: true, confirmButtonText: 'Yes, it is', cancelButtonText: 'Cancel'
+    }).then(function (r) {
+        if (r.isConfirmed) { gbNewCarClaim(id, vehicleId); } else { select.value = ''; }
+    });
+}
+function gbNewCarDismiss(id) {
+    gbApi('POST', '/api/app/canary/cars/' + id + '/dismiss', {})
+        .done(function () { $('#gbNewCar_' + id).addClass('gone'); setTimeout(loadGarage, 250); }).fail(function (xhr) { errorToast(gbApiError(xhr)); loadGarage(); });
+}
+/* The normal "Add vehicle" dialog, filled in. With a VIN the server joins the two by itself; without one it is told. */
+function gbNewCarAdd(button) {
+    var car = JSON.parse(button.dataset.car);
+    $(document).off('shown.bs.modal.gbnew').one('shown.bs.modal.gbnew', '#addVehicleModal', function () {
+        if (car.year) { $('#inputYear').val(car.year).attr('data-from-vin', '1'); }
+        if (car.make) { $('#inputMake').val(car.make).attr('data-from-vin', '1'); }
+        if (car.model) { $('#inputModel').val(car.model).attr('data-from-vin', '1'); }
+        if (car.fuel) { $('#inputFuelType').val(car.fuel); }
+        if (car.vin) {
+            $('.gb-vin-field').data('read', car.vin);
+            gbVinInput().val(car.vin);
+            gbVinLookUp(false);
+        } else {
+            $(document).off('ajaxSuccess.gbnew').on('ajaxSuccess.gbnew', function (e, xhr, settings) {
+                if (settings.url !== '/Vehicle/SaveVehicle' || !xhr.responseJSON || !xhr.responseJSON.success) { return; }
+                $(document).off('ajaxSuccess.gbnew');
+                gbApi('POST', '/api/app/canary/cars/' + car.id + '/claim', { newest: true }).always(loadGarage);
+            });
+            $('#addVehicleModal').one('hidden.bs.modal', function () { setTimeout(function () { $(document).off('ajaxSuccess.gbnew'); }, 2000); });
+        }
+        $(car.model ? '#inputLicensePlate' : '#inputModel').trigger('focus');
+    });
+    showAddVehicleModal();
+}

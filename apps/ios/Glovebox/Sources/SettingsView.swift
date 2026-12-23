@@ -49,14 +49,17 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Picker(selection: $settings.vehicleId) {
-                        Text("None").tag(0)
-                        ForEach(model.garage.vehicles) { Text($0.name).tag($0.id) }
-                    } label: {
-                        Label("This phone's car", systemImage: "car")
+                    // a CANary says which car it is in; only a dongle's car, or that of an older server, is this phone's to know
+                    if !model.garage.canaryByVin || settings.dongle != nil {
+                        Picker(selection: $settings.vehicleId) {
+                            Text("None").tag(0)
+                            ForEach(model.garage.vehicles) { Text($0.name).tag($0.id) }
+                        } label: {
+                            Label(settings.dongle != nil ? "The dongle's car" : "This phone's car", systemImage: "car")
+                        }
                     }
                     NavigationLink { CarDeviceView() } label: { deviceRow }
-                    if let car = model.garage.vehicle(settings.vehicleId), let dev = car.canaryDevice, !dev.onPhone {
+                    if let car = model.garage.vehicle(carNow().id), let dev = car.canaryDevice, !dev.onPhone {
                         LabeledContent {
                             Text(!dev.recordsOdometer ? "Switched off on the web"
                                  : CanarySetup.odometerText(dev.odometer, at: dev.odometerAt, unit: car.odometerUnit) ?? "After CANary's next check-in")
@@ -68,7 +71,7 @@ struct SettingsView: View {
                 } header: {
                     Text("This phone")
                 } footer: {
-                    Text("Choose the car you drive. What's in its OBD port, a CANary device or an OBD dongle, writes the odometer and drives to Glovebox by itself.")
+                    Text("This phone goes with whichever car you are in. What's in the car's OBD port, a CANary device or an OBD dongle, writes the odometer and drives to Glovebox by itself.")
                 }
 
                 Section {
@@ -116,8 +119,9 @@ struct SettingsView: View {
 
     private var deviceRow: some View {
         let useDongle = settings.dongle != nil && (settings.canary == nil || !phone.carHasDevice)
-        let name = useDongle ? settings.dongle?.name ?? "" : settings.canaryName ?? "CANary"
-        let line = useDongle ? dongleLine() : settings.canary == nil ? (text: "Add one to record drives and the odometer", color: GB.text3) : canaryLine(FactsNow.now(asked))
+        let facts = FactsNow.now(asked)
+        let name = useDongle ? settings.dongle?.name ?? "" : facts.carName.isEmpty ? settings.canaryName ?? "CANary" : facts.carName
+        let line = useDongle ? dongleLine() : settings.canary == nil ? (text: "Add one to record drives and the odometer", color: GB.text3) : canaryLine(facts)
         return VStack(alignment: .leading, spacing: 3) {
             Label(useDongle || settings.canary != nil ? "Car device: \(name)" : "Car device", systemImage: "sensor.tag.radiowaves.forward")
             StatusLabel(line.text, line.color).font(.gbFootnote)

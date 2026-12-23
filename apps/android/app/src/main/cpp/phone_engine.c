@@ -23,6 +23,7 @@ struct phone_engine {
     cn_engine *engine;
     cn_elm elm;
     volatile bool linked; /* the dongle is connected */
+    int64_t gone_ms;      /* when its last connection ended; 0: there was none yet */
 };
 typedef phone_engine host_t;
 
@@ -235,14 +236,33 @@ void pe_end_drive(phone_engine *h, const char *reason)
 void pe_dongle(phone_engine *h, int what)
 {
     switch (what) {
-    case PE_GONE: h->linked = false; break;
-    case PE_CONNECTED: cn_elm_connected(&h->elm); h->linked = true; break;
+    case PE_GONE:
+        if (h->linked) h->gone_ms = p_mono(h);
+        h->linked = false;
+        break;
+    case PE_CONNECTED:
+        /* A dongle goes from car to car. After more than a short drop its car says its VIN again before anything is that car's. */
+        if (!h->linked && (!h->gone_ms || p_mono(h) - h->gone_ms > 60000)) cn_engine_unplugged(h->engine);
+        cn_elm_connected(&h->elm);
+        h->linked = true;
+        break;
     case PE_SHARED: cn_elm_forget_setup(&h->elm); break;
     case PE_RELEASE: if (h->linked) cn_elm_release(&h->elm); break;
     case PE_WAKE: cn_engine_wake(h->engine); break;
     case PE_ODOMETER: cn_engine_want_odometer(h->engine); break;
     default: break;
     }
+}
+
+void pe_phone_name(phone_engine *h, const char *name) { cn_seat_local(h->engine, name); }
+
+bool pe_vin(phone_engine *h, char *vin, size_t cap)
+{
+    p_lock(h);
+    cn_strlcpy(vin, cn_car_vin(h->engine), cap);
+    bool unsure = cn_car_unsure(h->engine);
+    p_unlock(h);
+    return !unsure;
 }
 
 bool pe_dongle_start(phone_engine *h, char *id, size_t cap)

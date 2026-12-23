@@ -1,0 +1,43 @@
+@using System.Globalization
+@using System.Text
+@using CarCareTracker.Helper
+@inject IConfigHelper config
+@inject ITranslationHelper translator
+@model Vehicle
+@{
+    /* Glovebox: "View VIN" under a car's name. It opens the label from the car's door frame: white in either theme, like
+       the sticker, with a Code 39 barcode a scanner reads. */
+    var userLanguage = config.GetUserConfig(User).UserLanguage;
+    var vin = Vin.Of(Model);
+    var bars = new StringBuilder();
+    double width = 0;
+    if (vin.Length > 0)
+    {
+        foreach (var (x, w) in Vin.Barcode(vin, out width))
+        {
+            bars.Append(CultureInfo.InvariantCulture, $"M{x:0.#} 0h{w:0.#}v40h-{w:0.#}z");
+        }
+    }
+}
+<div class="gb-vin">
+    @if (vin.Length > 0)
+    {
+        <button type="button" class="gb-vin-toggle" aria-expanded="false" aria-controls="gbVinLabel" onclick="gbToggleVin(this)" data-show="@translator.Translate(userLanguage, "View VIN")" data-hide="@translator.Translate(userLanguage, "Hide VIN")"><i class="bi bi-upc" aria-hidden="true"></i><span>@translator.Translate(userLanguage, "View VIN")</span></button>
+        <div class="gb-vin-fold" id="gbVinLabel" inert>
+            <div>
+                <div class="gb-vin-label">
+                    <div class="gb-vin-top"><span>@($"{Model.Year} {Model.Make} {Model.Model}".Trim())</span><span class="gb-vin-word" aria-live="polite">VIN</span></div>
+                    <svg class="gb-vin-bars" viewBox="0 0 @width.ToString("0.#", CultureInfo.InvariantCulture) 40" preserveAspectRatio="none" aria-hidden="true"><path d="@bars" /></svg>
+                    <div class="gb-vin-line">
+                        <span class="gb-vin-text">@vin</span>
+                        <button type="button" class="gb-vin-copy" onclick="gbCopyVin(this)" data-done="@translator.Translate(userLanguage, "Copied")" title="@translator.Translate(userLanguage, "Copy the VIN")" aria-label="@translator.Translate(userLanguage, "Copy the VIN")"><i class="bi bi-clipboard" aria-hidden="true"></i></button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    }
+    else
+    {
+        <button type="button" class="gb-vin-toggle" onclick="gbAddVin(@Model.Id)"><i class="bi bi-upc" aria-hidden="true"></i><span>@translator.Translate(userLanguage, "Add the VIN")</span></button>
+    }
+</div>

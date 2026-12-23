@@ -78,7 +78,7 @@ final class OSLogStore {
 }
 
 // UserNotifications
-final class UNMutableNotificationContent { enum Level { case active }; var title = "", body = "", sound: Sound?, interruptionLevel = Level.active; struct Sound { static let `default` = Sound() } }
+final class UNMutableNotificationContent { enum Level { case active, passive }; var title = "", body = "", sound: Sound?, interruptionLevel = Level.active; struct Sound { static let `default` = Sound() } }
 struct UNNotificationRequest { let identifier: String; let content: UNMutableNotificationContent; let trigger: Int? }
 struct UNAuthorizationOptions: OptionSet { let rawValue: Int; static let alert = Self(rawValue: 1), sound = Self(rawValue: 2), badge = Self(rawValue: 4) }
 final class UNUserNotificationCenter {

@@ -50,7 +50,8 @@ struct CarDeviceView: View {
 
 let dongleKey = "dongle"
 
-/// Every device this phone knows, when there is more than one, and the way to another.
+/// Every car's device in one list, when there is more than one, and the way to another: this phone goes with whichever
+/// car you are in.
 struct DevicesSection: View {
     @Binding var picked: String?
     @EnvironmentObject private var settings: AppSettings
@@ -58,34 +59,49 @@ struct DevicesSection: View {
     @EnvironmentObject private var link: CanaryLink
     @EnvironmentObject private var carrier: Carrier
     let dongleShown: Bool
+    @State private var connecting: CarDevice?
 
     var body: some View {
+        let all = devices, listed = all.count > 1 || all.contains { $0.key.isEmpty }
         Section {
-            if settings.canaries.count + (settings.dongle == nil ? 0 : 1) > 1 {
-                ForEach(settings.canaries) { c in
-                    let car = carrier.carried(c.device)?.vehicleName ?? ""
-                    row(car.isEmpty ? c.name : car, "CANary device", !dongleShown && c.id == settings.canaryPeripheral) { picked = c.id; link.choose(c.id) }
-                }
-                if let d = settings.dongle { row(model.garage.vehicle(settings.vehicleId)?.name ?? d.name, d.name, dongleShown) { picked = dongleKey } }
-            }
+            if listed { ForEach(all) { row($0) } }
             NavigationLink { AddDeviceView(picked: $picked) } label: { Label("Add another device", systemImage: "plus") }
+                .sheet(item: $connecting) { d in ConnectView(device: d.device, car: d.car) }
         } header: {
-            Text(settings.canaries.count + (settings.dongle == nil ? 0 : 1) > 1 ? "Your cars' devices" : "For a second car, or in place of this one")
+            Text(listed ? "Your cars' devices" : "For a second car, or in place of this one")
+        } footer: {
+            if all.contains(where: { $0.key.isEmpty }) {
+                Text("To connect this phone, sit in that car with the ignition on. Once is enough: from then on it collects the drives whenever it is along.")
+            }
         }
     }
 
-    private func row(_ name: String, _ what: String, _ on: Bool, _ pick: @escaping () -> Void) -> some View {
-        Button(action: pick) {
+    private var devices: [CarDevice] {
+        guard let d = settings.dongle else { return carDevices() }
+        let line = dongleLine()
+        return carDevices() + [CarDevice(key: dongleKey, device: "", car: model.garage.vehicle(settings.vehicleId)?.name ?? d.name,
+                                         what: "\(d.name) · \(goingOn(line.text))", color: line.color)]
+    }
+
+    private func row(_ d: CarDevice) -> some View {
+        let on = d.key == dongleKey ? dongleShown : !dongleShown && !d.key.isEmpty && d.key == settings.canaryPeripheral
+        return Button { pick(d) } label: {
             HStack {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(name)
-                    Text(what).font(.gbFootnote).foregroundStyle(GB.text2)
+                    Text(d.car)
+                    StatusLabel(d.what, d.color).font(.gbFootnote)
                 }
                 Spacer()
-                if on { Image(systemName: "checkmark").foregroundStyle(GB.green) }
+                if d.key.isEmpty { Text("Connect").font(.gbSub) } else if on { Image(systemName: "checkmark").foregroundStyle(GB.green).accessibilityLabel("Shown") }
             }
         }
         .tint(GB.text)
+    }
+
+    private func pick(_ d: CarDevice) {
+        if d.key.isEmpty { connecting = d; return }
+        picked = d.key
+        if d.key != dongleKey { link.choose(d.key) }
     }
 }
 

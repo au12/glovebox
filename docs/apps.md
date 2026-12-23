@@ -7,8 +7,9 @@ photo and the drum odometer) and cover the same records:
 
 - **Garage:** every car with its photo, plate and odometer, the two things due soonest, and a
   **Needs attention** list across all cars, soonest first. What's due is worked out for today on the
-  phone, so it stays right offline.
-- **A car's page:** the photo with the odometer rolling up, Log fuel-up, Odometer and + for any other
+  phone, so it stays right offline. The car you're in says **You're in it**. **Add a car** takes its VIN, typed or
+  scanned, and fills in the rest ([The VIN of every car](vin.md)).
+- **A car's page:** the photo with the odometer rolling up, **View VIN** with the label to copy it from, Log fuel-up, Odometer and + for any other
   record, **Coming up** with each reminder's gauge and a **Log it** button (it adds the service and moves
   a repeating reminder on, like **Done** on the web), recent history, the figures at a glance, pinned
   notes, and a tile for every kind of record.
@@ -42,7 +43,15 @@ What's in the car's OBD port reads the odometer, records drives and watches for 
 | iPhone | yes | Bluetooth LE dongles only |
 
 **Add a device** looks for both and lists what it finds, the likeliest first; tap yours. One car needs one device: with both
-in a car, the CANary device does the work and the dongle is left alone. A phone can know a device for each car.
+in a car, the CANary device does the work and the dongle is left alone.
+
+**The device belongs to the car, the phone to you.** A phone isn't tied to a car: it goes along in whichever one you drive or
+ride in, and connects to what is in that one. **Your cars' devices** lists the devices of every car you share. A car whose CANary
+this phone doesn't know yet has **Connect** beside it: once, in that car with the ignition on. Glovebox knows the CANary's code, so
+there is nothing to type.
+
+A device that is moved to another car is noticed by the VIN, a CANary and a dongle alike, and its drives go to the car they were
+made in ([Which car a CANary is in](canary.md#which-car-a-canary-is-in)).
 
 <table>
   <tr>
@@ -92,10 +101,10 @@ The rest happens by itself, and a step only asks when it can't know:
 
 1. **Connect.** The first phone needs no code. A later one does; Glovebox hands it to the app once CANary has checked
    in, and it can be typed (on the web under **Admin > CANary**, or on the first phone on CANary's own page).
-2. **The car.** By the VIN: the car CANary reported it for, one with it in the plate or an extra field, or the only
-   car of that make and year. With one car there is nothing to work out. Otherwise the app asks.
-3. **Glovebox hears from it.** The phone brings CANary's first check-in and the step goes green once it has arrived.
-   If CANary is switched off on the server and you're the owner, **Switch CANary on** does it from the phone.
+2. **Glovebox knows the car.** The phone brings CANary's first check-in, and Glovebox tells the car from the VIN in it. If that
+   car isn't in your garage yet, the app offers to add it, year, make and model filled in. It only asks which car it is when the
+   car gives no VIN and there are several it could be. If CANary is switched off on the server and you're the owner, **Switch
+   CANary on** does it from the phone.
 
 ![A CANary on the Car device page](screenshots/android-canary-connection.png)
 
@@ -115,8 +124,31 @@ CANary goes to sleep. A connection that drops is made again at once, and copying
 - **Clearing trouble codes,** on the Codes page, with the ignition on and the engine off, after a second confirmation.
   Nothing else the app or CANary does ever changes the car. A note with the codes goes into the car's history.
 
-**Several cars, several phones.** A phone can be paired with a CANary in each car, and up to three phones can be
-connected to one CANary at a time; two in one car copy different drives. **Add another device** is on the same page.
+### Two phones in one car
+
+Each phone can be paired with the CANary of every car, and any phone may ride along. **One has CANary at a time** (CANary 0.10):
+
+- **The first to connect has it for the drive.** It collects the drives; the other phone says who has it, keeps off CANary and
+  needs nothing done.
+- **When that phone is gone for a minute** (its owner got out, its battery died), the other one steps in by itself. A shorter gap,
+  such as a dropped connection, keeps the place.
+- **Use this phone instead** takes CANary over at once, for live data on the other phone or because you want it that way. What had
+  been copied stays good.
+
+Two phones never send the same drive at the same time either: the server lets one through and tells the other to wait
+([Several phones](canary.md#several-phones)). With a CANary from before 0.10, two connected phones share the drives out as they
+used to.
+
+**Whose drive it was.** A drive notes the phone that was along, and the mileage log names its owner. **Driver with this phone**
+(**Settings > Car device**) is that name: by default the account's, worth setting when two phones share one sign-in.
+
+<table>
+  <tr>
+    <td width="33%"><img src="screenshots/android-canary-elsewhere.png" alt="Another phone has CANary for this drive"></td>
+    <td width="33%"><img src="screenshots/android-new-car.png" alt="A car that isn't in the garage yet"></td>
+    <td width="33%"><img src="screenshots/android-canary-details.png" alt="Which car it is in, where it has been, and the driver"></td>
+  </tr>
+</table>
 
 **CANary's own Wi-Fi is optional.** Add your home network on the same page and drives also reach Glovebox with no phone
 around. The app then gives CANary this server's address, the car and a key of its own
@@ -144,13 +176,15 @@ On top of that it has the **Garage** tab described above, and opens any other pa
 signed in. Records added offline wait on the phone, with their attachments, and go at the next sync.
 
 **Settings** is one short list: the account (tap for sync, sign-out and anything waiting to send),
-**This phone's car**, **Car device**, keeping documents on the phone, **Permissions** and **Help and support**. Each row says where it stands and opens a
+**Car device** (and **The dongle's car**, with a dongle), keeping documents on the phone, **Permissions** and **Help and support**. Each row says where it stands and opens a
 page with the details. Anything that needs doing (a missing permission, records the server refused)
 shows at the top.
 
 **The odometer comes from one device, never two.** A car with CANary needs no OBD dongle: CANary
 reads the dash odometer and Glovebox writes one odometer record a day from its check-ins. The
-**Drive** tab shows CANary's last reading with when it was written, or the dongle's reading and what was sent to Glovebox.
+**Drive** tab is about the car you're in: its CANary's last reading with when it was written, or the dongle's reading and what was
+sent to Glovebox. A dongle that is plugged into another of your cars is that car's from then on, by the VIN, and a reading taken in
+one car never goes to another.
 
 **The engine and the odometer** share the dongle. Until a drive begins the app asks for the dash odometer the way OdoSync did
 (BMW, Volkswagen, then the standard reading); during a drive CANary's engine has the dongle to itself and hands the odometer over.
@@ -197,6 +231,7 @@ an XcodeGen `project.yml`. It has the same native core as the Android app:
   online, or when iOS next gives the app time in the background. One thing iOS doesn't allow: after the app has been
   swiped away in the app switcher, it has to be opened once before it connects by itself again.
 - **Help and support**, with the same checks, report and debug mode.
+- **A notice when a CANary has moved** or is in a car that isn't in your garage, without a sound: it may come while driving.
 
 - **An OBD dongle** in place of a CANary device ([The car's device](#the-cars-device)), with CANary's engine built from the
   same copy as the Android app's (`phone_engine.c`). While it talks to the dongle, iOS keeps the app running with the phone locked.
@@ -206,7 +241,7 @@ unsigned `Glovebox-X.Y.Z-unsigned.ipa` goes on the release, and a signed build g
 the `APPLE_*` secrets are set (the same as Tidepool's). On a computer without a Mac,
 `apps/ios/tools/plain-tests.sh` runs the tests that need no iPhone, and `apps/ios/tools/check-app.sh` compiles everything
 but the screens against stand-ins for Apple's frameworks and makes a program of it for the link rig. Neither the
-link to CANary nor a dongle has been tried on a real iPhone yet.
+link to CANary nor a dongle has been tried on a real iPhone yet, and two phones in one car on no real phones at all.
 
 ## Signing a phone in
 
@@ -241,13 +276,33 @@ All routes take the token in the `x-api-key` header.
 | `POST /api/app/canary/setup?vehicleId=` | What a CANary device needs to send this car's check-ins and drives here: `{"ok", "vehicleId", "vehicleName", "odometerUnit", "apiKey", "serverTime", "serverUrl"}`. `apiKey` is a new key (View + Edit, named "CANary · the car", owned by whoever sets it up, the owner account included) on a server with a login, `null` without one; the device's older keys are deleted once it checks in with this one. The app passes it to CANary over Bluetooth. Needs Edit on the car. While CANary is off: 409 `{"code": "canary_off", "canEnable"}`. From 0.7.1; 0.7.1 refused the owner account and answered 404 while off. |
 | `GET /api/app/canary/status?vehicleId=` | The server's side of a car's CANary: `enabled`, `canEnable` (the owner account may switch it on), `auth`, `serverTime`, `serverUrl`, the device (`seenAt` in unix seconds, `checkins`, `drives`, `pendingTrips`, `firmware`, `vin`, `linkCode` for editors, `odometer` and `odometerAt` for the last odometer CANary wrote to the car, `recordsOdometer`, and from 0.12 `driveIds`, the drives it has), the key it uses (`name`, `owner`, `via`, `inUse`) and `keyless` (it checks in without a key). From 0.8. |
 | `POST /api/app/canary/enable` | Switches CANary on for the server. The owner account only (403 otherwise). From 0.8. |
-| `GET /api/app/canary/vehicle?vin=` | Which of your cars a VIN belongs to: the one whose CANary reported it, or one with it in the plate or an extra field. `{"vehicleId", "vehicleName"}`, or `vehicleId: null`. From 0.8. |
+| `GET /api/app/canary/vehicle?vin=` | Which of your cars a VIN belongs to: the one that has it, or whose CANary reported it. `{"vehicleId", "vehicleName"}`, or `vehicleId: null`. From 0.8. |
 | `GET /api/app/debug`, `POST /api/app/debug`, `GET /api/app/debug/server`, `POST /api/app/debug/report` | Debug mode and reports: [debug.md](debug.md#for-whoever-reads-one). From 0.12. |
 | `GET /api/app/guide` | The "What does this mean?" guide, with an ETag so an unchanged copy isn't downloaded again. |
 | `GET /api/app/web?to=/path` | Opens a page of the web app inside the app: sets the normal sign-in cookie for the token's user and redirects to the page. Only app tokens, only pages of this server. |
 
 Documents are downloaded from their `/documents/...` address with the same token. CANary drives and
 check-ins go through the device API described in [canary.md](canary.md).
+
+### Cars, VINs and CANarys
+
+From 0.14. The rules behind them are in [canary.md](canary.md#which-car-a-canary-is-in) and [vin.md](vin.md).
+
+| Route | What it does |
+| --- | --- |
+| `GET /api/app/vin/{vin}` | What a VIN says: `vin` (tidied), `whole`, `checkDigit` (`null` where it proves nothing), `year`, `make`, `model`, `fuelType`, `details`, `source` (`nhtsa` or `vin`), and `vehicle` (`{"id", "name"}`) when a car of yours has it. |
+| `PUT /api/app/vehicles/{id}/vin` | `{"vin": "…"}`, or empty to take it out. 409 when another car has it. |
+| `POST /api/app/vehicles` | Adds a vehicle: `year`, `make`, `model`, and `vin` or `licensePlate`; optional `fuelType`, and `newCar` with the number of a car CANary found, whose drives then join it. 201 with `id`, `name` and `drives`. |
+| `POST /api/app/canary/cars/{id}/claim` | `{"vehicleId": 3}`: that new car is this one of yours. Its drives join it and it gets the VIN. |
+| `POST /api/app/canary/cars/{id}/dismiss` | Not my car: what was kept of it goes, and nothing more is kept. |
+| `POST /api/app/canary/cars/mine` | `{"key": "…"}`: takes that back. Admins. |
+| `POST /api/app/canary/devices/{device}/car` | `{"vehicleId": 3}`: this CANary is in that car, whatever Glovebox thinks. The drives recorded with its VIN move along. |
+| `POST /api/app/canary/phones` | `{"phone": "Pixel 9 3f2", "driver": "Sam"}`: whose drives those with this phone are. Answers with the name that counts now. |
+| `PUT /api/app/vehicles/{id}/drives/{tripId}/driver` | `{"driver": "Sam"}`: who drove this one. |
+
+The sync carries what the phones need for it: each vehicle's `vin`; `newCars` (`id`, `vin`, `name`, `year`, `make`, `model`,
+`fuelType`, `details`, `device`, `drives`, `near` with the car of yours it may be, mistyped); `canaries`, each with its `device`,
+`linkCode`, `vehicleId` or `newCar`, `vin`, `unsure` (unplugged since) and `stays`; `canaryPhones`; and `server.canaryByVin`.
 
 ## The full API: records, vehicles, files
 

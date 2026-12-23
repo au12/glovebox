@@ -38,8 +38,14 @@ final class PhoneCanary: ObservableObject {
 
     /// Everything it takes: a dongle, a car, an account, CANary on the server, and no CANary device in the car.
     var enabled: Bool { settings.dongle != nil && settings.phoneCanary && settings.signedIn && settings.vehicleId > 0 && AppModel.shared.garage.canaryOnServer && !carHasDevice }
-    /// The car has a CANary device, which does all of this better.
-    var carHasDevice: Bool { AppModel.shared.garage.vehicle(settings.vehicleId)?.canaryDevice.map { !$0.onPhone } ?? false }
+    /// The car has a CANary device, which does all of this better. A car has one OBD port, so with a CANary in it the
+    /// dongle is in another one; a server that goes by the VIN (0.14) finds out which. Unless this phone has that CANary
+    /// connected right now: then both are here, on a splitter.
+    var carHasDevice: Bool {
+        let garage = AppModel.shared.garage
+        guard let d = garage.vehicle(settings.vehicleId)?.canaryDevice, !d.onPhone else { return false }
+        return !garage.canaryByVin || CanaryLink.shared.states.values.contains { $0.deviceId == d.id }
+    }
     /// Whether "Open" means the engine on this phone or the CANary device in the car: whichever the phone is with.
     var pagesHere: Bool { enabled && !CanaryLink.shared.state.isReady || settings.canary == nil }
 
@@ -165,6 +171,7 @@ final class PhoneCanary: ObservableObject {
             again(600)
         case let .now(n):
             if n != now { now = n }
+            follow()
             if n.awake { settings.dongleReadAt = Date().timeIntervalSince1970 }
         case .ended:
             EventLog.log("Dongle: the drive is over")
@@ -172,6 +179,20 @@ final class PhoneCanary: ObservableObject {
             sendSoon()
         case .leave(let pause): again(Int(pause))
         }
+    }
+
+    /// The dongle may have gone to another car. When that car's VIN is one of the garage's, it is that car's dongle from
+    /// here on. What it reads goes to the car with the VIN either way: the engine says it, and the server goes by it.
+    private func follow() {
+        guard let vin = engine?.vin, vin.utf8.count == 17 else { return }
+        let garage = AppModel.shared.garage
+        let car = garage.carOf(vin, mine: settings.vehicleId)
+        guard car > 0, car != settings.vehicleId, let v = garage.vehicle(car) else { return }
+        let from = garage.vehicle(settings.vehicleId)?.name ?? ""
+        EventLog.log("The dongle is in the \(v.name) now, by its VIN" + (from.isEmpty ? "" : " (it was in the \(from))"))
+        settings.vehicleId = car
+        configure()
+        if !from.isEmpty { CarAlerts.post(.moved(device: "dongle", from: from, to: v.name)) }
     }
 
     /// Lets go of the dongle and asks for it again after a while.
@@ -231,6 +252,7 @@ final class PhoneCanary: ObservableObject {
         if engine != nil { return true }
         guard let profiles = Self.profiles() else { return false }
         engine = PhoneEngine(dir: Files.engine, profiles: profiles, device: Self.device())
+        engine?.phoneName(Carrier.phone)
         if engine == nil { link = .failed("CANary's engine didn't start on this phone") }
         return engine != nil
     }

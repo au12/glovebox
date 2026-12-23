@@ -15,6 +15,10 @@ internal object CanaryNative {
     @JvmStatic external fun dongle(handle: Long, what: Int)
     /** See [EngineNow]. */
     @JvmStatic external fun now(handle: Long): DoubleArray
+    /** What this phone is called, on the drives and in the check-ins. */
+    @JvmStatic external fun phoneName(handle: Long, name: String)
+    /** The VIN of the car the dongle is in; "?" while it may be another car than before, "" when the car says none. */
+    @JvmStatic external fun vin(handle: Long): ByteArray
 
     /** "<0 to 3>\n<what to call it>": how likely a Bluetooth device is an OBD dongle. */
     @JvmStatic external fun dongleLikely(known: String?, name: String?, services: String?): ByteArray

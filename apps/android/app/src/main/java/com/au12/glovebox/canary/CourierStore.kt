@@ -46,7 +46,16 @@ data class Drive(
     val tries: Int = 0,
     val retryAt: Long = 0,
     val error: String = "",
-)
+    /** The VIN of the car it was recorded in, empty when that car gave none. Null: a CANary from before 0.10 doesn't say. */
+    val vin: String? = null,
+    /** Recorded after CANary had been unplugged, in a car that gives no VIN although the one before did. */
+    val unsure: Boolean = false,
+    /** The car in Glovebox it went to, by its name. */
+    val wentTo: String = "",
+) {
+    /** What the server is told about the car: its VIN, "-" for one that gives none, "?" when nobody can say. Null: nothing. */
+    val car: String? get() = when { vin == null -> null; vin.isNotEmpty() -> vin; unsure -> "?"; else -> "-" }
+}
 
 /** A CANary this phone collects from. */
 data class Carried(
@@ -57,8 +66,15 @@ data class Carried(
     /** The car in Glovebox its drives belong to; 0 while that isn't known. */
     val vehicleId: Int = 0,
     val vehicleName: String = "",
-    /** The person picked the car: the VIN doesn't change it any more. */
+    /** The person picked the car. That stands until CANary reads another VIN. */
     val picked: Boolean = false,
+    /** CANary was unplugged and hasn't read a VIN since: it may be in another car than [vehicleId]. */
+    val unsure: Boolean = false,
+    /** A car that isn't in the garage yet: Glovebox's number for it, and what it makes of its VIN ("2016 BMW 435i"). */
+    val newCar: Int = 0,
+    val newCarName: String = "",
+    /** What the server said last about where this CANary is: "vin", "setup", "not_mine", "not_yours"… Empty: it didn't (before 0.14). */
+    val how: String = "",
     val seenAt: Long = 0,
     val checkinAt: Long = 0,
     val checkinDelivered: Boolean = false,
@@ -102,6 +118,8 @@ data class Listed(
     val size: Long, val final: Boolean, val crc: String, val rawCrc: String, val heldBy: String, val heldAt: Long, val uploading: Boolean, val pct: Int,
     /** A phone that is copying it right now. */
     val copyingBy: String = "",
+    /** The car it was recorded in, and whether that isn't certain; null from a CANary before 0.10. */
+    val vin: String? = null, val unsure: Boolean = false,
 )
 
 data class Outbox(
@@ -109,6 +127,8 @@ data class Outbox(
     val canSleep: Boolean, val awakeBecause: String, val wifi: Boolean, val profile: String, val debug: Boolean, val share: Boolean, val drives: List<Listed>,
     /** There are more drives than fit the list; they show up as these go. */
     val more: Int = 0,
+    /** Unplugged since it last read a VIN: [vin] is empty until it has read this car's. */
+    val unsure: Boolean = false,
 ) {
     companion object {
         private val ID = Regex("^[0-9A-Za-z][0-9A-Za-z-]{5,47}$")
@@ -123,9 +143,10 @@ data class Outbox(
                 drives = (0 until list.length()).mapNotNull { list.optJSONObject(it) }.filter { ID.matches(it.optString("id")) }.map { d ->
                     Listed(d.optString("id"), d.optLong("start"), d.optLong("duration_s"), d.optDouble("distance_km", 0.0).takeIf { it.isFinite() } ?: 0.0, d.optLong("raw"),
                         d.optString("state"), d.optString("enc"), d.optLong("size"), d.optBoolean("final"), d.optString("crc").lowercase(), d.optString("rawcrc").lowercase(),
-                        d.optString("held_by"), d.optLong("held_at"), d.optBoolean("uploading"), d.optInt("pct"), d.optString("copying_by"))
+                        d.optString("held_by"), d.optLong("held_at"), d.optBoolean("uploading"), d.optInt("pct"), d.optString("copying_by"),
+                        if (d.has("vin")) d.optString("vin").trim() else null, d.optBoolean("unsure"))
                 },
-                more = o.optInt("more"),
+                more = o.optInt("more"), unsure = o.optBoolean("unsure"),
             )
         }
     }
@@ -213,16 +234,19 @@ class CourierStore(private val root: File, private val clock: () -> Long = Syste
         val order = box.drives.withIndex().associate { it.value.id to it.index }
         val drives = (kept + new).sortedWith(compareBy<Drive> { order[it.id] ?: Int.MAX_VALUE }.thenByDescending { it.start })
         val delivered = drives.filter { it.stage == Stage.DELIVERED }.drop(KEEP_DELIVERED).filter { it.id !in list }.map { it.id }.toSet()
-        c.copy(
-            vin = box.vin.ifBlank { c.vin }, firmware = box.firmware, seenAt = now, profile = box.profile.ifBlank { c.profile },
+        // another VIN than before: whatever was known or picked about the car is about the last one
+        val moved = box.vin.length == 17 && c.vin.length == 17 && !box.vin.equals(c.vin, true)
+        (if (moved) c.copy(vehicleId = 0, vehicleName = "", picked = false, newCar = 0, newCarName = "", how = "") else c).copy(
+            vin = box.vin.ifBlank { c.vin }, unsure = box.unsure, firmware = box.firmware, seenAt = now, profile = box.profile.ifBlank { c.profile },
             more = box.more,
             drives = drives.filter { it.id !in delivered },
         )
     }
 
     private fun Drive.withList(l: Listed): Drive =
-        if (stage != Stage.COLLECTING) copy(recording = false)
-        else copy(start = l.start, durationS = l.durationS, km = l.km, raw = l.raw, rawCrc = l.rawCrc, enc = l.enc, size = l.size, crc = l.crc, recording = l.state == "recording")
+        if (stage != Stage.COLLECTING) copy(recording = false, vin = l.vin ?: vin, unsure = l.unsure)
+        else copy(start = l.start, durationS = l.durationS, km = l.km, raw = l.raw, rawCrc = l.rawCrc, enc = l.enc, size = l.size, crc = l.crc, recording = l.state == "recording",
+            vin = l.vin ?: vin, unsure = l.unsure)
 
     fun named(device: String, name: String) = change(device) { it.copy(name = name.ifBlank { it.name }) }
 
@@ -236,7 +260,12 @@ class CourierStore(private val root: File, private val clock: () -> Long = Syste
     /** Which car in Glovebox this CANary's drives belong to. */
     fun belongsTo(device: String, vehicleId: Int, name: String, picked: Boolean) = change(device) {
         if (it.vehicleId == vehicleId) it.copy(vehicleName = name.ifBlank { it.vehicleName }, picked = it.picked || picked)
-        else it.copy(vehicleId = vehicleId, vehicleName = name, picked = picked, checkinDelivered = false)
+        else it.copy(vehicleId = vehicleId, vehicleName = name, picked = picked, checkinDelivered = false, newCar = 0, newCarName = "")
+    }
+
+    /** What the server made of the last check-in: the car CANary is in, or one that isn't in the garage yet. */
+    fun placed(device: String, vehicleId: Int, name: String, how: String, newCar: Int = 0, newCarName: String = "") = change(device) {
+        it.copy(vehicleId = vehicleId, vehicleName = name, how = how, newCar = newCar, newCarName = newCarName, picked = it.picked && it.vehicleId == vehicleId)
     }
 
     fun setUp(device: String, target: String) = change(device) { it.copy(setUpFor = target) }
@@ -320,12 +349,15 @@ class CourierStore(private val root: File, private val clock: () -> Long = Syste
 
     fun sent(device: String, id: String, bytes: Long) = drive(device, id) { it.copy(sent = bytes) }
 
-    fun delivered(device: String, id: String) {
-        drive(device, id) { it.copy(stage = Stage.DELIVERED, deliveredAt = clock(), recording = false, error = "", retryAt = 0) }
+    fun delivered(device: String, id: String, wentTo: String = "") {
+        drive(device, id) { it.copy(stage = Stage.DELIVERED, deliveredAt = clock(), recording = false, error = "", retryAt = 0, wentTo = wentTo) }
         synchronized(lock) { file(device, id).delete(); part(device, id).delete() }
     }
 
     fun failed(device: String, id: String, why: String, retryInMs: Long) = drive(device, id) { it.copy(tries = it.tries + 1, error = why, retryAt = clock() + retryInMs) }
+
+    /** Not now: someone else is sending it. Nothing is wrong with it, so it isn't a failed try. */
+    fun later(device: String, id: String, why: String, inMs: Long) = drive(device, id) { it.copy(error = why, retryAt = clock() + inMs) }
 
     /** Try everything again now: the person asked, or whatever was in the way is gone. */
     fun retryNow() = all().forEach { c -> change(c.device) { it.copy(drives = it.drives.map { d -> d.copy(retryAt = 0) }) } }
@@ -366,12 +398,14 @@ class CourierStore(private val root: File, private val clock: () -> Long = Syste
         c.drives.forEach { d ->
             drives.put(JSONObject().put("id", d.id).put("start", d.start).put("durationS", d.durationS).put("km", d.km).put("raw", d.raw).put("rawCrc", d.rawCrc)
                 .put("enc", d.enc).put("size", d.size).put("crc", d.crc).put("stage", d.stage.name).put("sent", d.sent).put("told", d.told)
-                .put("collectedAt", d.collectedAt).put("deliveredAt", d.deliveredAt).put("tries", d.tries).put("retryAt", d.retryAt).put("error", d.error))
+                .put("collectedAt", d.collectedAt).put("deliveredAt", d.deliveredAt).put("tries", d.tries).put("retryAt", d.retryAt).put("error", d.error)
+                .apply { if (d.vin != null) put("vin", d.vin); if (d.unsure) put("unsure", true); if (d.wentTo.isNotEmpty()) put("wentTo", d.wentTo) })
         }
         val o = JSONObject().put("device", c.device).put("name", c.name).put("vin", c.vin).put("firmware", c.firmware).put("vehicleId", c.vehicleId).put("vehicleName", c.vehicleName)
             .put("picked", c.picked).put("seenAt", c.seenAt).put("checkinAt", c.checkinAt).put("checkinDelivered", c.checkinDelivered).put("checkinDeliveredAt", c.checkinDeliveredAt)
             .put("profile", c.profile).put("profileWanted", c.profileWanted).put("more", c.more).put("setUpFor", c.setUpFor).put("drives", drives)
             .put("starts", JSONArray(c.starts.map { (boot, at) -> JSONArray(listOf(boot, at)) }))
+            .put("unsure", c.unsure).put("newCar", c.newCar).put("newCarName", c.newCarName).put("how", c.how)
         runCatching { write(File(dir(c.device), "index.json"), o.toString().toByteArray()) }
     }
 
@@ -385,11 +419,12 @@ class CourierStore(private val root: File, private val clock: () -> Long = Syste
             if (stage == Stage.HERE && !file(d.name, id).exists()) stage = Stage.COLLECTING // cleared by the system, or a restore
             Drive(id, j.optLong("start"), j.optLong("durationS"), j.optDouble("km", 0.0), j.optLong("raw"), j.optString("rawCrc"), j.optString("enc"), j.optLong("size"), j.optString("crc"),
                 stage, if (stage == Stage.COLLECTING) part(d.name, id).length() else j.optLong("size"), j.optLong("sent"), false, j.optBoolean("told"),
-                j.optLong("collectedAt"), j.optLong("deliveredAt"), j.optInt("tries"), j.optLong("retryAt"), j.optString("error"))
+                j.optLong("collectedAt"), j.optLong("deliveredAt"), j.optInt("tries"), j.optLong("retryAt"), j.optString("error"),
+                if (j.has("vin")) j.optString("vin") else null, j.optBoolean("unsure"), j.optString("wentTo"))
         }
         val starts = o.optJSONArray("starts") ?: JSONArray()
-        return Carried(d.name, o.optString("name"), o.optString("vin"), o.optString("firmware"), o.optInt("vehicleId"), o.optString("vehicleName"), o.optBoolean("picked"), o.optLong("seenAt"),
-            o.optLong("checkinAt"), o.optBoolean("checkinDelivered"), o.optLong("checkinDeliveredAt"), o.optString("profile"), o.optBoolean("profileWanted"), o.optInt("more"), o.optString("setUpFor"), drives,
+        return Carried(d.name, o.optString("name"), o.optString("vin"), o.optString("firmware"), o.optInt("vehicleId"), o.optString("vehicleName"), o.optBoolean("picked"),
+            unsure = o.optBoolean("unsure"), newCar = o.optInt("newCar"), newCarName = o.optString("newCarName"), how = o.optString("how"), o.optLong("seenAt"), o.optLong("checkinAt"), o.optBoolean("checkinDelivered"), o.optLong("checkinDeliveredAt"), o.optString("profile"), o.optBoolean("profileWanted"), o.optInt("more"), o.optString("setUpFor"), drives,
             (0 until starts.length()).mapNotNull { starts.optJSONArray(it) }.map { it.optInt(0) to it.optLong(1) })
     }
 

@@ -39,5 +39,9 @@ namespace CarCareTracker.Models
         /// Determines what is displayed in place of the license plate.
         /// </summary>
         public string VehicleIdentifier { get; set; } = "LicensePlate";
+        /// <summary>
+        /// Glovebox: the VIN, or an older car's chassis number. An extra field LubeLogger ignores; read it with <see cref="CarCareTracker.Helper.Vin.Of"/>.
+        /// </summary>
+        public string Vin { get; set; } = string.Empty;
     }
 }

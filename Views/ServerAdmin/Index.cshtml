@@ -387,14 +387,31 @@
                                 }
                                 @if (!string.IsNullOrWhiteSpace(d.Vin))
                                 {
-                                    <div><dt>VIN</dt><dd><code>@d.Vin</code></dd></div>
+                                    <div class="gb-admin-facts-vin"><dt>VIN</dt><dd><code>@d.Vin</code>@(d.Unsure ? $" {T("(unplugged since)")}" : "")</dd></div>
                                 }
                                 @if (!d.OnPhone)
                                 {
                                 <div class="gb-admin-facts-wide"><dt>@T("Key")</dt><dd>@(d.KeyName == null ? (Model.AuthEnabled ? T("None") : T("Not needed without sign-in")) : $"{d.KeyOwner}{(string.IsNullOrWhiteSpace(d.KeyVia) || d.KeyVia == "found in use" ? "" : $", made on {d.KeyVia}")} · {(d.KeyInUse ? $"in use, {Ago(d.KeyUsedAt)}" : "waiting for the device's first check-in with it")}")</dd></div>
                                 }
                             </dl>
+                            @if (d.Stays is { Home.Stays.Count: > 0 } stays)
+                            {
+                                <details class="gb-admin-stays" @(stays.Home.Stays.Count > 1 ? "open" : null)>
+                                    <summary>@T("Where it has been")</summary>
+                                    <partial name="_CanaryStays" model="stays" />
+                                </details>
+                            }
                             <div class="gb-admin-device-actions">
+                                @if (d.Stays != null && Model.Vehicles.Count(v => !v.Sold) > 1)
+                                {
+                                    <select class="form-select form-select-sm gb-stays-move" data-device="@d.Stays.Device" onchange="gbPutDevice(this, adminRefresh)" aria-label="@T("It's in another car")">
+                                        <option value="">@T("It's in another car")</option>
+                                        @foreach (var v in Model.Vehicles.Where(v => !v.Sold && v.Id != d.VehicleId))
+                                        {
+                                            <option value="@v.Id">@v.Name</option>
+                                        }
+                                    </select>
+                                }
                                 <a class="btn btn-sm btn-secondary" href="/Vehicle/Index?vehicleId=@d.VehicleId&tab=canary"><i class="bi bi-clipboard2-pulse"></i>@T("Open the report")</a>
                                 @if (d.KeyId.HasValue && !d.OnPhone)
                                 {
@@ -407,6 +424,40 @@
                     if (withoutDevice.Any())
                     {
                         <p class="gb-admin-help">@T("No device yet:") @string.Join(", ", withoutDevice.Select(v => v.Name)).</p>
+                    }
+                    @if (Model.NewCars.Any() || Model.NotMine.Any())
+                    {
+                        <h3 class="gb-section-label">@T("Cars that aren't in the garage")</h3>
+                        <div class="gb-group">
+                            @foreach (var c in Model.NewCars)
+                            {
+                                <div class="gb-row gb-row--wrap">
+                                    <div class="gb-row-text"><strong>@(c.Name.Length > 0 ? c.Name : c.Vin.Length > 0 ? T("A car whose maker isn't known") : T("A car that gives no VIN"))</strong><p>@(c.Vin.Length > 0 ? $"{c.Vin} · " : "")@(c.Drives == 1 ? "1 drive kept" : $"{c.Drives} drives kept") · @Ago(c.SeenAt)</p></div>
+                                    <div class="gb-row-control"><a class="btn btn-sm btn-primary" href="/Home">@T("Add it or say whose it is")</a></div>
+                                </div>
+                            }
+                            @foreach (var c in Model.NotMine)
+                            {
+                                <div class="gb-row gb-row--wrap">
+                                    <div class="gb-row-text"><strong>@(c.Car.Length > 0 ? c.Car : c.Key)</strong><p>@T("Not kept:") @(c.By.Length > 0 ? $"{c.By} said it isn't one of yours" : "said not to be one of yours") (@c.Key)</p></div>
+                                    <div class="gb-row-control"><button type="button" class="btn btn-sm btn-secondary" data-key="@c.Key" onclick="adminMineAfterAll(this)">@T("It is, after all")</button></div>
+                                </div>
+                            }
+                        </div>
+                    }
+                    @if (Model.Carriers.Any())
+                    {
+                        <h3 class="gb-section-label">@T("Who drove")</h3>
+                        <div class="gb-group">
+                            <div class="gb-row"><div class="gb-row-text"><p class="m-0">@T("CANary talks to one phone at a time, and every drive remembers which. The name here goes into the mileage log for drives with that phone.")</p></div></div>
+                            @foreach (var c in Model.Carriers)
+                            {
+                                <div class="gb-row">
+                                    <div class="gb-row-text"><label for="who_@c.Phone.GetHashCode()">@c.Shown</label><p>@(c.User.Length > 0 ? $"{c.User} · " : "")@T("last in a car") @Ago(c.SeenAt)</p></div>
+                                    <div class="gb-row-control"><input type="text" class="form-control form-control-sm" maxlength="60" id="who_@c.Phone.GetHashCode()" value="@c.Driver" data-phone="@c.Phone" onchange="adminNamePhone(this)" placeholder="@T("Driver's name")"></div>
+                                </div>
+                            }
+                        </div>
                     }
                 }
             </section>

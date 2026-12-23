@@ -28,6 +28,9 @@ object LinkCodec {
     fun phoneName(model: String, key: String): String =
         model.filter { it in ' '..'~' }.take(19).trim().ifEmpty { "Phone" } + " " + CourierStore.fnv(key.toByteArray()).takeLast(3)
 
+    /** A phone's name towards CANary, for people: without the three characters that only tell two alike apart. */
+    fun shownPhone(name: String): String = name.replace(Regex(" [0-9a-f]{3}$"), "").trim().ifEmpty { "another phone" }
+
     /** Splits one message into pieces of at most [pieceSize] bytes, flags byte included. */
     fun pieces(kind: Char, payload: ByteArray, pieceSize: Int): List<ByteArray> {
         val body = pieceSize.coerceIn(9, 510) - 1

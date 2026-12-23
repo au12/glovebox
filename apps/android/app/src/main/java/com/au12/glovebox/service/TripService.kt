@@ -21,10 +21,13 @@ import com.au12.glovebox.R
 import com.au12.glovebox.ble.BleSerial
 import com.au12.glovebox.ble.SerialLink
 import com.au12.glovebox.ble.SppSerial
+import com.au12.glovebox.canary.CarAlerts
+import com.au12.glovebox.canary.CarNews
 import com.au12.glovebox.canary.EngineNow
 import com.au12.glovebox.canary.PhoneCanary
 import com.au12.glovebox.data.DongleState
 import com.au12.glovebox.data.EventLog
+import com.au12.glovebox.data.Garage
 import com.au12.glovebox.data.LiveStatus
 import com.au12.glovebox.data.Settings
 import com.au12.glovebox.data.Status
@@ -37,6 +40,7 @@ import com.au12.glovebox.obd.Elm327
 import com.au12.glovebox.obd.OdoResult
 import com.au12.glovebox.obd.RpmResult
 import com.au12.glovebox.ui.MainActivity
+import com.au12.glovebox.ui.chooseVehicle
 import com.au12.glovebox.upload.UploadWorker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -410,7 +414,27 @@ class TripService : LifecycleService() {
 
     // ---------------------------------------------------------------- trip helpers
 
+    /**
+     * The dongle may have gone to another car. When that car's VIN is one of the garage's, it is that car's dongle from
+     * here on; what it reads never goes to a car it isn't in. Returns -1 for a car that isn't known (yet).
+     */
+    private fun whose(): Int {
+        val garage = Garage.get(this).current
+        val s = settings.current
+        val car = garage.carOf(PhoneCanary.vin(), s.vehicleId)
+        if (car > 0 && car != s.vehicleId) garage.vehicle(car)?.let { v ->
+            EventLog.log("The dongle is in the ${v.name} now, by its VIN" + if (s.vehicleName.isBlank()) "" else " (it was in the ${s.vehicleName})")
+            chooseVehicle(this, v.id, v.name, v.odometerUnit, moved = true)
+            if (s.vehicleId > 0) CarAlerts.post(this, CarNews.Moved("dongle", s.vehicleName, v.name))
+        }
+        if (car < 0 && !strange) EventLog.log("The odometer isn't written: this doesn't look like the ${s.vehicleName}, by its VIN")
+        strange = car < 0
+        return car
+    }
+    private var strange = false
+
     private fun accept(r: OdoResult.Ok) {
+        if (whose() < 0) return
         val last = store.current.lastKm
         if (last > 0 && (r.km < last || r.km > last + 3000) && r.km != suspectKm) {
             // Implausible jump: only believe it if the next read says the same thing.
@@ -429,6 +453,7 @@ class TripService : LifecycleService() {
     /** A reading the engine took since the last one it gave. */
     private fun engineOdometer(n: EngineNow) {
         if (n.odometerKm <= 0 || n.odometerAt <= engineOdoAt || System.currentTimeMillis() / 1000 - n.odometerAt > 600) return
+        if (whose() < 0) return
         engineOdoAt = n.odometerAt
         accept(OdoResult.Ok(n.odometerKm.toLong(), FROM_ENGINE))
         if (tripActive && tripStartKm <= 0) { // the drive began before it was known
@@ -439,7 +464,8 @@ class TripService : LifecycleService() {
     }
 
     /** [km]: -1 when this car's odometer isn't known (yet). */
-    private fun startTrip(km: Long, trigger: String) {
+    private fun startTrip(read: Long, trigger: String) {
+        val km = if (whose() < 0) -1 else read
         tripActive = true
         tripStartKm = km
         store.markTrip(km, null)
@@ -450,6 +476,8 @@ class TripService : LifecycleService() {
 
     private fun endTrip(reason: String) {
         tripActive = false
+        val another = whose() < 0
+        if (another) tripStartKm = -1
         val st = store.current
         val s = settings.current
         val measured = PhoneCanary.now()?.takeIf { it.driving }?.distanceKm?.let { Math.round(it) } ?: 0
@@ -459,7 +487,7 @@ class TripService : LifecycleService() {
         LiveStatus.update { it.copy(phase = TripPhase.IDLE, tripSince = 0, tripStartKm = -1, engineRpm = null) }
         PhoneCanary.driveEnded(this, "phone: $reason")
         var outcome = UploadOutcome.ALREADY_THERE
-        if (st.pendingKm > 0) {
+        if (st.pendingKm > 0 && !another) {
             val value = s.toUploadValue(st.pendingKm)
             outcome = when {
                 !s.lubeLoggerConfigured -> UploadOutcome.NOT_CONFIGURED
@@ -475,7 +503,7 @@ class TripService : LifecycleService() {
         if (driven > 0) {
             val known = tripStartKm > 0
             store.saveSummary(TripSummary(if (known) tripStartKm else -1, if (known) st.lastKm else -1, store.current.tripStartAt.takeIf { it > 0 }
-                ?: System.currentTimeMillis(), System.currentTimeMillis(), if (known) outcome else UploadOutcome.NO_ODOMETER, measuredKm = measured))
+                ?: System.currentTimeMillis(), System.currentTimeMillis(), if (another) UploadOutcome.OTHER_CAR else if (known) outcome else UploadOutcome.NO_ODOMETER, measuredKm = measured))
             TripNotifier.show(this)
         }
         tripStartKm = -1

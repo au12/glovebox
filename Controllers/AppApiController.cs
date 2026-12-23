@@ -860,7 +860,8 @@ namespace CarCareTracker.Controllers
             if (result is JsonResult { Value: OperationResponseBase answer })
             {
                 int? recordId = null;
-                if (answer.AdditionalData?.GetType().GetProperty("recordId")?.GetValue(answer.AdditionalData) is int id && id > 0)
+                var added = answer.AdditionalData?.GetType();
+                if ((added?.GetProperty("recordId") ?? added?.GetProperty("vehicleId"))?.GetValue(answer.AdditionalData) is int id && id > 0)
                 {
                     recordId = id;
                 }
@@ -883,7 +884,8 @@ namespace CarCareTracker.Controllers
             year = v.Year,
             make = v.Make,
             model = v.Model,
-            licensePlate = v.LicensePlate,
+            licensePlate = v.LicensePlate ?? string.Empty,
+            vin = Vin.Of(v),
             identifier = string.IsNullOrWhiteSpace(v.VehicleIdentifier) ? "LicensePlate" : v.VehicleIdentifier,
             fuelType = v.IsElectric ? "Electric" : v.IsDiesel ? "Diesel" : "Gasoline",
             usesHours = v.UseHours,

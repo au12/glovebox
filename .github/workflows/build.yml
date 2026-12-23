@@ -71,6 +71,9 @@ jobs:
       # device recorded and fails if the server would reach different verdicts.
       - name: CANary self-test
         run: dotnet run --project tools/CanarySelfTest
+      # Which car a drive belongs to: devices that move, new cars, cars that give no VIN, two phones with one drive (0.14).
+      - name: Car and VIN checks
+        run: dotnet run --project tools/cars-regression
       # Automatic odometer inserts keep the chain of readings in date order (#10).
       - name: Odometer regression checks
         run: dotnet run --project tools/odometer-regression/OdometerRegression.csproj -c Release

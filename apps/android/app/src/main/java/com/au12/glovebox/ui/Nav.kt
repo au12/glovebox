@@ -16,6 +16,8 @@ sealed interface Screen {
     data class Documents(val vehicleId: Int) : Screen
     data class Viewer(val name: String, val url: String, val kind: String = "") : Screen
     data class Canary(val vehicleId: Int) : Screen
+    /** Adding a car; [newCar] is one CANary found, 0 for any other. */
+    data class AddCar(val newCar: Int = 0) : Screen
     data class Web(val page: String) : Screen
 
     fun encode(): JSONObject = when (this) {
@@ -26,6 +28,7 @@ sealed interface Screen {
         is Documents -> JSONObject().put("t", "documents").put("v", vehicleId)
         is Viewer -> JSONObject().put("t", "viewer").put("n", name).put("u", url).put("k", kind)
         is Canary -> JSONObject().put("t", "canary").put("v", vehicleId)
+        is AddCar -> JSONObject().put("t", "addcar").put("n", newCar)
         is Web -> JSONObject().put("t", "web").put("u", page)
     }
 
@@ -38,6 +41,7 @@ sealed interface Screen {
             "documents" -> Documents(o.optInt("v"))
             "viewer" -> Viewer(o.optString("n"), o.optString("u"), o.optString("k"))
             "canary" -> Canary(o.optInt("v"))
+            "addcar" -> AddCar(o.optInt("n"))
             "web" -> Web(o.optString("u"))
             else -> null
         }

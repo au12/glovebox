@@ -1,0 +1,33 @@
+@using CarCareTracker.Helper
+@inject IConfigHelper config
+@inject ITranslationHelper translator
+@model Vehicle
+@{
+    /* Glovebox: the VIN in the vehicle dialog. A vehicle whose VIN is kept in an extra field (LubeLogger's way) keeps it
+       there: that field gets the same help (gbVinField in glovebox.js). */
+    var userLanguage = config.GetUserConfig(User).UserLanguage;
+    var inExtraField = Vin.InExtraField(Model);
+}
+<div class="gb-vin-field" data-new="@(Model.Id == 0 ? "true" : "false")"
+     data-fill="@translator.Translate(userLanguage, "Fill in")"
+     data-aim="@translator.Translate(userLanguage, "Point the camera at the barcode on the sticker in the driver's door frame.")"
+     data-cancel="@translator.Translate(userLanguage, "Cancel")"
+     data-nocamera="@translator.Translate(userLanguage, "The camera could not be opened.")"
+     data-short="@translator.Translate(userLanguage, "of 17 characters. Cars from before 1981 have shorter ones.")"
+     data-letters="@translator.Translate(userLanguage, "A VIN has no I, O or Q: look for a 1 or a 0.")"
+     data-check="@translator.Translate(userLanguage, "Something is off: the VIN's own check digit doesn't fit. Compare it with the car once more.")"
+     data-known="@translator.Translate(userLanguage, "is in Glovebox with this VIN already.")"
+     data-nothing="@translator.Translate(userLanguage, "Nothing more is known about this VIN. Fill in the rest yourself.")"
+     data-offline="@translator.Translate(userLanguage, "The VIN could not be looked up right now. Fill in the rest yourself.")">
+    @if (!inExtraField)
+    {
+        <label for="inputVin">@translator.Translate(userLanguage, "VIN")</label>
+        <div class="input-group">
+            <input type="text" id="inputVin" class="form-control gb-vin-input" maxlength="24" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="@translator.Translate(userLanguage, "On the door frame or the insurance card")" value="@Vin.Of(Model)">
+            <button type="button" class="btn btn-secondary d-none" data-vin="scan" onclick="gbVinScan()" title="@translator.Translate(userLanguage, "Scan the barcode with the camera")" aria-label="@translator.Translate(userLanguage, "Scan the barcode with the camera")"><i class="bi bi-upc-scan"></i></button>
+            <button type="button" class="btn btn-secondary" data-vin="fill" onclick="gbVinLookUp(true)">@translator.Translate(userLanguage, "Fill in")</button>
+        </div>
+    }
+    <div class="gb-vin-hint" aria-live="polite">@(Model.Id == 0 ? translator.Translate(userLanguage, "Year, make and model fill themselves in from it.") : "")</div>
+</div>
+<script>gbVinInit('@Vin.Of(Model)');</script>

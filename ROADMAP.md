@@ -4,6 +4,7 @@ Where Glovebox is headed. Nothing here has a date. The device side has its own r
 
 ## Shipped
 
+- **0.14.0** With CANary 0.10: every car has its VIN, shown as the label from its door frame, with a barcode and a copy button, and scanned or typed to fill in a new car; drives go to the car whose VIN they were recorded with, wherever the CANary is moved; a car that isn't in the garage is offered to it, its drives kept; one phone per drive, with the next one stepping in; who drove, in the mileage log; where each device has been.
 - **0.13.0** With CANary 0.9: any car through an ordinary OBD dongle, on Android and iPhone; one **Car device** page for a CANary device or a dongle; "Test an OBD dongle" with a file to send in, without an account; drives on Android start on any make; dongle drives actually reach Glovebox.
 - **0.12.1** With CANary 0.8.1: the apps notice a CANary that keeps restarting and say what helps, "All is well" only when it is, and debug mode no longer sets off 0.8.0's restarts.
 - **0.12.0** With CANary 0.8: the phone collects a CANary's drives over Bluetooth and delivers them itself, whatever drops in between, and the car's profile no longer stops them; setup in one tap with the car found by VIN; "Check everything"; one-file reports, debug mode (off by default) and crash reports across both apps, CANary and the server.
@@ -31,7 +32,7 @@ Where Glovebox is headed. Nothing here has a date. The device side has its own r
 - Screenshots of the apps and the new pages in the README.
 - Whole drives through real OBD dongles on both phones, and more dongles in the list from the reports people send.
 - Trying the 0.12 apps with a CANary in a real car, and the fixes that brings.
-- Native screens in the apps for what still opens a web page: reports, the vehicle's own settings, adding a vehicle, inspections' forms.
+- Native screens in the apps for what still opens a web page: reports, the vehicle's own settings, inspections' forms.
 - Writing inspections through the API, and deleting from the apps (a phone's token can view and edit only).
 - Dates in records imported from LubeLogger's file database into PostgreSQL carry a time zone offset and can still shift when the server's zone changes.
 

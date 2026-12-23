@@ -1,7 +1,7 @@
 import Foundation
 
 /// What someone can tap to put a check right.
-enum Fix: String { case none, permission, bluetooth, pair, code, connect, setUp, enable, signIn, chooseCar, background, update, retry, automate }
+enum Fix: String { case none, permission, bluetooth, pair, code, connect, setUp, enable, signIn, chooseCar, addCar, take, background, update, retry, automate }
 
 enum Verdict: String { case good = "GOOD", busy = "BUSY", warn = "WARN", bad = "BAD", unknown = "UNKNOWN" }
 
@@ -71,6 +71,17 @@ struct Facts: Equatable {
     var canaryOn: Bool?
     var canEnable = false
     var carName = ""
+    /// The server works out the car from the VIN (0.14), and what it said last: "vin", "new", "unsure", "not_mine", "not_yours"…
+    var byVin = false
+    var carHow = ""
+    /// It is in a car that isn't in the garage yet: what Glovebox makes of its VIN. Nil: it isn't.
+    var newCar: String?
+    /// CANary was unplugged and hasn't read a VIN since.
+    var unsure = false
+    /// Its last check-in reached the server.
+    var heard = true
+    /// Who has CANary for this drive when it is another phone: "Sarah", or "Another phone (iPhone)".
+    var elsewhere = ""
     var inGlovebox: Int?
     var heardAgo: Int?
     /// Background App Refresh, with which iOS lets the app finish deliveries later.
@@ -116,6 +127,7 @@ enum Checkup {
     static func allWell(_ f: Facts) -> String {
         let open = run(f).filter { $0.verdict == .busy || $0.verdict == .unknown }
         if !f.paired && f.dongle != nil { return open.contains { $0.verdict == .busy } ? "All is well. Something is on its way right now." : "All is well, from the dongle to Glovebox." }
+        if f.paired && f.link.elsewhere != nil { return "All is well. \(f.elsewhere) has CANary for this drive." }
         if f.paired && !f.link.isReady && f.ended != "asleep" && f.onCanary > 0 { return "Nothing wrong on this phone or the server. \(n(f.onCanary, "drive")) still to copy once CANary is back." }
         if open.contains(where: { $0.title == "CANary" }) { return "Nothing wrong on this phone or the server. It's looking for CANary." }
         return open.contains { $0.verdict == .busy } ? "All is well. Something is on its way right now." : "All is well, from the car to Glovebox."
@@ -146,6 +158,7 @@ enum Checkup {
             default: how = ". The car is off" + (f.awake.isEmpty ? " and CANary is about to sleep." : ".")
             }
             return Check(title: t, verdict: .good, text: "Connected" + how)
+        case .elsewhere: return Check(title: t, verdict: .good, text: "\(f.elsewhere) has it for this drive and brings its drives to Glovebox. CANary talks to one phone at a time.", fix: .take)
         case let .refused(reason, _): return Check(title: t, verdict: .bad, text: reason + ".", fix: .code)
         case let .failed(why, true): return Check(title: t, verdict: .bad, text: why, fix: why == "Bluetooth is off" ? .bluetooth : .connect)
         default: break
@@ -192,6 +205,7 @@ enum Checkup {
         let old = f.link.isReady && !f.link.collects
         if let c = f.copying, !c.shares { return Check(title: t, verdict: .warn, text: "CANary keeps its drives to itself: \"Upload recorded drives\" is off on its Glovebox page.", fix: .update) }
         if old && !f.canaryError.isEmpty { return Check(title: t, verdict: .warn, text: f.canaryError, fix: .setUp) }
+        if f.link.elsewhere != nil { return Check(title: t, verdict: .good, text: "\(f.elsewhere) collects them this time.") }
         if f.phoneFreeMb < 200 { return Check(title: t, verdict: .bad, text: "This phone is nearly full (\(f.phoneFreeMb) MB free), so nothing is copied. Make some room.") }
         if let c = f.copying, !c.drive.isEmpty, c.have < c.size, !c.recording {
             return Check(title: t, verdict: .busy, text: "Copying one now, \(percent(c.have, c.size))%" + (f.onCanary > 1 ? ", \(f.onCanary - 1) more to go." : "."))
@@ -206,9 +220,17 @@ enum Checkup {
     }
 
     private static func car(_ f: Facts) -> Check? {
+        let t = "The car"
         if f.seenAgo == nil { return nil }
-        if f.carName.isEmpty { return Check(title: "The car", verdict: .bad, text: "Which car is this CANary in? Glovebox can't tell from its VIN.", fix: .chooseCar) }
-        return Check(title: "The car", verdict: .good, text: f.carName)
+        if let new = f.newCar { return Check(title: t, verdict: .warn, text: "It's in a car that isn't in your garage\(new.isEmpty ? "" : ": \(new)"). Its drives are kept until you add it.", fix: .addCar) }
+        if f.carHow == "not_yours" { return Check(title: t, verdict: .warn, text: "It's in a car of someone else on this server, so its drives don't go to your garage. To see them, ask for access to that car.") }
+        if f.carHow == "not_mine" { return Check(title: t, verdict: .warn, text: "It's in a car that was marked as not yours, so nothing of it is kept. That can be undone on the web, under Admin, CANary.") }
+        if f.carName.isEmpty && f.byVin && !f.heard { return Check(title: t, verdict: .busy, text: "Glovebox works out which car it is from the VIN, as soon as it has heard from CANary.") }
+        if f.carName.isEmpty {
+            return Check(title: t, verdict: .bad, text: f.byVin ? "Which car is this CANary in? The car doesn't say its VIN." : "Which car is this CANary in? Glovebox can't tell from its VIN.", fix: .chooseCar)
+        }
+        if f.unsure || f.carHow == "unsure" { return Check(title: t, verdict: .warn, text: "CANary was unplugged, and this car hasn't said its VIN. Is it still in the \(f.carName)?", fix: .chooseCar) }
+        return Check(title: t, verdict: .good, text: f.carName)
     }
 
     private static func server(_ f: Facts) -> Check {

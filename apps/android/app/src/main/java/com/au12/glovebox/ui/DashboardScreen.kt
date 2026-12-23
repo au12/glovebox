@@ -15,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Autorenew
 import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.outlined.Bluetooth
@@ -66,11 +67,12 @@ import com.au12.glovebox.upload.UploadWorker
 import java.text.NumberFormat
 
 /**
- * The Drive tab: the car's odometer and what is connecting to the car. It reads the same for a car with
- * CANary (which records the odometer itself) and one with a plain OBD dongle, and never asks for both.
+ * The Drive tab: the odometer of the car you are in (or were in last) and what is connecting to it. It reads the
+ * same for a car with CANary (which records the odometer itself) and one with a plain OBD dongle, and never asks
+ * for both. In another car of the garage it is that car's.
  */
 @Composable
-fun DashboardScreen(activity: MainActivity, onOpenSettings: () -> Unit, onOpenCanary: () -> Unit) {
+fun DashboardScreen(activity: MainActivity, onOpenSettings: () -> Unit, onOpenCanary: () -> Unit, onAddCar: (Int) -> Unit) {
     val ctx = LocalContext.current
     val s by Settings.get(ctx).flow.collectAsStateWithLifecycle()
     val trip by TripStore.get(ctx).flow.collectAsStateWithLifecycle()
@@ -80,15 +82,19 @@ fun DashboardScreen(activity: MainActivity, onOpenSettings: () -> Unit, onOpenCa
     val perms by activity.permissionsGranted
     val now = rememberNow()
     val nf = remember { NumberFormat.getIntegerInstance() }
-    val carCanary = phoneCarCanary(s, data)
-    val hasDongle = s.dongleMac != null
+    val car = rememberCarNow()
+    val carCanary = data.vehicle(car.id)?.canaryDevice?.takeIf { !it.onPhone }
+    // the dongle counts while the phone is in its car
+    val hasDongle = s.dongleMac != null && (s.canaryMac == null || car.id == s.vehicleId)
     val hasCanary = s.canaryMac != null || carCanary != null
-    val carUnit = if (data.vehicle(s.vehicleId)?.odometerUnit == "km") "km" else "mi"
+    val carUnit = if (data.vehicle(car.id)?.odometerUnit == "km") "km" else "mi"
+    val newCar = data.newCars.firstOrNull { c -> c.device == (link as? LinkState.Ready)?.deviceId } ?: data.newCars.firstOrNull().takeIf { car.id == 0 && s.canaryMac != null }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(PaddingValues(16.dp, 8.dp, 16.dp, 24.dp)),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        (link as? LinkState.Elsewhere)?.let { e -> ElsewhereCard(data.phoneWithCanary(e.by)) { CanaryLinkService.take(ctx) } }
         // ---------------------------------------------------------------- hero
         Card(
             colors = CardDefaults.cardColors(
@@ -125,6 +131,7 @@ fun DashboardScreen(activity: MainActivity, onOpenSettings: () -> Unit, onOpenCa
                 Text(
                     when {
                         fromDongle -> "Read by the ${s.dongleName ?: "OBD dongle"} · ${relativeTime(trip.lastKmAt, now)}"
+                        newCar != null && car.id == 0 -> "This car isn't in your garage yet. Its drives are kept until you add it."
                         fromCanary -> "Written to Glovebox by CANary · ${relativeTime(carCanary!!.odometerAt * 1000, now)}"
                         hasCanary -> "CANary sends it with its first check-in after a drive"
                         hasDongle -> "Appears after your first drive"
@@ -133,6 +140,10 @@ fun DashboardScreen(activity: MainActivity, onOpenSettings: () -> Unit, onOpenCa
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f),
                 )
+                if (newCar != null && car.id == 0) {
+                    Spacer(Modifier.size(14.dp))
+                    InkButton("Add the car", icon = Icons.Outlined.Add) { onAddCar(newCar.id) }
+                }
                 if (hasDongle || s.canaryMac != null) {
                     Spacer(Modifier.size(16.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -170,9 +181,9 @@ fun DashboardScreen(activity: MainActivity, onOpenSettings: () -> Unit, onOpenCa
         }
 
         // ---------------------------------------------------------------- setup checklist
-        val steps = listOf(
-            "Choose this phone's car" to (s.vehicleId > 0),
-            "Add the device in the car" to (hasCanary || hasDongle),
+        val steps = listOfNotNull(
+            "Add the device in the car" to (hasCanary || s.dongleMac != null),
+            if (s.dongleMac != null || !data.canaryByVin) (if (s.dongleMac != null) "Choose the dongle's car" else "Choose this phone's car") to (s.vehicleId > 0) else null,
             "Allow Nearby devices, so the phone can reach it" to perms,
         )
         if (steps.any { !it.second }) {
@@ -205,7 +216,7 @@ fun DashboardScreen(activity: MainActivity, onOpenSettings: () -> Unit, onOpenCa
                 val (text, tone) = canaryStatus(s, link)
                 StatusRow(Icons.Outlined.MonitorHeart, "CANary", text, tone)
             }
-            if (hasDongle || s.canaryMac == null) {
+            if (s.dongleMac != null || s.canaryMac == null) {
                 val (dongleText, dongleTone) = when {
                     s.dongleMac == null -> (if (hasCanary) "Not on this phone" else "None yet") to Tone.IDLE
                     live.dongle == DongleState.CONNECTED -> "Connected" to Tone.GOOD
@@ -248,11 +259,15 @@ fun DashboardScreen(activity: MainActivity, onOpenSettings: () -> Unit, onOpenCa
                     } else {
                         TextButton(enabled = perms, onClick = { TripService.start(ctx, "manual connect") }) { Text("Connect now") }
                     }
-                } else if (s.canaryMac != null && link !is LinkState.Ready) {
+                } else if (s.canaryMac != null && link !is LinkState.Ready && link !is LinkState.Elsewhere) {
                     TextButton(enabled = perms, onClick = { CanaryPairing.retry(ctx, null) }) { Text("Connect now") }
                 }
             }
         }
+
+        // ---------------------------------------------------------------- cars whose CANary this phone doesn't know yet
+        data.vehicles.filter { v -> v.canEdit && v.canaryDevice?.let { d -> !d.onPhone && d.id.isNotBlank() && s.canaries.none { it.device == d.id } } == true }
+            .forEach { v -> ConnectCard(v) { activity.connectCanary(v.canaryDevice!!.id) } }
 
         // ---------------------------------------------------------------- the dongle's odometer records
         if (hasDongle) {

@@ -2279,3 +2279,89 @@ button.gb-admin-person:focus-visible { outline: 0; box-shadow: inset 0 0 0 3px v
     .gb-goal-checklist label { flex-direction: column; gap: 0; }
     .gb-due-goal { flex-wrap: wrap; }
 }
+
+/* --------------------------------------------------------------------------
+   VINs (0.14)
+   -------------------------------------------------------------------------- */
+.gb-ov-title { display: flex; flex-direction: column; align-items: flex-start; gap: .35rem; }
+.gb-vin { max-width: 100%; }
+.gb-vin-toggle { display: inline-flex; align-items: center; gap: .4rem; padding: .2rem .1rem; border: 0; background: none; color: var(--gb-text-2); font-weight: 600; font-size: .92rem; border-radius: 6px; }
+.gb-vin-toggle:hover { color: var(--gb-text); text-decoration: underline; text-underline-offset: .2em; }
+.gb-vin-toggle:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--gb-focus); }
+.gb-vin-toggle .bi { font-size: 1.05rem; }
+/* the fold: a row that grows from nothing to the label's own height */
+.gb-vin-fold { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows .22s ease, opacity .18s ease; }
+.gb-vin-fold > div { overflow: hidden; min-height: 0; }
+.gb-vin-fold.open { grid-template-rows: 1fr; opacity: 1; }
+/* the sticker from the door frame: paper white in either theme, so the barcode always scans */
+.gb-vin-label { margin: .5rem 0 .25rem; padding: .7rem 1rem .6rem; background: #F7F7F4; border: 1.5px solid #B9BAB4; border-radius: 10px; color: #1B1C1E; width: fit-content; max-width: 100%; }
+.gb-vin-top { display: flex; justify-content: space-between; gap: 1rem; font-weight: 500; font-size: .82rem; color: #26282A; margin-bottom: .45rem; }
+.gb-vin-top span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gb-vin-word.done { color: #157A49; }
+.gb-vin-bars { display: block; width: 412px; max-width: 100%; height: 46px; fill: #1B1C1E; margin: 0 auto; }
+.gb-vin-line { display: flex; align-items: center; justify-content: center; gap: .5rem; margin-top: .35rem; }
+.gb-vin-text { font-family: var(--gb-font-display); font-weight: 600; font-size: 1.45rem; letter-spacing: .13em; line-height: 1.2; color: #1B1C1E; user-select: all; -webkit-user-select: all; }
+.gb-vin-copy { flex: none; display: grid; place-items: center; width: 2.1rem; height: 2.1rem; border: 0; border-radius: 8px; background: none; color: #55585C; font-size: 1.05rem; }
+.gb-vin-copy:hover { background: rgba(27, 28, 30, .08); color: #1B1C1E; }
+.gb-vin-copy:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(27, 28, 30, .3); }
+.gb-vin-copy.done { color: #157A49; }
+@media (min-width: 1200px) { .gb-vin-bars { width: 549px; } } /* two pixels to a narrow bar: sharp on any screen */
+@media (max-width: 575.98px) {
+    .gb-vin, .gb-vin-label { width: 100%; }
+    .gb-vin-label { padding: .65rem .85rem .5rem; }
+    .gb-vin-bars { width: 100%; }
+    .gb-vin-text { font-size: clamp(1.05rem, 5.2vw, 1.4rem); letter-spacing: .1em; }
+}
+@media (prefers-reduced-motion: reduce) { .gb-vin-fold { transition: none; } }
+@media print { .gb-vin-toggle, .gb-vin-copy { display: none; } }
+@media (max-width: 575.98px) {
+    .gb-admin-facts-vin { grid-column: 1 / -1; }
+    .gb-row--wrap .gb-row-text { flex-basis: 100%; }
+}
+/* the cars a CANary has been in */
+.gb-stays { list-style: none; margin: .35rem 0 0; padding: 0; }
+.gb-stays li { position: relative; padding: .1rem 0 .7rem 1.35rem; }
+.gb-stays li::before { content: ""; position: absolute; left: .2rem; top: .5rem; width: .55rem; height: .55rem; border-radius: 50%; background: var(--gb-line-strong); }
+.gb-stays li::after { content: ""; position: absolute; left: calc(.2rem + .24rem); top: 1.05rem; bottom: -.5rem; width: 1px; background: var(--gb-line-strong); }
+.gb-stays li:last-child::after { display: none; }
+.gb-stays li:last-child { padding-bottom: 0; }
+.gb-stays li.now::before { background: var(--gb-green-text); }
+.gb-stays strong { font-weight: 600; }
+.gb-stays span { display: block; font-size: .86rem; color: var(--gb-text-2); }
+.gb-stays-move { width: auto; max-width: 100%; margin-top: .75rem; }
+.gb-admin-device-actions .gb-stays-move { margin-top: 0; }
+.gb-admin-stays { margin-top: .9rem; }
+.gb-admin-stays summary { font-size: .78rem; font-weight: 600; color: var(--gb-text-3); cursor: pointer; }
+/* the field in the vehicle dialog */
+.gb-vin-field > label { margin-top: 0; }
+.gb-vin-input { font-variant-numeric: tabular-nums; }
+.gb-vin-input:not(:placeholder-shown) { text-transform: uppercase; letter-spacing: .04em; }
+.gb-vin-hint { min-height: 1.35em; margin: .25rem 0 .35rem; font-size: .85rem; color: var(--gb-text-3); }
+.gb-vin-hint[data-kind=ok] { color: var(--gb-green-text); }
+.gb-vin-hint[data-kind=warn] { color: var(--gb-orange-text); }
+.gb-scan { position: fixed; inset: 0; z-index: 2000; background: #000; display: grid; place-items: center; }
+.gb-scan video { width: 100%; height: 100%; object-fit: cover; grid-area: 1 / 1; }
+.gb-scan-frame { grid-area: 1 / 1; width: min(86vw, 34rem); height: 7rem; border: 3px solid #fff; border-radius: 14px; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .45); }
+.gb-scan p { grid-area: 1 / 1; align-self: end; margin: 0 1.5rem 6rem; color: #fff; text-align: center; }
+.gb-scan .btn { grid-area: 1 / 1; align-self: end; margin-bottom: 1.75rem; }
+
+/* --------------------------------------------------------------------------
+   A car CANary found that isn't in the garage yet (0.14)
+   -------------------------------------------------------------------------- */
+.gb-newcar { display: flex; gap: 1.1rem; padding: 1.1rem 1.25rem; margin-bottom: 1.5rem; background: var(--gb-blue-soft); border: 1px solid var(--gb-line); border-radius: var(--gb-r-lg); transition: opacity .2s ease; }
+.gb-newcar.gone { opacity: .35; pointer-events: none; }
+.gb-newcar-icon { flex: none; display: grid; place-items: center; width: 2.75rem; height: 2.75rem; border-radius: 12px; background: var(--gb-surface); color: var(--gb-blue-text); font-size: 1.35rem; }
+.gb-newcar-main { flex: 1; min-width: 0; }
+.gb-newcar h2 { font-size: 1.1rem; margin: 0 0 .3rem; }
+.gb-newcar p { margin: 0 0 .35rem; color: var(--gb-text-2); font-size: .94rem; }
+.gb-newcar-car strong { font-size: 1.2rem; color: var(--gb-text); margin-right: .6rem; }
+.gb-newcar-vin { font-family: var(--gb-font-display); font-weight: 600; letter-spacing: .08em; font-size: 1.02rem; color: var(--gb-text); user-select: all; }
+.gb-newcar-actions, .gb-newcar-ask { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; align-items: center; }
+.gb-newcar-actions[hidden], .gb-newcar-ask[hidden] { display: none; }
+.gb-newcar-ask p { flex: 1 1 100%; margin: 0; color: var(--gb-text); }
+.gb-newcar-pick { width: auto; max-width: 100%; }
+@media (max-width: 575.98px) {
+    .gb-newcar { padding: 1rem; gap: .8rem; flex-direction: column; }
+    .gb-newcar-car strong, .gb-newcar-car span { display: block; margin: 0; }
+    .gb-newcar-actions .btn, .gb-newcar-ask .btn, .gb-newcar-pick { flex: 1 1 100%; width: 100%; }
+}

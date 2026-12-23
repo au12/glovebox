@@ -6,6 +6,7 @@ struct VehicleView: View {
     let vehicleId: Int
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var presenter: Presenter
+    @EnvironmentObject private var settings: AppSettings
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -17,6 +18,10 @@ struct VehicleView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     hero(v)
                     VStack(alignment: .leading, spacing: 16) {
+                        // the label from the door frame, under the name as on the web (0.14)
+                        if !v.vin.isEmpty || data.canaryByVin { VinSection(vehicle: v, canEdit: canAdd).padding(.vertical, -8) }
+                        // its CANary, when this phone doesn't know it yet
+                        if canAdd, let d = unknownCanary(v) { ConnectCard(vehicle: v) { presenter.open(.connect(device: d, car: v.name)) } }
                         if canAdd { actions(v).reveal(0) }
                         if canAdd { ForEach(v.fillUps) { f in fillUpCard(f, v) } }
                         if canAdd { ForEach(v.serviceResets) { r in serviceResetCard(r, v) } }

@@ -118,7 +118,7 @@ enum class SettingsPage(val title: String) {
 }
 
 @Composable
-fun SettingsScreen(activity: MainActivity, onOpenDevice: () -> Unit, onOpenPhone: () -> Unit) {
+fun SettingsScreen(activity: MainActivity, onOpenDevice: () -> Unit, onOpenPhone: () -> Unit, onAddCar: (Int) -> Unit) {
     var page by rememberSaveable { mutableStateOf(SettingsPage.HOME) }
     val ctx = LocalContext.current
     val s by Settings.get(ctx).flow.collectAsStateWithLifecycle()
@@ -155,14 +155,15 @@ fun SettingsScreen(activity: MainActivity, onOpenDevice: () -> Unit, onOpenPhone
                     SettingsPage.HOME -> HomePage(activity) { page = it }
                     SettingsPage.ACCOUNT -> AccountPage()
                     SettingsPage.DEVICE -> CarDevicePage(activity, onOpenDevice, onOpenPhone, onAdd = { page = SettingsPage.ADD_DEVICE }, onSetUp = { page = SettingsPage.CANARY_SETUP },
-                        onCheck = { checkFrom = SettingsPage.DEVICE; page = SettingsPage.CHECK }, onAccount = account, onOdometer = { page = SettingsPage.ODOMETER }, onDriving = { page = SettingsPage.DRIVING }, onTest = test)
+                        onCheck = { checkFrom = SettingsPage.DEVICE; page = SettingsPage.CHECK }, onAccount = account, onOdometer = { page = SettingsPage.ODOMETER }, onDriving = { page = SettingsPage.DRIVING }, onTest = test, onAddCar = onAddCar)
                     SettingsPage.ADD_DEVICE -> AddDevicePage(activity, onCanary = { page = SettingsPage.CANARY_SETUP }, onDongle = { page = SettingsPage.DEVICE }, onTest = test)
-                    SettingsPage.CANARY_SETUP -> CanarySetupFlow(activity, onOpenDevice, onDone = { page = SettingsPage.DEVICE })
+                    SettingsPage.CANARY_SETUP -> CanarySetupFlow(activity, onOpenDevice, onDone = { page = SettingsPage.DEVICE }, onAddCar = onAddCar)
                     SettingsPage.DRIVING -> DrivingPage(activity)
                     SettingsPage.ODOMETER -> OdometerPage()
                     SettingsPage.PERMISSIONS -> PermissionsPage(activity)
                     SettingsPage.HELP -> HelpPage(onTest = test) { checkFrom = SettingsPage.HELP; page = SettingsPage.CHECK }
-                    SettingsPage.CHECK -> CheckPage(activity, onPair = { page = if (Settings.get(ctx).current.canaries.isEmpty()) SettingsPage.ADD_DEVICE else SettingsPage.CANARY_SETUP }, onOpenDevice, account, onChooseCar = { page = SettingsPage.DEVICE })
+                    SettingsPage.CHECK -> CheckPage(activity, onPair = { page = if (Settings.get(ctx).current.canaries.isEmpty()) SettingsPage.ADD_DEVICE else SettingsPage.CANARY_SETUP }, onOpenDevice, account, onChooseCar = { page = SettingsPage.DEVICE },
+                        onAddCar = { onAddCar(Garage.get(ctx).current.newCars.firstOrNull()?.id ?: 0) })
                     SettingsPage.DONGLE_TEST -> { val perms by activity.permissionsGranted; DongleTestPage(perms) { activity.requestPermissions() } }
                 }
             }
@@ -218,8 +219,11 @@ private fun HomePage(activity: MainActivity, open: (SettingsPage) -> Unit) {
 
     val live by LiveStatus.flow.collectAsStateWithLifecycle()
     SettingsGroup("In the car") {
-        VehicleRow(s, data)
-        RowLine()
+        // A CANary says which car it is in; only a dongle's car, or that of an older server, is this phone's to know.
+        if (!data.canaryByVin || s.dongleMac != null) {
+            VehicleRow(s, data, if (s.dongleMac != null) "The dongle's car" else "This phone's car")
+            RowLine()
+        }
         val (text, tone, any) = carDeviceRow(s, data, live, facts)
         NavRow(Icons.Outlined.Sensors, "Car device", text, tone) { open(if (any) SettingsPage.DEVICE else SettingsPage.ADD_DEVICE) }
     }
@@ -269,10 +273,13 @@ fun VehicleRow(s: SettingsSnapshot, data: GarageData, title: String = "This phon
     }
 }
 
-/** Makes [id] this phone's car: odometer readings and CANary go to it. */
-fun chooseVehicle(ctx: android.content.Context, id: Int, name: String, unit: String) {
+/** Makes [id] the dongle's car: its odometer readings and drives go to it. [moved]: the dongle was in another car before, by the VIN. */
+fun chooseVehicle(ctx: android.content.Context, id: Int, name: String, unit: String, moved: Boolean = false) {
     val store = Settings.get(ctx)
-    if (store.current.vehicleId != id) TripStore.get(ctx).resetUploadBaseline()
+    if (store.current.vehicleId != id) {
+        if (moved) TripStore.get(ctx).movedOn(store.current.vehicleId)
+        TripStore.get(ctx).resetUploadBaseline()
+    }
     store.update {
         putInt("vehicleId", id)
         putString("vehicleName", name)
@@ -295,6 +302,7 @@ fun canaryOdometerText(dev: GCanaryDevice?, unit: String?, now: Long): String? =
 fun canaryStatus(s: SettingsSnapshot, link: LinkState): Pair<String, Tone> = when {
     s.canaryMac == null -> "Set up" to Tone.IDLE
     link is LinkState.Ready -> "Connected" to Tone.GOOD
+    link is LinkState.Elsewhere -> "With another phone" to Tone.GOOD
     link == LinkState.Connecting -> "Connecting" to Tone.BUSY
     link == LinkState.Pairing -> "Signing in" to Tone.BUSY
     link is LinkState.Refused -> "Needs its code" to Tone.BAD

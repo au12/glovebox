@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.net.URL
 
@@ -35,6 +36,8 @@ sealed class LinkState {
     data object Pairing : LinkState()
     /** Signed in: the device's pages work and drives are on their way. [collects]: CANary 0.8, whose drives the phone collects. */
     data class Ready(val deviceId: String, val name: String, val firmware: String = "", val collects: Boolean = false) : LinkState()
+    /** Another phone has CANary for this drive; this one keeps off it and asks again after [waitS] seconds. [by] is that phone's name towards CANary. */
+    data class Elsewhere(val deviceId: String, val name: String, val by: String, val waitS: Int = 120) : LinkState()
     /** The device turned the phone away; [needCode] when a pairing code would help. */
     data class Refused(val reason: String, val needCode: Boolean) : LinkState()
     /** Something only the person can put right, or a try that failed: [reason] says it in plain words. */
@@ -72,6 +75,8 @@ class CanaryLink(private val context: Context, private val device: BluetoothDevi
         private set
     /** It said it was about to restart: a connection that ends now is no surprise. */
     @Volatile private var restarting = false
+    /** Another phone took CANary over: its name, until this phone asks again. */
+    @Volatile private var takenBy: String? = null
     /** When an older CANary last sent something through the phone (ms). */
     @Volatile var lastRelayAt = 0L
         private set
@@ -79,11 +84,13 @@ class CanaryLink(private val context: Context, private val device: BluetoothDevi
     /**
      * Connects and signs in with this phone's key; with [code] (from Glovebox, or typed in) when the device doesn't
      * know the phone yet. Returns when it is ready or has failed. [waitForIt]: connect whenever it comes into range.
+     * [take]: "Use this phone instead", although another one has CANary.
      */
-    suspend fun open(code: String?, waitForIt: Boolean, timeoutMs: Long): LinkState {
+    suspend fun open(code: String?, waitForIt: Boolean, timeoutMs: Long, take: Boolean = false): LinkState {
         close()
         slept = false
         restarting = false
+        takenBy = null
         ended = ""
         _state.value = LinkState.Connecting
         var talk: LinkSession? = null
@@ -103,11 +110,16 @@ class CanaryLink(private val context: Context, private val device: BluetoothDevi
             BleConnection.Opened.PairingStuck -> return end(LinkState.Failed("This phone remembers an old pairing that CANary has forgotten. In Android's Bluetooth settings, forget ${nameOf()}, then try again.", stuck = true), "stale pairing")
         }
         _state.value = LinkState.Pairing
-        val result = when (val r = s.signIn(Settings.get(context).canaryKey(), code, JSONObject().put("phone", Settings.get(context).phoneName).put("app", BuildConfig.VERSION_NAME).put("os", "android").put("courier", true))) {
+        val result = when (val r = s.signIn(Settings.get(context).canaryKey(), code, JSONObject().put("phone", Settings.get(context).phoneName).put("app", BuildConfig.VERSION_NAME).put("os", "android").put("courier", true), take)) {
             SignIn.NoAnswer -> LinkState.Failed("CANary didn't answer")
+            is SignIn.Taken -> {
+                Settings.get(context).sawCanary(device.address, r.name, r.deviceId)
+                LinkState.Elsewhere(r.deviceId, r.name, r.seat.by, r.seat.waitS)
+            }
             is SignIn.Refused -> LinkState.Refused(friendly(r.reason), needCode = true)
             is SignIn.Ok -> LinkState.Ready(r.deviceId, r.name, r.hello?.firmware.orEmpty(), r.hello != null)
         }
+        if (result is LinkState.Elsewhere) return end(result, "another phone has CANary")
         if (result !is LinkState.Ready) return end(result, "sign-in")
         c.sendAgainWhenFull = result.collects
         EventLog.log("CANary: connected to ${result.name.ifBlank { result.deviceId }}")
@@ -194,7 +206,17 @@ class CanaryLink(private val context: Context, private val device: BluetoothDevi
         override fun critical(json: String) = CriticalAlerts.post(context, json)
 
         override fun event(event: JSONObject) {
-            if (event.optString("ev") == "bye") { restarting = event.optString("why") == "restart"; slept = !restarting }
+            if (event.optString("ev") == "bye") when (event.optString("why")) {
+                "restart" -> restarting = true
+                "taken" -> {
+                    val r = _state.value as? LinkState.Ready
+                    takenBy = event.optString("by")
+                    EventLog.log("CANary: ${LinkCodec.shownPhone(takenBy.orEmpty())} has it now")
+                    end(LinkState.Elsewhere(r?.deviceId.orEmpty(), r?.name.orEmpty(), takenBy.orEmpty()), "another phone has CANary")
+                    return
+                }
+                else -> slept = true
+            }
             courier?.poke()
         }
 
@@ -244,21 +266,23 @@ class CanaryLink(private val context: Context, private val device: BluetoothDevi
 
     fun close() { if (connection != null || session != null) end(LinkState.Off, "closed") }
 
-    /** Closes for good. */
+    /** Closes for good. On purpose, so CANary is told: the next phone need not wait whether this one comes back. */
     fun shutdown() {
-        close()
-        scope.cancel()
+        val s = session?.takeIf { _state.value is LinkState.Ready }
+        if (s == null) { close(); scope.cancel(); return }
+        CoroutineScope(Dispatchers.IO).launch {
+            withTimeoutOrNull(2_000) { s.leave() }
+            close()
+            scope.cancel()
+        }
     }
 
     companion object {
-        /** The pairing code Glovebox has for a CANary: by the device's own id once it is known, else the phone's car's. */
-        fun codeFromGarage(context: Context, deviceId: String?): String? {
-            val cars = Garage.get(context).current.vehicles
-            val byDevice = deviceId?.takeIf { it.isNotBlank() }?.let { id -> cars.firstOrNull { it.canaryDevice?.id == id } }
-            if (byDevice != null) return byDevice.canaryDevice?.linkCode
-            val mine = Garage.get(context).current.vehicle(Settings.get(context).current.vehicleId)
-            // a phone that has never talked to this one: the only code there is, or the phone's car's
-            return mine?.canaryDevice?.linkCode ?: cars.mapNotNull { it.canaryDevice?.linkCode }.singleOrNull()
+        /** The pairing code Glovebox has for the CANary at this address, if any ([GarageData.codeFor]). */
+        fun codeFromGarage(context: Context, mac: String): String? {
+            val s = Settings.get(context).current
+            val c = s.canaries.firstOrNull { it.mac == mac }
+            return Garage.get(context).current.codeFor(c?.device.orEmpty(), c?.name.orEmpty(), s.vehicleId)
         }
     }
 }

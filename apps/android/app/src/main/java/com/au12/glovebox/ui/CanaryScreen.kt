@@ -19,10 +19,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Bluetooth
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CloudDone
@@ -113,6 +115,7 @@ fun canaryLine(f: Facts): Pair<String, Tone> {
     Checkup.problem(f)?.takeIf { it.verdict == Verdict.BAD }?.let { return it.text.removeSuffix(".") to Tone.BAD }
     return when {
         c != null && c.drive.isNotEmpty() && c.have < c.size && !c.recording -> "Copying a drive, ${100 * c.have / c.size.coerceAtLeast(1)}%" to Tone.BUSY
+        f.link is LinkState.Elsewhere -> "${f.elsewhere} has it for this drive" to Tone.GOOD
         f.onPhone > 0 -> "${f.onPhone} ${if (f.onPhone == 1) "drive" else "drives"} on this phone, " + (if (f.online) "on the way to Glovebox" else "waiting for internet") to Tone.BUSY
         f.link is LinkState.Ready && c?.driving == true -> "Connected, recording this drive" to Tone.GOOD
         f.link is LinkState.Ready && f.onCanary > 0 -> "Connected, ${f.onCanary} ${if (f.onCanary == 1) "drive" else "drives"} to go" to Tone.BUSY
@@ -132,7 +135,7 @@ private fun switchBluetoothOn(ctx: android.content.Context) {
 
 /** Does what a check's button says. */
 @Composable
-fun rememberFixer(activity: MainActivity?, onPair: () -> Unit, onOpenCanary: () -> Unit, onAccount: () -> Unit, onChooseCar: () -> Unit): (Fix) -> Unit {
+fun rememberFixer(activity: MainActivity?, onPair: () -> Unit, onOpenCanary: () -> Unit, onAccount: () -> Unit, onChooseCar: () -> Unit, onAddCar: () -> Unit): (Fix) -> Unit {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     return { fix ->
@@ -144,6 +147,8 @@ fun rememberFixer(activity: MainActivity?, onPair: () -> Unit, onOpenCanary: () 
             Fix.ENABLE -> scope.launch { CanarySetup.enableOnServer(ctx); Carrier.retry(ctx) }
             Fix.SIGN_IN -> onAccount()
             Fix.CHOOSE_CAR -> onChooseCar()
+            Fix.ADD_CAR -> onAddCar()
+            Fix.TAKE -> CanaryLinkService.take(ctx)
             Fix.BATTERY -> runCatching {
                 @android.annotation.SuppressLint("BatteryLife")
                 val i = Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:${ctx.packageName}"))
@@ -167,6 +172,8 @@ fun fixLabel(fix: Fix): String? = when (fix) {
     Fix.ENABLE -> "Switch CANary on"
     Fix.SIGN_IN -> "Sign in"
     Fix.CHOOSE_CAR -> "Choose the car"
+    Fix.ADD_CAR -> "Add the car"
+    Fix.TAKE -> "Use this phone instead"
     Fix.BATTERY -> "Allow"
     Fix.UPDATE -> "Open CANary"
     Fix.RETRY -> "Try now"
@@ -177,7 +184,7 @@ fun fixLabel(fix: Fix): String? = when (fix) {
 
 /** The CANary page, once one is paired: where the drives are, what is in the way if anything, and the car it is in. */
 @Composable
-fun CanaryPage(activity: MainActivity?, onOpenCanary: () -> Unit, onSetUp: () -> Unit, onForgotten: () -> Unit, onCheck: () -> Unit, onAccount: () -> Unit) {
+fun CanaryPage(activity: MainActivity?, onOpenCanary: () -> Unit, onSetUp: () -> Unit, onForgotten: () -> Unit, onCheck: () -> Unit, onAccount: () -> Unit, onAddCar: (Int) -> Unit) {
     val ctx = LocalContext.current
     val s by Settings.get(ctx).flow.collectAsStateWithLifecycle()
     if (s.canaryMac == null) {
@@ -191,7 +198,8 @@ fun CanaryPage(activity: MainActivity?, onOpenCanary: () -> Unit, onSetUp: () ->
     val facts = rememberFacts()
     var choosing by remember { mutableStateOf(false) }
     val device = s.canaries.firstOrNull { it.mac == s.canaryMac }?.device.orEmpty()
-    val fixer = rememberFixer(activity, onPair = onSetUp, onOpenCanary = onOpenCanary, onAccount = onAccount, onChooseCar = { choosing = true })
+    val fixer = rememberFixer(activity, onPair = onSetUp, onOpenCanary = onOpenCanary, onAccount = onAccount, onChooseCar = { choosing = true },
+        onAddCar = { onAddCar(carried.firstOrNull { it.device == device }?.newCar ?: 0) })
 
     CanaryBody(facts, s.canaryName ?: "CANary", carried.firstOrNull { it.device == device }, data, onOpenCanary, onConnect = { CanaryPairing.retry(ctx, null) }, onCheck, fixer, onChooseCar = { choosing = true })
 
@@ -209,7 +217,7 @@ fun CanaryPage(activity: MainActivity?, onOpenCanary: () -> Unit, onSetUp: () ->
     )
     if (choosing) CarDialog(data, onDismiss = { choosing = false }) { id, name ->
         choosing = false
-        if (device.isNotBlank()) Carrier.choose(ctx, device, id, name)
+        if (device.isNotBlank()) chooseCar(ctx, device, id, name)
         if (s.vehicleId <= 0) data.vehicle(id)?.let { chooseVehicle(ctx, it.id, it.name, it.odometerUnit) }
     }
 }
@@ -220,6 +228,7 @@ fun CanaryBody(f: Facts, name: String, c: Carried?, data: GarageData, onOpenCana
     val now = rememberNow()
     val canary = Checkup.run(f).first { it.title == "CANary" }
     val problem = Checkup.problem(f)?.takeIf { it.fix != Fix.CODE }
+    val home = c?.device?.let { data.canary(it) }
     val car = c?.vehicleId?.takeIf { it > 0 }?.let { data.vehicle(it) }
 
     problem?.let { p ->
@@ -227,6 +236,8 @@ fun CanaryBody(f: Facts, name: String, c: Carried?, data: GarageData, onOpenCana
             fixLabel(p.fix)?.let { InkButton(it, Modifier.fillMaxWidth()) { onFix(p.fix) } }
         }
     }
+
+    if (f.link is LinkState.Elsewhere) ElsewhereCard(f.elsewhere) { onFix(Fix.TAKE) }
 
     GbCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp).animateContentSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -238,12 +249,13 @@ fun CanaryBody(f: Facts, name: String, c: Carried?, data: GarageData, onOpenCana
                     Row(verticalAlignment = Alignment.Top) {
                         StatusDot(when (canary.verdict) { Verdict.GOOD -> Tone.GOOD; Verdict.BAD -> Tone.BAD; Verdict.UNKNOWN -> Tone.IDLE; else -> Tone.BUSY }, 8, Modifier.padding(top = 5.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(canary.text, style = MaterialTheme.typography.bodySmall, color = gb.text2)
+                        Text(if (f.link is LinkState.Elsewhere) "With another phone for this drive" else canary.text, style = MaterialTheme.typography.bodySmall, color = gb.text2)
                     }
                 }
             }
             RouteStrip(f)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            // its pages are the phone's that has it
+            if (f.link !is LinkState.Elsewhere) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 InkButton("Open CANary", Modifier.weight(1f), icon = Icons.Outlined.MonitorHeart, onClick = onOpenCanary)
                 if (f.link !is LinkState.Ready) QuietButton("Connect now", Modifier.weight(1f), icon = Icons.Outlined.Refresh, onClick = onConnect)
             }
@@ -255,13 +267,23 @@ fun CanaryBody(f: Facts, name: String, c: Carried?, data: GarageData, onOpenCana
         val km = car?.odometerUnit == "km"
         drives.take(6).forEachIndexed { i, d ->
             if (i > 0) RowLine()
-            DriveRow(d, f, km, now)
+            DriveRow(d, f, km, now, car?.name.orEmpty())
         }
     }
 
     SettingsGroup("Details") {
-        NavRow(Icons.Outlined.DirectionsCar, "The car it's in", car?.name ?: f.carName.ifBlank { if (c == null) "Known once it has connected" else "Choose the car" },
-            if (car == null && c != null && f.carName.isBlank()) Tone.BAD else null, chevron = false) { if (c != null) onChooseCar() }
+        val at = car?.name ?: f.carName.ifBlank { f.newCar?.let { n -> n.ifBlank { "A car" } + ", not in your garage yet" } ?: if (c == null) "Known once it has connected" else if (f.byVin && !f.heard) "Glovebox tells from its VIN" else "Choose the car" }
+        val byVin = car != null && f.byVin && f.carHow == "vin"
+        NavRow(Icons.Outlined.DirectionsCar, "The car it's in", if (byVin) "$at, by its VIN" else at,
+            if (car == null && c != null && f.carName.isBlank() && f.newCar == null) Tone.BAD else null, chevron = false) { if (c != null) onChooseCar() }
+        if (home != null && home.stays.isNotEmpty()) {
+            RowLine()
+            StaysRow(home)
+        }
+        if (data.canaryPhones.isNotEmpty()) {
+            RowLine()
+            DriverRow(data)
+        }
         car?.canaryDevice?.takeIf { it.odometer > 0 }?.let { dev ->
             RowLine()
             InfoRow("Odometer", if (dev.recordsOdometer) canaryOdometerText(dev, car.odometerUnit, now) ?: "" else "Not recorded (switched off for this car)", if (dev.recordsOdometer) Tone.GOOD else Tone.BUSY)
@@ -313,7 +335,7 @@ private fun Moving(what: String, done: Long, all: Long, speed: String?) = Column
 }
 
 @Composable
-private fun DriveRow(d: Drive, f: Facts, km: Boolean, now: Long) {
+private fun DriveRow(d: Drive, f: Facts, km: Boolean, now: Long, car: String) {
     val when_ = if (d.start <= 0) "Date not known yet" else {
         val t = Date(d.start * 1000)
         if (now - t.time < 6 * 86_400_000L) SimpleDateFormat("EEEE HH:mm", Locale.getDefault()).format(t) else SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()).format(t)
@@ -321,10 +343,10 @@ private fun DriveRow(d: Drive, f: Facts, km: Boolean, now: Long) {
     val far = if (km) "%.1f km".format(d.km) else "%.1f mi".format(d.km * 0.621371)
     val moving = f.copying?.takeIf { it.drive == d.id && it.size > 0 }
     val (text, tone) = when {
-        d.stage == Stage.DELIVERED -> "In Glovebox" to Tone.GOOD
+        d.stage == Stage.DELIVERED -> (if (d.wentTo.isNotBlank() && car.isNotBlank() && d.wentTo != car) "Went to the ${d.wentTo}" else "In Glovebox") to Tone.GOOD
         d.recording -> "Recording" to Tone.BUSY
         d.stage == Stage.HERE && f.delivery.busy && f.delivery.drive == d.id && f.delivery.size > 0 -> "Sending, ${100 * f.delivery.sent / f.delivery.size}%" to Tone.BUSY
-        d.stage == Stage.HERE && d.error.isNotBlank() -> d.error to Tone.BAD
+        d.stage == Stage.HERE && d.error.isNotBlank() -> d.error to (if (d.tries == 0) Tone.BUSY else Tone.BAD) // someone else sending it is nothing wrong
         d.stage == Stage.HERE -> "On this phone" to Tone.BUSY
         moving != null -> "Copying, ${100 * moving.have / moving.size}%" to Tone.BUSY
         d.have > 0 && d.size > 0 -> "${100 * d.have / d.size}% copied" to Tone.BUSY
@@ -337,7 +359,7 @@ private fun DriveRow(d: Drive, f: Facts, km: Boolean, now: Long) {
         }
         StatusDot(tone, 8)
         Spacer(Modifier.width(8.dp))
-        Text(text, style = MaterialTheme.typography.bodyMedium, color = gb.text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = gb.text2, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End, modifier = Modifier.widthIn(max = 200.dp))
     }
 }
 
@@ -347,7 +369,8 @@ private fun CarDialog(data: GarageData, onDismiss: () -> Unit, onPick: (Int, Str
     title = { Text("Which car is it in?") },
     text = {
         Column {
-            Text("Its drives and odometer go to this car.", style = MaterialTheme.typography.bodyMedium, color = gb.text2)
+            Text(if (data.canaryByVin) "Glovebox goes by the VIN the car says, so this is only needed when it says none, or when Glovebox has it wrong. That VIN is then this car's, and its drives move along."
+                else "Its drives and odometer go to this car.", style = MaterialTheme.typography.bodyMedium, color = gb.text2)
             data.vehicles.forEach { v ->
                 Row(Modifier.fillMaxWidth().clickable { onPick(v.id, v.name) }.padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Outlined.DirectionsCar, null, tint = gb.text2)
@@ -441,7 +464,7 @@ private fun WifiGroup(f: Facts, vehicleId: Int) {
 
 /** Setting a CANary up: find it, and the rest happens by itself. A step only asks when it can't know. */
 @Composable
-fun CanarySetupFlow(activity: MainActivity, onOpenCanary: () -> Unit, onDone: () -> Unit) {
+fun CanarySetupFlow(activity: MainActivity, onOpenCanary: () -> Unit, onDone: () -> Unit, onAddCar: (Int) -> Unit) {
     val ctx = LocalContext.current
     val s by Settings.get(ctx).flow.collectAsStateWithLifecycle()
     val data by Garage.get(ctx).flow.collectAsStateWithLifecycle()
@@ -457,8 +480,12 @@ fun CanarySetupFlow(activity: MainActivity, onOpenCanary: () -> Unit, onDone: ()
     val ready = link as? LinkState.Ready
     val c = ready?.let { r -> carried.firstOrNull { it.device == r.deviceId } }
     val found = s.canaryMac != null
-    val carKnown = (c?.vehicleId ?: 0) > 0
+    // in the garage, or found by its VIN and not in it yet: then there is a car to add, not one to choose
+    val newCar = c?.newCar?.takeIf { it != 0 && c.vehicleId <= 0 }
+    val carKnown = (c?.vehicleId ?: 0) > 0 || newCar != null
     val heard = if (ready?.collects == false) old == OldWay.Heard else c?.checkinDelivered == true
+    // Glovebox tells the car from its VIN (0.14): hearing from it and knowing the car are one step
+    val byVin = data.canaryByVin && ready?.collects != false
 
     // The phone's own car follows, if it has none yet
     LaunchedEffect(c?.vehicleId) {
@@ -489,6 +516,11 @@ fun CanarySetupFlow(activity: MainActivity, onOpenCanary: () -> Unit, onDone: ()
                 Notice(st.reason + ".", icon = Icons.Outlined.ReportProblem, tone = DueStatus.SOON)
                 CodeCard(s.canaryName)
             }
+            is LinkState.Elsewhere -> {
+                Text("This phone is set up: it goes along from now on. ${data.phoneWithCanary(st.by)} has CANary right now, and it talks to one phone at a time.", style = MaterialTheme.typography.bodyMedium, color = gb.text2)
+                InkButton("Done", Modifier.fillMaxWidth(), onClick = onDone)
+                QuietButton("Use this phone instead", Modifier.fillMaxWidth()) { CanaryLinkService.take(ctx) }
+            }
             is LinkState.Failed -> if (st.stuck) {
                 Notice(st.reason, icon = Icons.Outlined.ReportProblem, tone = DueStatus.URGENT)
                 QuietButton("Try again", Modifier.fillMaxWidth(), icon = Icons.Outlined.Refresh) { CanaryPairing.retry(ctx, null) }
@@ -497,19 +529,23 @@ fun CanarySetupFlow(activity: MainActivity, onOpenCanary: () -> Unit, onDone: ()
         }
     }
 
-    Step(3, "The car", done = ready != null && carKnown, current = ready != null && !carKnown,
-        summary = c?.vehicleId?.let { data.vehicle(it)?.name }?.let { n -> if (c.picked) n else "$n, by itself" }) {
+    val carSummary = when {
+        c == null -> null
+        newCar != null -> "${c.newCarName.ifBlank { "A new car" }}, not in your garage yet"
+        c.vehicleId <= 0 -> null
+        else -> (data.vehicle(c.vehicleId)?.name ?: c.vehicleName).let { n -> if (c.picked) n else if (c.how == "vin") "$n, by its VIN" else "$n, by itself" }
+    }
+    val chooseIt: @Composable ColumnScope.() -> Unit = {
         Text("Which car is it plugged into? Glovebox couldn't tell from the car's VIN.", style = MaterialTheme.typography.bodyMedium, color = gb.text2)
         var open by remember { mutableStateOf(false) }
         Box {
             InkButton(if (data.vehicles.isEmpty()) "Sync first" else "Choose the car", Modifier.fillMaxWidth(), enabled = data.vehicles.isNotEmpty()) { open = true }
             DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                data.vehicles.forEach { v -> DropdownMenuItem(text = { Text(v.name) }, onClick = { open = false; ready?.let { Carrier.choose(ctx, it.deviceId, v.id, v.name) } }) }
+                data.vehicles.forEach { v -> DropdownMenuItem(text = { Text(v.name) }, onClick = { open = false; ready?.let { chooseCar(ctx, it.deviceId, v.id, v.name) } }) }
             }
         }
     }
-
-    Step(4, "Glovebox hears from it", done = heard, current = ready != null && carKnown && !heard, summary = if (heard) "Just now" else null) {
+    val hearIt: @Composable ColumnScope.() -> Unit = {
         when {
             delivery.blocked == Blocked.CANARY_OFF || old is OldWay.Off -> {
                 val may = data.account.owner || (old as? OldWay.Off)?.canEnable == true
@@ -543,13 +579,21 @@ fun CanarySetupFlow(activity: MainActivity, onOpenCanary: () -> Unit, onDone: ()
             else -> Busy((old as? OldWay.Working)?.line ?: "Bringing its first check-in to Glovebox…")
         }
     }
+    if (byVin) Step(3, "Glovebox knows the car", done = heard && carKnown, current = ready != null && !(heard && carKnown), summary = carSummary) { if (heard) chooseIt() else hearIt() }
+    else {
+        Step(3, "The car", done = ready != null && carKnown, current = ready != null && !carKnown, summary = carSummary) { chooseIt() }
+        Step(4, "Glovebox hears from it", done = heard, current = ready != null && carKnown && !heard, summary = if (heard) "Just now" else null) { hearIt() }
+    }
 
-    if (heard && ready != null) {
+    if (heard && carKnown && ready != null) {
         SetupCard(Icons.Outlined.Check, "It works",
             "Nothing else to set up. In the car the phone connects by itself, and every drive and the odometer reach Glovebox, now or as soon as the phone is online." +
                 if (!ready.collects) " This CANary runs older firmware that needs the phone the whole time: update it from its page when you're parked, Settings › Update CANary." else "") {
-            InkButton("Open CANary", Modifier.fillMaxWidth(), icon = Icons.Outlined.MonitorHeart, onClick = onOpenCanary)
-            QuietButton("Done", Modifier.fillMaxWidth(), onClick = onDone)
+            if (newCar != null) {
+                Text("It is in a car that isn't in your garage yet. Its drives are kept until you add it.", style = MaterialTheme.typography.bodyMedium, color = gb.text2)
+                InkButton("Add the car", Modifier.fillMaxWidth(), icon = Icons.Outlined.Add) { onAddCar(newCar) }
+            } else InkButton("Open CANary", Modifier.fillMaxWidth(), icon = Icons.Outlined.MonitorHeart, onClick = onOpenCanary)
+            QuietButton(if (newCar != null) "Later" else "Done", Modifier.fillMaxWidth(), onClick = onDone)
         }
     }
 }

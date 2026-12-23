@@ -38,6 +38,10 @@
             <div><b>@f.Distance(trip.OdoEndKm.Value)</b>Odometer</div>
         }
     </div>
+    @if (Model.Driver.Length > 0)
+    {
+        <p class="cn-note"><i class="bi bi-person"></i> @Model.Driver@(string.IsNullOrEmpty(trip.Phone) ? "" : ", whose phone had CANary for this drive"). The name can be changed in the mileage log.</p>
+    }
     @if (!Model.TimeKnown)
     {
         <p class="cn-note">The device had not yet learned the time when it recorded this drive, so only the upload day is known.</p>

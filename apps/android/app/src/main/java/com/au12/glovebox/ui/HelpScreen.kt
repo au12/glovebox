@@ -180,11 +180,11 @@ private fun copy(ctx: Context, text: String) = ctx.getSystemService(ClipboardMan
 
 /** Every step of a drive's way, with what's in the way and a button for it. */
 @Composable
-fun CheckPage(activity: MainActivity?, onPair: () -> Unit, onOpenCanary: () -> Unit, onAccount: () -> Unit, onChooseCar: () -> Unit) {
+fun CheckPage(activity: MainActivity?, onPair: () -> Unit, onOpenCanary: () -> Unit, onAccount: () -> Unit, onChooseCar: () -> Unit, onAddCar: () -> Unit) {
     val ctx = LocalContext.current
     val facts = rememberFacts()
     LaunchedEffect(Unit) { Carrier.retry(ctx); CanaryLinkService.poke() }
-    CheckBody(facts, rememberFixer(activity, onPair, onOpenCanary, onAccount, onChooseCar)) {
+    CheckBody(facts, rememberFixer(activity, onPair, onOpenCanary, onAccount, onChooseCar, onAddCar)) {
         Carrier.retry(ctx)
         CanaryLinkService.poke()
         CanaryPairing.retry(ctx, null)

@@ -17,6 +17,11 @@ namespace CarCareTracker.Canary
     ///   v&lt;vehicle&gt;/trips/&lt;id&gt;.cnl.part   an upload in progress
     ///   v&lt;vehicle&gt;/trips/&lt;id&gt;.cnl.gz     a complete raw log
     ///   v&lt;vehicle&gt;/trips/&lt;id&gt;.json       the server's analysis of that log
+    ///   new/&lt;n&gt;/...                     the same for a car that isn't in the garage yet, with car.json (what is known of it)
+    ///   devices.json                   which car each device is in, and has been in (CanaryCars)
+    ///
+    /// A car that isn't in the garage yet has the negative number -n everywhere here, so its drives are kept and
+    /// analysed like any other's until someone adds it or says it isn't theirs.
     /// </summary>
     public sealed class CanaryStore
     {
@@ -34,7 +39,11 @@ namespace CarCareTracker.Canary
         public CanaryStore(string root)
         {
             _root = root;
+            Cars = new CanaryCars(this, Path.Combine(root, "devices.json"));
         }
+
+        /// <summary>Which car each device is in.</summary>
+        public CanaryCars Cars { get; }
 
         /* ───── the server-wide switch ───── */
 
@@ -109,6 +118,7 @@ namespace CarCareTracker.Canary
             }
             _trips.Clear();
             _profiles.Clear();
+            Cars.Reload();
         }
 
         private void WriteSwitch(bool enabled)
@@ -120,7 +130,7 @@ namespace CarCareTracker.Canary
         public static bool ValidHash(string? hash) => hash != null && HashPattern.IsMatch(hash);
 
         private object LockFor(int vehicleId) => _locks.GetOrAdd(vehicleId, _ => new object());
-        private string VehicleDir(int vehicleId) => Path.Combine(_root, $"v{vehicleId}");
+        private string VehicleDir(int vehicleId) => vehicleId < 0 ? Path.Combine(_root, "new", (-vehicleId).ToString(CultureInfo.InvariantCulture)) : Path.Combine(_root, $"v{vehicleId}");
         private string TripsDir(int vehicleId) => Path.Combine(VehicleDir(vehicleId), "trips");
         private string PartPath(int vehicleId, string tripId) => Path.Combine(TripsDir(vehicleId), tripId + ".cnl.part");
         /// <summary>A packed upload in progress (CANary 0.6): kept apart from an unpacked one of the same drive.</summary>
@@ -129,7 +139,7 @@ namespace CarCareTracker.Canary
         private string SummaryPath(int vehicleId, string tripId) => Path.Combine(TripsDir(vehicleId), tripId + ".json");
         private string ProfilePath(string hash) => Path.Combine(_root, "profiles", hash + ".json");
 
-        private static void WriteAtomic(string path, string text)
+        internal static void WriteAtomic(string path, string text)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             string temp = path + ".tmp";
@@ -137,7 +147,7 @@ namespace CarCareTracker.Canary
             File.Move(temp, path, true);
         }
 
-        private static T? ReadJson<T>(string path) where T : class
+        internal static T? ReadJson<T>(string path) where T : class
         {
             try
             {
@@ -306,6 +316,12 @@ namespace CarCareTracker.Canary
                 Directory.CreateDirectory(TripsDir(vehicleId));
                 string part = packed ? PackedPartPath(vehicleId, tripId) : PartPath(vehicleId, tripId);
                 long have = File.Exists(part) ? new FileInfo(part).Length : 0;
+                if (have > total)
+                {
+                    /* what is here was of another copy of this drive: this one can only be right from its start */
+                    File.Delete(part);
+                    have = 0;
+                }
                 if (offset != have || offset + body.Length > total)
                 {
                     /* out of step: say where we are and let the device continue from there */
@@ -505,6 +521,104 @@ namespace CarCareTracker.Canary
             return redone;
         }
 
+        /// <summary>Which car holds this drive, whole and analysed: 0 when none does. The numbers of drives are unique.</summary>
+        public int CarOfTrip(string tripId, params int[] first)
+        {
+            if (!ValidTripId(tripId))
+            {
+                return 0;
+            }
+            foreach (int id in first.Concat(Vehicles()).Concat(NewCars()).Distinct())
+            {
+                if (id != 0 && File.Exists(SummaryPath(id, tripId)))
+                {
+                    return id;
+                }
+            }
+            return 0;
+        }
+
+        /// <summary>
+        /// Puts a drive on another car: the recording, its analysis and what someone noted about it (the purpose in the
+        /// mileage log, who drove). False when it isn't there.
+        /// </summary>
+        public bool MoveTrip(int from, int to, string tripId)
+        {
+            if (from == to || !ValidTripId(tripId))
+            {
+                return false;
+            }
+            /* always the same order, so two moves in opposite directions can't wait for each other */
+            lock (LockFor(Math.Min(from, to)))
+            {
+                lock (LockFor(Math.Max(from, to)))
+                {
+                    var trip = ReadJson<CanaryTrip>(SummaryPath(from, tripId));
+                    if (trip == null || trip.Id != tripId)
+                    {
+                        return false;
+                    }
+                    Directory.CreateDirectory(TripsDir(to));
+                    if (!File.Exists(SummaryPath(to, tripId)))
+                    {
+                        if (File.Exists(RawPath(from, tripId)))
+                        {
+                            File.Move(RawPath(from, tripId), RawPath(to, tripId), true);
+                        }
+                        SaveTrip(to, trip);
+                        foreach (var name in new[] { PurposesFile, DriversFile })
+                        {
+                            var notes = ReadState<Dictionary<string, string>>(from, name);
+                            if (notes != null && notes.Remove(tripId, out var note))
+                            {
+                                var there = ReadState<Dictionary<string, string>>(to, name) ?? new();
+                                there[tripId] = note;
+                                WriteState(to, name, there);
+                                WriteState(from, name, notes);
+                            }
+                        }
+                    }
+                    DeleteTrip(from, tripId);
+                    return true;
+                }
+            }
+        }
+
+        public const string PurposesFile = "purposes.json";
+        /// <summary>Who drove, where someone said so for one drive.</summary>
+        public const string DriversFile = "drivers.json";
+
+        /// <summary>
+        /// Everything of one car goes to another: a new car that was added to the garage or turned out to be one of its cars.
+        /// The other car's own settings, keys and notes stay; it takes over the check-in when that is newer.
+        /// </summary>
+        public int MoveAll(int from, int to)
+        {
+            int moved = 0;
+            foreach (var trip in TripsSnapshot(from))
+            {
+                if (MoveTrip(from, to, trip.Id)) moved++;
+            }
+            var device = GetDevice(from);
+            if (device != null && (GetDevice(to) is not { } there || there.SeenAt <= device.SeenAt))
+            {
+                SaveDevice(to, device);
+            }
+            /* an upload in the middle goes on at the other car */
+            string parts = TripsDir(from);
+            if (Directory.Exists(parts))
+            {
+                Directory.CreateDirectory(TripsDir(to));
+                foreach (var file in Directory.EnumerateFiles(parts, "*.part").ToList())
+                {
+                    string target = Path.Combine(TripsDir(to), Path.GetFileName(file));
+                    if (!File.Exists(target)) File.Move(file, target);
+                }
+            }
+            DeleteVehicle(from);
+            return moved;
+        }
+
         public bool DeleteTrip(int vehicleId, string tripId)
         {
             if (!ValidTripId(tripId))
@@ -641,6 +755,56 @@ namespace CarCareTracker.Canary
             }
             return ids;
         }
+
+        /// <summary>The cars that aren't in the garage yet, as negative numbers.</summary>
+        public List<int> NewCars()
+        {
+            var ids = new List<int>();
+            string dir = Path.Combine(_root, "new");
+            if (!Directory.Exists(dir))
+            {
+                return ids;
+            }
+            foreach (var car in Directory.EnumerateDirectories(dir))
+            {
+                if (int.TryParse(Path.GetFileName(car), NumberStyles.None, CultureInfo.InvariantCulture, out int id) && id > 0)
+                {
+                    ids.Add(-id);
+                }
+            }
+            ids.Sort((a, b) => b.CompareTo(a));
+            return ids;
+        }
+
+        /* ───── one upload of a drive at a time ───── */
+
+        private readonly ConcurrentDictionary<string, (string Who, long At)> _uploading = new();
+        /// <summary>Someone who stopped sending holds a drive for this long; then another one may go on where they stopped.</summary>
+        public const int UploadHoldS = 90;
+
+        /// <summary>
+        /// Two phones, or a phone and the device's own Wi-Fi, may both have a drive to bring. One of them sends it: the other
+        /// is told who does and when to ask again. Returns null when <paramref name="who"/> may go on.
+        /// </summary>
+        public (string By, int RetryS)? UploadBusy(string tripId, string who, bool sending)
+        {
+            long now = Environment.TickCount64 / 1000;
+            if (_uploading.TryGetValue(tripId, out var held) && held.Who != who && now - held.At < UploadHoldS)
+            {
+                return (held.Who, (int)Math.Clamp(UploadHoldS - (now - held.At), 5, UploadHoldS));
+            }
+            if (sending)
+            {
+                _uploading[tripId] = (who, now);
+                if (_uploading.Count > 500)
+                {
+                    foreach (var old in _uploading.Where(x => now - x.Value.At >= UploadHoldS).Select(x => x.Key).ToList()) _uploading.TryRemove(old, out _);
+                }
+            }
+            return null;
+        }
+
+        public void UploadDone(string tripId) => _uploading.TryRemove(tripId, out _);
 
         private static readonly uint[] CrcTable = BuildCrcTable();
         private static uint[] BuildCrcTable()

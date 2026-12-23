@@ -138,6 +138,19 @@ namespace CarCareTracker.Logic
                             Via = "found in use",
                             Adopted = AppTokens.KindOf(record.Name) != AppTokens.Kind.Canary
                         };
+                        /* the device came from another car (0.14) and brought its key: it is this car's now, and nothing
+                           that happens to the other car's next device may delete it */
+                        foreach (int other in _store.Vehicles().Concat(_store.NewCars()).Where(x => x != vehicleId))
+                        {
+                            var theirs = Read(other);
+                            if (theirs.Issued.FirstOrDefault(x => x.KeyId == record.Id) is { } brought)
+                            {
+                                current = brought;
+                                theirs.Issued.Remove(brought);
+                                if (theirs.InUse == record.Id) theirs.InUse = 0;
+                                Write(other, theirs);
+                            }
+                        }
                         state.Issued.Add(current);
                         changed = true;
                     }

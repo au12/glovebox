@@ -1,20 +1,25 @@
 import AVFoundation
 import SwiftUI
 
-/// The camera, reading one QR code.
+/// The camera, reading one code: a QR code, or whatever `types` says.
 struct QRScannerView: UIViewControllerRepresentable {
     let onCode: (String) -> Void
+    var types: [AVMetadataObject.ObjectType] = [.qr]
+    /// Whether this is the code that was looked for; the camera goes on when it isn't.
+    var accepts: (String) -> Bool = { _ in true }
 
-    func makeUIViewController(context: Context) -> Controller { Controller(onCode: onCode) }
+    func makeUIViewController(context: Context) -> Controller { Controller(onCode: onCode, types: types, accepts: accepts) }
     func updateUIViewController(_ c: Controller, context: Context) {}
 
     final class Controller: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
         private let session = AVCaptureSession()
-        private let onCode: (String) -> Void
+        private let onCode: (String) -> Void, types: [AVMetadataObject.ObjectType], accepts: (String) -> Bool
         private var done = false
 
-        init(onCode: @escaping (String) -> Void) {
+        init(onCode: @escaping (String) -> Void, types: [AVMetadataObject.ObjectType], accepts: @escaping (String) -> Bool) {
             self.onCode = onCode
+            self.types = types
+            self.accepts = accepts
             super.init(nibName: nil, bundle: nil)
         }
         required init?(coder: NSCoder) { fatalError() }
@@ -36,7 +41,7 @@ struct QRScannerView: UIViewControllerRepresentable {
             if session.canAddOutput(out) {
                 session.addOutput(out)
                 out.setMetadataObjectsDelegate(self, queue: .main)
-                out.metadataObjectTypes = [.qr]
+                out.metadataObjectTypes = types.filter { out.availableMetadataObjectTypes.contains($0) }
             }
             let preview = AVCaptureVideoPreviewLayer(session: session)
             preview.videoGravity = .resizeAspectFill
@@ -56,7 +61,7 @@ struct QRScannerView: UIViewControllerRepresentable {
         }
 
         func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput objects: [AVMetadataObject], from connection: AVCaptureConnection) {
-            guard !done, let s = (objects.first as? AVMetadataMachineReadableCodeObject)?.stringValue else { return }
+            guard !done, let s = objects.compactMap({ ($0 as? AVMetadataMachineReadableCodeObject)?.stringValue }).first(where: accepts) else { return }
             done = true
             onCode(s)
         }

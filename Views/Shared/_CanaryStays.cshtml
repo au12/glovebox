@@ -1,0 +1,27 @@
+@using CarCareTracker.Canary
+@using CarCareTracker.Logic
+@model CanaryStaysViewModel
+@{
+    /* Glovebox: the cars one CANary has been in, newest first, and how each was known. */
+    string Day(long t) => t <= 0 ? "" : DateTimeOffset.FromUnixTimeSeconds(t).ToLocalTime().ToString("MMM d, yyyy");
+    string How(CanaryStay s) => s.How switch
+    {
+        CanaryRoute.ByVin => "by its VIN",
+        CanaryRoute.Claimed => s.By.Length > 0 ? $"put there by {s.By}" : "put there by hand",
+        CanaryRoute.Learned => "set up for it",
+        CanaryRoute.Guess => "the only car it could be",
+        CanaryRoute.Only => "the only car there was",
+        CanaryRoute.New => s.VehicleId < 0 ? "not in the garage" : "found there by its VIN",
+        _ => s.By.Length > 0 ? $"put there by {s.By}" : ""
+    };
+}
+<ul class="gb-stays">
+    @foreach (var s in Model.Home.Stays)
+    {
+        var name = Model.Names.GetValueOrDefault(s.VehicleId) ?? (s.Car.Length > 0 ? s.Car : s.VehicleId < 0 ? "A car that isn't in the garage" : "A car that has gone");
+        <li class="@(s.To == 0 ? "now" : "")">
+            <strong>@name</strong>
+            <span>@(s.To == 0 ? $"since {Day(s.From)}" : Day(s.From) == Day(s.To) ? Day(s.From) : $"{Day(s.From)} to {Day(s.To)}")@(How(s) is { Length: > 0 } how ? $", {how}" : "")</span>
+        </li>
+    }
+</ul>

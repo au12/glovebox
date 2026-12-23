@@ -1,7 +1,7 @@
 package com.au12.glovebox.canary
 
 /** What someone can tap to put a check right. */
-enum class Fix { NONE, PERMISSION, BLUETOOTH, PAIR, CODE, CONNECT, SET_UP, ENABLE, SIGN_IN, CHOOSE_CAR, BATTERY, UPDATE, RETRY, AUTOMATE }
+enum class Fix { NONE, PERMISSION, BLUETOOTH, PAIR, CODE, CONNECT, SET_UP, ENABLE, SIGN_IN, CHOOSE_CAR, ADD_CAR, TAKE, BATTERY, UPDATE, RETRY, AUTOMATE }
 
 enum class Verdict { GOOD, BUSY, WARN, BAD, UNKNOWN }
 
@@ -68,6 +68,17 @@ data class Facts(
     val canaryOn: Boolean? = null,
     val canEnable: Boolean = false,
     val carName: String = "",
+    /** The server works out the car from the VIN (0.14), and what it said last: "vin", "new", "unsure", "not_mine", "not_yours"… */
+    val byVin: Boolean = false,
+    val carHow: String = "",
+    /** It is in a car that isn't in the garage yet: what Glovebox makes of its VIN. Null: it isn't. */
+    val newCar: String? = null,
+    /** CANary was unplugged and hasn't read a VIN since. */
+    val unsure: Boolean = false,
+    /** Its last check-in reached the server. */
+    val heard: Boolean = true,
+    /** Who has CANary for this drive when it is another phone: "Sarah", or "Another phone (iPhone)". */
+    val elsewhere: String = "",
     val inGlovebox: Int? = null,
     val heardAgoS: Long? = null,
     val battery: Boolean = true,
@@ -108,6 +119,7 @@ object Checkup {
     fun allWell(f: Facts): String = run(f).filter { it.verdict == Verdict.BUSY || it.verdict == Verdict.UNKNOWN }.let { open ->
         when {
             !f.paired && f.dongle != null -> if (open.any { it.verdict == Verdict.BUSY }) "All is well. Something is on its way right now." else "All is well, from the dongle to Glovebox."
+            f.paired && f.link is LinkState.Elsewhere -> "All is well. ${f.elsewhere} has CANary for this drive."
             f.paired && f.link !is LinkState.Ready && f.ended != "asleep" && f.onCanary > 0 -> "Nothing wrong on this phone or the server. ${n(f.onCanary, "drive")} still to copy once CANary is back."
             open.any { it.title == "CANary" } -> "Nothing wrong on this phone or the server. It's looking for CANary."
             open.any { it.verdict == Verdict.BUSY } -> "All is well. Something is on its way right now."
@@ -132,6 +144,7 @@ object Checkup {
             !f.paired -> Check("The car's device", Verdict.BAD, "Nothing in the car yet. Add a CANary device or an OBD dongle.", Fix.PAIR)
             link is LinkState.Ready && f.restarts >= MANY -> Check(t, Verdict.WARN, "Connected, but it has just restarted ${f.restarts} times in a row. What was copied is kept and it goes on from there. Is its firmware the newest?", Fix.UPDATE)
             link is LinkState.Ready -> Check(t, Verdict.GOOD, "Connected" + when (f.car) { "running" -> ", the engine is running."; "ignition_on" -> ", the ignition is on."; "" -> "."; else -> ". The car is off" + (if (f.awake.isBlank()) " and CANary is about to sleep." else ".") })
+            link is LinkState.Elsewhere -> Check(t, Verdict.GOOD, "${f.elsewhere} has it for this drive and brings its drives to Glovebox. CANary talks to one phone at a time.", Fix.TAKE)
             link is LinkState.Refused -> Check(t, Verdict.BAD, "${link.reason}.", Fix.CODE)
             link is LinkState.Failed && link.stuck -> Check(t, Verdict.BAD, link.reason, if (link.reason == "Bluetooth is off") Fix.BLUETOOTH else Fix.CONNECT)
             f.restarts >= MANY -> Check(t, Verdict.BAD, "It restarted ${f.restarts} times in a row, which cut the connection each time. After five it keeps only its own Wi-Fi on for up to 15 minutes, and no phone can connect. To go on now, unplug it for ten seconds and plug it back in. Then update its firmware.", Fix.CONNECT)
@@ -172,6 +185,7 @@ object Checkup {
             !f.paired -> null
             c?.shares == false -> Check(t, Verdict.WARN, "CANary keeps its drives to itself: \"Upload recorded drives\" is off on its Glovebox page.", Fix.UPDATE)
             f.link is LinkState.Ready && !f.link.collects && f.canaryError.isNotBlank() -> Check(t, Verdict.WARN, f.canaryError, Fix.SET_UP)
+            f.link is LinkState.Elsewhere -> Check(t, Verdict.GOOD, "${f.elsewhere} collects them this time.")
             f.phoneFreeMb < 200 -> Check(t, Verdict.BAD, "This phone is nearly full (${f.phoneFreeMb} MB free), so nothing is copied. Make some room.")
             c != null && c.drive.isNotEmpty() && c.have < c.size && !c.recording -> Check(t, Verdict.BUSY, "Copying one now, ${100 * c.have / c.size.coerceAtLeast(1)}%" + (if (f.onCanary > 1) ", ${f.onCanary - 1} more to go." else "."))
             c != null && c.driving -> Check(t, Verdict.GOOD, "This drive is copied as you go." + if (f.onCanary > 0) " ${n(f.onCanary, "earlier drive")} still to copy." else "")
@@ -183,10 +197,18 @@ object Checkup {
         }
     }
 
-    private fun car(f: Facts): Check? = when {
-        f.seenAgoS == null -> null
-        f.carName.isBlank() -> Check("The car", Verdict.BAD, "Which car is this CANary in? Glovebox can't tell from its VIN.", Fix.CHOOSE_CAR)
-        else -> Check("The car", Verdict.GOOD, f.carName)
+    private fun car(f: Facts): Check? {
+        val t = "The car"
+        return when {
+            f.seenAgoS == null -> null
+            f.newCar != null -> Check(t, Verdict.WARN, "It's in a car that isn't in your garage${if (f.newCar.isBlank()) "" else ": ${f.newCar}"}. Its drives are kept until you add it.", Fix.ADD_CAR)
+            f.carHow == "not_yours" -> Check(t, Verdict.WARN, "It's in a car of someone else on this server, so its drives don't go to your garage. To see them, ask for access to that car.")
+            f.carHow == "not_mine" -> Check(t, Verdict.WARN, "It's in a car that was marked as not yours, so nothing of it is kept. That can be undone on the web, under Admin, CANary.")
+            f.carName.isBlank() && f.byVin && !f.heard -> Check(t, Verdict.BUSY, "Glovebox works out which car it is from the VIN, as soon as it has heard from CANary.")
+            f.carName.isBlank() -> Check(t, Verdict.BAD, if (f.byVin) "Which car is this CANary in? The car doesn't say its VIN." else "Which car is this CANary in? Glovebox can't tell from its VIN.", Fix.CHOOSE_CAR)
+            f.unsure || f.carHow == "unsure" -> Check(t, Verdict.WARN, "CANary was unplugged, and this car hasn't said its VIN. Is it still in the ${f.carName}?", Fix.CHOOSE_CAR)
+            else -> Check(t, Verdict.GOOD, f.carName)
+        }
     }
 
     private fun server(f: Facts): Check {

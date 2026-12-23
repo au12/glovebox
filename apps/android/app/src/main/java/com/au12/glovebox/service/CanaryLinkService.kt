@@ -20,10 +20,12 @@ import androidx.lifecycle.lifecycleScope
 import com.au12.glovebox.GloveboxApp
 import com.au12.glovebox.R
 import com.au12.glovebox.canary.CanaryLink
+import com.au12.glovebox.canary.Carrier
 import com.au12.glovebox.canary.Collecting
 import com.au12.glovebox.canary.LinkCodec
 import com.au12.glovebox.canary.LinkState
 import com.au12.glovebox.data.EventLog
+import com.au12.glovebox.data.Garage
 import com.au12.glovebox.data.Settings
 import com.au12.glovebox.debug.Trace
 import com.au12.glovebox.ui.MainActivity
@@ -61,6 +63,8 @@ class CanaryLinkService : LifecycleService() {
         const val ACTION_VIEW = "com.au12.glovebox.CANARY_VIEW"
         const val ACTION_VISIBLE = "com.au12.glovebox.CANARY_VISIBLE"
         const val ACTION_STOP = "com.au12.glovebox.CANARY_STOP"
+        /** "Use this phone instead": take CANary over from the phone that has it. */
+        const val ACTION_TAKE = "com.au12.glovebox.CANARY_TAKE"
         const val EXTRA_CODE = "code"
         const val EXTRA_ON = "on"
         const val EXTRA_MAC = "mac"
@@ -70,6 +74,8 @@ class CanaryLinkService : LifecycleService() {
         private const val LINGER_MS = 3 * 60_000L
         /** "Connect now" and pairing look for this long whatever else is going on. */
         private const val ASKED_MS = 3 * 60_000L
+        /** While another phone has CANary, opening the app asks again, but not more often than this. */
+        private const val ASK_AGAIN_MS = 20_000L
 
         private val _states = MutableStateFlow<Map<String, LinkState>>(emptyMap())
         /** Every paired CANary's link, by its Bluetooth address. */
@@ -107,13 +113,19 @@ class CanaryLinkService : LifecycleService() {
             if (Settings.get(context).current.canaries.isEmpty() && action != ACTION_STOP) return
             val intent = Intent(context, CanaryLinkService::class.java).setAction(action).apply(extras)
             // Saying goodbye (the app closed, the car's Bluetooth gone, stop) to a service that isn't running starts nothing.
-            if (!running && (action == ACTION_STOP || (action != ACTION_START && !intent.getBooleanExtra(EXTRA_ON, false)))) return
+            if (!running && (action == ACTION_STOP || (action != ACTION_START && action != ACTION_TAKE && !intent.getBooleanExtra(EXTRA_ON, false)))) return
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) return
             try {
                 ContextCompat.startForegroundService(context, intent)
             } catch (e: Exception) {
                 EventLog.log("CANary: Android didn't let the link start ($action): ${e.javaClass.simpleName} ${e.message}")
             }
+        }
+
+        /** Takes CANary over from the phone that has it: the one the screens show, or the one that is elsewhere. */
+        fun take(context: Context, mac: String? = null) {
+            val which = mac ?: _states.value.entries.firstOrNull { it.value is LinkState.Elsewhere }?.key ?: Settings.get(context).current.canaryMac ?: return
+            send(context, ACTION_TAKE) { putExtra(EXTRA_MAC, which) }
         }
 
         /** The app came to the front, or left it: while someone looks at it, it connects. */
@@ -135,6 +147,8 @@ class CanaryLinkService : LifecycleService() {
     @Volatile private var lastReason = System.currentTimeMillis()
     @Volatile private var askedUntil = 0L
     @Volatile private var typedCode: String? = null
+    /** The CANary this phone is to take over from another one, once. */
+    private val taking = ConcurrentHashMap.newKeySet<String>()
     /** A CANary was near or connected since the service started. Otherwise nobody misses it when the app closes. */
     @Volatile private var met = false
 
@@ -179,6 +193,10 @@ class CanaryLinkService : LifecycleService() {
             ACTION_VIEW -> viewers = (viewers + if (on) 1 else -1).coerceAtLeast(0)
             ACTION_VISIBLE -> Unit
             ACTION_STOP -> stopping = true
+            ACTION_TAKE -> {
+                askedUntil = System.currentTimeMillis() + ASKED_MS
+                intent.getStringExtra(EXTRA_MAC)?.let { taking += it }
+            }
             null -> askedUntil = System.currentTimeMillis() + ASKED_MS // Android started it again after ending it
             else -> {
                 askedUntil = System.currentTimeMillis() + ASKED_MS
@@ -187,7 +205,7 @@ class CanaryLinkService : LifecycleService() {
         }
         if (intent?.action != ACTION_STOP) stopping = false
         // someone is here, or CANary is: don't sit out a pause
-        if (intent?.action == ACTION_STOP || on || intent?.action == ACTION_START || intent?.action == null) nudge()
+        if (intent?.action == ACTION_STOP || on || intent?.action == ACTION_START || intent?.action == ACTION_TAKE || intent?.action == null) nudge()
         changed.trySend(Unit)
         return if (stopping) START_NOT_STICKY else START_STICKY
     }
@@ -255,7 +273,9 @@ class CanaryLinkService : LifecycleService() {
             val code = code(mac)
             // The first tries look for it now. After that the phone's radio waits for it, which costs next to nothing
             // and connects the moment it is in range; a nudge (someone opened the app) makes it look now again.
-            val result = if (misses < 2) dialing.withLock { l.open(code, waitForIt = false, timeoutMs = 15_000) }
+            val take = taking.remove(mac)
+            val asked = System.currentTimeMillis()
+            val result = if (misses < 2 || take) dialing.withLock { l.open(code, waitForIt = false, timeoutMs = 15_000, take = take) }
             else waiting(l, code, wake) ?: run { misses = 0; continue }
             if (result is LinkState.Ready) {
                 typedCode = null
@@ -266,6 +286,8 @@ class CanaryLinkService : LifecycleService() {
             }
             when {
                 result is LinkState.Refused -> { typedCode = null; untilCode(mac, code, wake) }
+                // someone else's phone has it, from the start or by taking it over: keep off it and ask again now and then
+                l.state.value is LinkState.Elsewhere -> { misses = 0; untilFree(mac, asked, (l.state.value as LinkState.Elsewhere).waitS * 1000L, wake) }
                 result is LinkState.Failed && result.stuck -> { misses = 0; pause(wake, 5 * 60_000) }
                 l.slept -> { misses = 2; pause(wake, 45_000) }
                 result is LinkState.Ready -> { misses = 0; pause(wake, 700) } // it dropped: straight back
@@ -274,7 +296,7 @@ class CanaryLinkService : LifecycleService() {
         }
     }
 
-    private fun code(mac: String) = typedCode ?: CanaryLink.codeFromGarage(this, Settings.get(this).current.canaries.firstOrNull { it.mac == mac }?.device)
+    private fun code(mac: String) = typedCode ?: CanaryLink.codeFromGarage(this, mac)
 
     /** Turned away: Glovebox may have the code by now (another phone brought CANary's check-in), or the person types it. */
     private suspend fun untilCode(mac: String, tried: String?, wake: Channel<Unit>) {
@@ -283,6 +305,16 @@ class CanaryLinkService : LifecycleService() {
             if (looks++ % 12 == 0 && looks < 200) SyncWorker.now(applicationContext)
             code(mac).let { if (it != null && it != tried) return }
         } while (!pause(wake, 5_000))
+    }
+
+    /** Waits for the other phone to be done. "Use this phone instead" ends it at once, opening the app asks again. */
+    private suspend fun untilFree(mac: String, asked: Long, waitMs: Long, wake: Channel<Unit>) {
+        val until = System.currentTimeMillis() + waitMs
+        while (true) {
+            val left = until - System.currentTimeMillis()
+            if (left <= 0 || mac in taking) return
+            if (pause(wake, left) && System.currentTimeMillis() - asked > ASK_AGAIN_MS) return
+        }
     }
 
     /** Leaves it to the radio to connect when CANary shows up. Null when a nudge ended the wait: look now instead. */
@@ -308,7 +340,7 @@ class CanaryLinkService : LifecycleService() {
         val all = _states.value
         val mine = Settings.get(this).current.canaryMac
         chosen = mine
-        val best = all[mine]?.takeIf { it is LinkState.Ready } ?: all.values.firstOrNull { it is LinkState.Ready } ?: all[mine] ?: all.values.firstOrNull()
+        val best = all[mine]?.takeIf { it is LinkState.Ready } ?: all.values.firstOrNull { it is LinkState.Ready } ?: all.values.firstOrNull { it is LinkState.Elsewhere } ?: all[mine] ?: all.values.firstOrNull()
         _state.value = best ?: LinkState.Off
     }
 
@@ -334,6 +366,7 @@ class CanaryLinkService : LifecycleService() {
         }
         LinkState.Connecting -> "Looking for CANary"
         LinkState.Pairing -> "Signing in to CANary"
+        is LinkState.Elsewhere -> "${Garage.get(this).current.phoneWithCanary(st.by)} has CANary for this drive"
         is LinkState.Refused -> st.reason
         is LinkState.Failed -> if (st.stuck) st.reason else "Looking for CANary"
         LinkState.Off -> "CANary"
@@ -348,9 +381,14 @@ class CanaryLinkService : LifecycleService() {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             b.addAction(0, "Mark this moment", mark)
         }
+        if (_state.value is LinkState.Elsewhere) {
+            val take = PendingIntent.getForegroundService(this, 4, Intent(this, CanaryLinkService::class.java).setAction(ACTION_TAKE)
+                .putExtra(EXTRA_MAC, _states.value.entries.firstOrNull { it.value is LinkState.Elsewhere }?.key), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            b.addAction(0, "Use this phone instead", take)
+        }
         return b
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle((_state.value as? LinkState.Ready)?.name?.ifBlank { null } ?: "CANary")
+            .setContentTitle((_state.value as? LinkState.Ready)?.let { r -> carName(r.deviceId) ?: r.name.ifBlank { null } } ?: "CANary")
             .setContentText(text())
             .setContentIntent(open)
             .setOngoing(true)
@@ -361,6 +399,9 @@ class CanaryLinkService : LifecycleService() {
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_DEFERRED)
             .build()
     }
+
+    /** The car this phone is in, by the CANary it is connected to. */
+    private fun carName(device: String): String? = Carrier.store(this).get(device)?.takeIf { it.vehicleId > 0 && !it.unsure }?.let { c -> Garage.get(this).current.vehicle(c.vehicleId)?.name ?: c.vehicleName }?.ifBlank { null }
 
     private var lastText = ""
 

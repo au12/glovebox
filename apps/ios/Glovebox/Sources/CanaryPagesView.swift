@@ -7,6 +7,7 @@ import WebKit
 struct CanaryPagesView: View {
     @EnvironmentObject private var link: CanaryLink
     @EnvironmentObject private var settings: AppSettings
+    @EnvironmentObject private var model: AppModel
     @ObservedObject private var phone = PhoneCanary.shared
     @State private var said: String?
     /// The pages have been up for this CANary: they stay through a drop.
@@ -63,6 +64,7 @@ struct CanaryPagesView: View {
         .onChange(of: link.state, initial: true) { _, now in
             if now.isReady { opened = true }
             if case .refused = now { opened = false }
+            if now.elsewhere != nil { opened = false } // another phone has it: its pages are that one's
         }
         .onChange(of: settings.canaryPeripheral) { opened = link.state.isReady }
         .task(id: link.state.isReady) {
@@ -82,6 +84,8 @@ struct CanaryPagesView: View {
         switch link.state {
         case .refused:
             Form { CodeSection() }
+        case let .elsewhere(_, _, by, _):
+            Form { ElsewhereSection(who: model.garage.phoneWithCanary(by)) }.scrollContentBackground(.hidden).background(GB.bg)
         case let .failed(why, _):
             VStack(spacing: 12) {
                 Text(why).multilineTextAlignment(.center).foregroundStyle(GB.text2)

@@ -47,7 +47,11 @@ else
 {
     <div class="cn-bar hideOnPrint">
         <div class="cn-device">
-            @if (device != null)
+            @if (device is { LeftAt: > 0 })
+            {
+                <span><i class="bi bi-box-arrow-right"></i>CANary left this car @Day(Model.Clock.Local(device.LeftAt))@(device.LeftTo.Length > 0 ? $" and is in the {device.LeftTo} now" : ""). What it recorded here stays.</span>
+            }
+            else if (device != null)
             {
                 var seen = Model.Clock.Local(device.SeenAt);
                 bool quiet = (now - seen).TotalDays > 7;
@@ -59,6 +63,14 @@ else
                 @if (device.PendingTrips > 0)
                 {
                     <span><i class="bi bi-cloud-arrow-up"></i>@Drives(device.PendingTrips) still to upload</span>
+                }
+                @if (device.Unsure)
+                {
+                    <span><i class="bi bi-question-circle"></i>It was unplugged since. It reads the VIN when the ignition comes on, and is then in the right car again</span>
+                }
+                else if (Model.Stays is { Home.Stays: [var stay, var before, ..] } && stay.To == 0 && (now - Model.Clock.Local(stay.From)).TotalDays < 14)
+                {
+                    <span><i class="bi bi-arrow-left-right"></i>It came here from the @(Model.Stays.Names.GetValueOrDefault(before.VehicleId) ?? (before.Car.Length > 0 ? before.Car : "car before")) @Day(Model.Clock.Local(stay.From))</span>
                 }
             }
             else

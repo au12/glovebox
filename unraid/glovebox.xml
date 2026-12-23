@@ -22,8 +22,12 @@
   <Screenshot>https://raw.githubusercontent.com/au12/glovebox/main/docs/screenshots/mobile-overview-dark.png</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/au12/glovebox/main/docs/screenshots/mobile-note-light.png</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/au12/glovebox/main/docs/screenshots/report-summary.png</Screenshot>
-  <Date>2026-12-22</Date>
+  <Date>2026-12-23</Date>
   <Changes>
+### 0.14.0 (2026-12-23)
+- Every car has its VIN: View VIN shows the label from its door frame, with a barcode and a copy button; adding a car fills in year, make and model from it
+- CANary drives go by the VIN: move a CANary to another car and its drives go there; a car that isn't in the garage is offered to it, with its drives
+- Two phones in one car: the first has CANary, the other steps in when it leaves; the mileage log says who drove. For CANary 0.10; update the apps too
 ### 0.13.0 (2026-12-22)
 - Any car through an ordinary Bluetooth OBD dongle, with the Glovebox app on Android and iPhone: drives, health checks and the odometer, without a CANary device
 - One Car device page in the apps, and Test an OBD dongle, which makes the file that gets a new dongle supported

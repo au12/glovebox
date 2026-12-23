@@ -45,7 +45,10 @@
                     <span class="gb-pill">@tag</span>
                 }
             </div>
-            <h1 class="gb-ov-name">@vehicle.Make @vehicle.Model</h1>
+            <div class="gb-ov-title">
+                <h1 class="gb-ov-name">@vehicle.Make @vehicle.Model</h1>
+                @await Html.PartialAsync("_VinLabel", vehicle)
+            </div>
             <div class="gb-ov-odo-row">
                 @if (Model.CurrentOdometer > 0)
                 {

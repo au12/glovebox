@@ -54,7 +54,7 @@ object DebugReport {
         DebugMode.hide(app)
         progress("Looking at each step")
         val asked = FactsNow.ask(app)
-        val facts = FactsNow.now(app, asked)
+        val facts = FactsNow.now(app, asked, names = false)
         val checks = Checkup.run(facts)
         Trace.log("app") { "report: " + checks.joinToString("; ") { "${it.title}: ${it.verdict}" } }
 
@@ -100,7 +100,7 @@ object DebugReport {
     suspend fun summaryText(context: Context): String = withContext(Dispatchers.IO) {
         DebugMode.hide(context)
         Trace.flush()
-        val checks = Checkup.run(FactsNow.now(context, FactsNow.ask(context)))
+        val checks = Checkup.run(FactsNow.now(context, FactsNow.ask(context), names = false))
         summary(context, checks, timeline(listOf("phone" to Trace.files("phone")), null), null, emptySet())
     }
 

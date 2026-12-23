@@ -67,8 +67,8 @@ nothing older than two weeks. **Delete** beside "Recorded so far" removes it at 
 
 ## What is never recorded
 
-Passwords, keys and tokens, pairing codes, Wi-Fi names, the server's address, email addresses, people's names, full
-Bluetooth addresses, and the last six characters of a VIN. They are taken out as each line is written, not when
+Passwords, keys and tokens, pairing codes, Wi-Fi names, the server's address, email addresses, people's names (drivers'
+too), full Bluetooth addresses, and the last six characters of a VIN. They are taken out as each line is written, not when
 the report is made. Records' contents (costs, notes, documents) aren't in it either. A report still says a fair amount about
 when a car was driven and how far, so send it to people you'd tell that.
 

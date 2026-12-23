@@ -554,6 +554,10 @@ namespace CarCareTracker.Canary
         public string Device { get; set; } = string.Empty;
         public string Fw { get; set; } = string.Empty;
         public string Vin { get; set; } = string.Empty;
+        /// <summary>The device had been unplugged, and this car said no VIN although the one before did (CANary 0.10).</summary>
+        public bool Unsure { get; set; }
+        /// <summary>The phone that had CANary for the longest part of the drive, by the name it gives itself: whose it is says who was along.</summary>
+        public string Phone { get; set; } = string.Empty;
         public string Profile { get; set; } = string.Empty;
         public string ProfileHash { get; set; } = string.Empty;
         /// <summary>Unix time the engine started. Zero when the device never learned the time.</summary>
@@ -683,10 +687,15 @@ namespace CarCareTracker.Canary
         /// <summary>The phone that brought the check-in ("Pixel 9"); empty when the device sent it itself over Wi-Fi.</summary>
         public string SeenThrough { get; set; } = string.Empty;
         public long FirstSeenAt { get; set; }
-        /// <summary>The VIN of the car this device belongs to (the first one it reported). Check-ins and drives of another car are not recorded against this vehicle.</summary>
+        /// <summary>Until 0.13, the VIN of the car this device belonged to. Now vehicles have a VIN of their own (<see cref="CarCareTracker.Models.Vehicle.Vin"/>); this is where the first ones came from.</summary>
         public string HomeVin { get; set; } = string.Empty;
-        /// <summary>When the device started reporting another VIN; after a week of only that car, it becomes the home car.</summary>
-        public long OtherVinSince { get; set; }
+        /// <summary>The device went to another car (0.14): when, and which. What it said last stays here for the report.</summary>
+        public long LeftAt { get; set; }
+        public string LeftTo { get; set; } = string.Empty;
+        /// <summary>It is in this car now, as far as Glovebox knows.</summary>
+        public bool Here => LeftAt == 0;
+        /// <summary>It was unplugged and hasn't read a VIN since: it may be in another car (CANary 0.10).</summary>
+        public bool Unsure { get; set; }
         public int Checkins { get; set; }
         /// <summary>Odometer value last written to the vehicle's records, in the vehicle's unit.</summary>
         public int LastOdometerRecorded { get; set; }

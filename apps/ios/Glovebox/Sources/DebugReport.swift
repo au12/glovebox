@@ -13,7 +13,7 @@ enum DebugReport {
     static func make(_ progress: @escaping (String) -> Void = { _ in }) async throws -> URL {
         DebugMode.hide()
         progress("Looking at each step")
-        let checks = Checkup.run(FactsNow.now(await FactsNow.ask()))
+        let checks = Checkup.run(FactsNow.now(await FactsNow.ask(), names: false))
         Trace.log("app", "report: " + checks.map { "\($0.title): \($0.verdict.rawValue)" }.joined(separator: "; "))
 
         var parts: [(name: String, text: String)] = []
@@ -59,7 +59,7 @@ enum DebugReport {
     /// The first part on its own, for pasting into a message.
     static func summary() async -> String {
         DebugMode.hide()
-        let checks = Checkup.run(FactsNow.now(await FactsNow.ask()))
+        let checks = Checkup.run(FactsNow.now(await FactsNow.ask(), names: false))
         let head = head(nil)
         return await Task.detached {
             Trace.flush()

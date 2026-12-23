@@ -10,12 +10,17 @@ enum LinkState: Equatable {
     case ready(deviceId: String, name: String, firmware: String, collects: Bool)
     /// The device turned the phone away; `needCode` when a pairing code would help.
     case refused(reason: String, needCode: Bool)
+    /// The device knows this phone, but another one has it for this drive (`by`, its name towards CANary). This one
+    /// keeps off it and asks again after `waitS` seconds.
+    case elsewhere(deviceId: String, name: String, by: String, waitS: Int = 120)
     /// Something only the person can put right (`stuck`), or a try that failed, in plain words.
     case failed(String, stuck: Bool)
 
     var isReady: Bool { if case .ready = self { return true } else { return false } }
     var readyName: String? { if case let .ready(_, name, _, _) = self { return name.isEmpty ? nil : name } else { return nil } }
     var deviceId: String? { if case let .ready(id, _, _, _) = self { return id } else { return nil } }
+    /// The phone that has it, when that isn't this one.
+    var elsewhere: (deviceId: String, by: String)? { if case let .elsewhere(id, _, by, _) = self { return (id, by) } else { return nil } }
     /// Connected to a CANary whose drives the phone collects (0.8 and later).
     var collects: Bool { if case let .ready(_, _, _, c) = self { return c } else { return false } }
 }
@@ -43,13 +48,28 @@ protocol LinkHost: AnyObject {
 }
 
 /// What a CANary said about itself when the phone said hello (0.8 and later).
-struct Hello { let device: String; let name: String; let firmware: String; let boot: Int; let uptimeS: Int; let debug: Bool }
+struct Hello {
+    let device: String; let name: String; let firmware: String; let boot: Int; let uptimeS: Int; let debug: Bool
+    /// It lets one phone have it at a time (0.10) and this one is it; it wants to hear when the phone leaves on purpose.
+    var onePhone = false
+}
+
+/// The phone that has CANary, when this one doesn't: its name towards CANary, whether it is connected right now, and when to ask again.
+struct Seat: Equatable {
+    let by: String; let here: Bool; let waitS: Int
+    static func of(_ v: Any?) -> Seat? {
+        guard let o = v as? [String: Any], o["yours"] != nil, !Json.bool(o["yours"]) else { return nil }
+        return Seat(by: Json.str(o["phone"]), here: Json.bool(o["here"]), waitS: min(600, max(5, o["wait_s"] == nil ? 120 : Json.int(o["wait_s"]))))
+    }
+}
 
 enum SignIn {
     /// `hello` is nil for a CANary from before 0.8: the old way of working.
     case ok(deviceId: String, name: String, hello: Hello?)
     /// The device said no; its code is what helps. The reason is in the device's words.
     case refused(String)
+    /// The device knows this phone, but another one has it for this drive. The thing to do is hang up.
+    case taken(deviceId: String, name: String, seat: Seat)
     case noAnswer
 }
 
@@ -125,8 +145,9 @@ final class LinkSession: @unchecked Sendable {
 
     /// Signs in with this phone's `key`; a device that doesn't know it yet gets the `code`, if there is one, and
     /// then is asked whether it takes a first phone without one. Then says hello, which is how the two find out
-    /// what the other can do. `me` is what the device shows for this phone.
-    func signIn(key: String, code: String?, me: [String: Any]) async -> SignIn {
+    /// what the other can do. `me` is what the device shows for this phone. `take`: its owner wants CANary on this phone
+    /// although another one has it.
+    func signIn(key: String, code: String?, me: [String: Any], take: Bool = false) async -> SignIn {
         guard var reply = await pair("key", LinkCodec.signIn(key), Self.first) else { return .noAnswer }
         if !reply.ok, let code {
             guard let r = await pair("code", LinkCodec.pairWithCode(code, key: key), Self.quiet) else { return .noAnswer }
@@ -137,9 +158,16 @@ final class LinkSession: @unchecked Sendable {
             if first.ok || code == nil { reply = first }
         }
         if !reply.ok { return .refused(reply.reason) }
-        let r = await api("POST", "/api/link/hello", body: (try? JSONSerialization.data(withJSONObject: me)) ?? Data("{}".utf8))
+        var hi = me
+        if take { hi["take"] = true }
+        let r = await api("POST", "/api/link/hello", body: (try? JSONSerialization.data(withJSONObject: hi)) ?? Data("{}".utf8))
         if r.status == 200, let o = (try? JSONSerialization.jsonObject(with: r.body)) as? [String: Any], Json.int(o["v"]) >= 2 {
-            let h = Hello(device: Json.str(o["device"]), name: Json.str(o["name"]), firmware: Json.str(o["fw"]), boot: Json.int(o["boot"]), uptimeS: Json.int(o["uptime_s"]), debug: Json.bool(o["debug"]))
+            if let seat = Seat.of(o["seat"]) {
+                Trace.log("link", "signed in to \(reply.deviceId), but \(seat.by) has it (\(seat.here ? "here" : "gone a moment ago")); again in \(seat.waitS) s")
+                return .taken(deviceId: reply.deviceId, name: reply.name, seat: seat)
+            }
+            let h = Hello(device: Json.str(o["device"]), name: Json.str(o["name"]), firmware: Json.str(o["fw"]), boot: Json.int(o["boot"]), uptimeS: Json.int(o["uptime_s"]), debug: Json.bool(o["debug"]),
+                          onePhone: o["seat"] != nil)
             locked { _hello = h }
         } else if r.status == 503 || r.status == 504 {
             return .noAnswer
@@ -148,6 +176,9 @@ final class LinkSession: @unchecked Sendable {
         Trace.log("link", "signed in to \(reply.deviceId) " + (h.map { "CANary \($0.firmware), protocol 2, up \($0.uptimeS) s, start \($0.boot)" } ?? "(before 0.8: uploads go through the phone)"))
         return .ok(deviceId: reply.deviceId, name: reply.name, hello: h)
     }
+
+    /// Says goodbye, so that the next phone need not wait whether this one comes back. Only when the phone leaves on purpose.
+    func leave() async { if hello?.onePhone == true { _ = await api("POST", "/api/link/leave", quiet: 1.5) } }
 
     private func pair(_ how: String, _ payload: Data, _ quiet: Double) async -> LinkCodec.PairReply? {
         let wait = Waiter<LinkCodec.PairReply>()

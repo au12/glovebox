@@ -19,6 +19,7 @@ import com.au12.glovebox.canary.Facts
 import com.au12.glovebox.canary.LinkState
 import com.au12.glovebox.canary.PhoneCanary
 import com.au12.glovebox.data.Garage
+import com.au12.glovebox.data.GarageData
 import com.au12.glovebox.data.DongleState
 import com.au12.glovebox.data.LiveStatus
 import com.au12.glovebox.data.Settings
@@ -58,7 +59,9 @@ object FactsNow {
     suspend fun ask(context: Context): Asked = withContext(Dispatchers.IO) {
         val s = Settings.get(context).current
         val device = s.canaries.firstOrNull { it.mac == s.canaryMac }?.device.orEmpty()
-        val car = Carrier.store(context).get(device)?.vehicleId?.takeIf { it > 0 } ?: s.vehicleId
+        // for a CANary in a car that isn't in the garage there is no car to ask about, only the server itself
+        val c = Carrier.store(context).get(device)
+        val car = if (c != null && c.how.isNotEmpty()) c.vehicleId else c?.vehicleId?.takeIf { it > 0 } ?: s.vehicleId
         val (waiting, error) = PhoneCanary.waiting()
         var a = Asked(System.currentTimeMillis(), dongleWaiting = waiting, dongleError = error)
         if (s.signedIn) {
@@ -110,9 +113,10 @@ object FactsNow {
         )
     }
 
-    /** Everything there is to know without asking anyone, with the last answers put in. */
-    fun now(context: Context, asked: Asked = Asked()): Facts {
+    /** Everything there is to know without asking anyone, with the last answers put in. [names]: people's too; never for a report. */
+    fun now(context: Context, asked: Asked = Asked(), names: Boolean = true): Facts {
         val s = Settings.get(context).current
+        val garage = Garage.get(context).current
         val nowS = System.currentTimeMillis() / 1000
         val paired = s.canaries.firstOrNull { it.mac == s.canaryMac }
         val c = paired?.device?.takeIf { it.isNotBlank() }?.let { Carrier.store(context).get(it) }
@@ -131,7 +135,9 @@ object FactsNow {
             onPhone = c?.here ?: 0, phoneFreeMb = context.filesDir.usableSpace / (1024 * 1024), delivery = Carrier.delivery.value,
             lastDeliveredAgoS = c?.let { maxOf(it.checkinDeliveredAt, it.drives.maxOfOrNull { d -> d.deliveredAt } ?: 0) }?.takeIf { it > 0 }?.let { nowS - it / 1000 },
             online = online(context), signedIn = s.signedIn, serverMs = asked.serverMs, serverError = asked.serverError, serverVersion = asked.serverVersion, canaryOn = asked.canaryOn,
-            canEnable = asked.canEnable, carName = c?.takeIf { it.vehicleId > 0 }?.let { car -> Garage.get(context).current.vehicle(car.vehicleId)?.name ?: car.vehicleName.ifBlank { "car ${car.vehicleId}" } }
+            byVin = garage.canaryByVin, carHow = c?.how.orEmpty(), newCar = c?.takeIf { it.newCar != 0 }?.newCarName, unsure = c?.unsure == true, heard = c == null || c.checkinAt == 0L || c.checkinDelivered,
+            elsewhere = (link as? LinkState.Elsewhere)?.let { if (names) garage.phoneWithCanary(it.by) else GarageData().phoneWithCanary(it.by) }.orEmpty(),
+            canEnable = asked.canEnable, carName = c?.takeIf { it.vehicleId > 0 }?.let { car -> garage.vehicle(car.vehicleId)?.name ?: car.vehicleName.ifBlank { "car ${car.vehicleId}" } }
                 ?: if (ready != null && !ready.collects || paired == null && s.dongleMac != null) s.vehicleName else "",
             dongle = if (s.dongleMac == null || paired != null) null else dongle(context, s, asked),
             inGlovebox = asked.inGlovebox, heardAgoS = asked.heardAt.takeIf { it > 0 }?.let { nowS - it }, battery = battery(context),

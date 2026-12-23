@@ -1,7 +1,9 @@
 import SwiftUI
+import UserNotifications
 
-final class AppDelegate: NSObject, UIApplicationDelegate {
+final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
         AppModel.registerBackground()
         Carrier.registerBackground()
         // Also when iOS relaunches the app for the CANary link (Bluetooth state restoration), which has to be ready
@@ -13,6 +15,17 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             if AppSettings.shared.dongle != nil { PhoneCanary.shared.refresh() }
         }
         return true
+    }
+
+    /// What CANary says while someone has the app open is shown too.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent n: UNNotification, withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
+        done([.banner, .list, .sound])
+    }
+
+    /// "CANary is in a car that isn't in your garage": the garage has the card for it on top.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive r: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
+        if r.notification.request.identifier == CarAlerts.id { DispatchQueue.main.async { MainActor.assumeIsolated { Tabs.shared.tab = .garage } } }
+        done()
     }
 }
 
@@ -53,7 +66,7 @@ struct GloveboxApp: App {
             if p == .active {
                 settings.readAgain()
                 DebugMode.endIfOver()
-                link.connectAll()
+                link.lookAgain()
                 carrier.retry()
                 if settings.dongle != nil { PhoneCanary.shared.refresh() }
                 Task { await model.sync() }

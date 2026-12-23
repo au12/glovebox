@@ -14,6 +14,12 @@ namespace CarCareTracker.Models
         public long KeysSince { get; set; }
         public List<AdminDevice> Devices { get; set; } = new();
         public List<AdminVehicle> Vehicles { get; set; } = new();
+        /// <summary>Cars CANary found that aren't in the garage yet.</summary>
+        public List<AdminNewCar> NewCars { get; set; } = new();
+        /// <summary>Cars someone said aren't theirs: the VIN (or the device, for a car without one).</summary>
+        public List<AdminNotMine> NotMine { get; set; } = new();
+        /// <summary>The phones that had CANary for a drive, and the driver's name for each.</summary>
+        public List<AdminCarrier> Carriers { get; set; } = new();
         public bool CanaryEnabled { get; set; }
         /// <summary>The address in Glovebox's own settings (LUBELOGGER_DOMAIN in serverConfig.json); empty if not set there.</summary>
         public string ServerAddressSetting { get; set; } = string.Empty;
@@ -84,10 +90,43 @@ namespace CarCareTracker.Models
         public bool CanRevoke { get; set; }
     }
 
+    public class AdminNewCar
+    {
+        public string Name { get; set; } = string.Empty;
+        public string Vin { get; set; } = string.Empty;
+        public string DeviceName { get; set; } = string.Empty;
+        public int Drives { get; set; }
+        public long SeenAt { get; set; }
+    }
+
+    public class AdminNotMine
+    {
+        public string Key { get; set; } = string.Empty;
+        public string Car { get; set; } = string.Empty;
+        public string By { get; set; } = string.Empty;
+        public long At { get; set; }
+    }
+
+    public class AdminCarrier
+    {
+        /// <summary>Its name towards CANary, different for every phone.</summary>
+        public string Phone { get; set; } = string.Empty;
+        /// <summary>What Glovebox lists it as.</summary>
+        public string Shown { get; set; } = string.Empty;
+        public string User { get; set; } = string.Empty;
+        /// <summary>The name drives with it get.</summary>
+        public string Driver { get; set; } = string.Empty;
+        public long SeenAt { get; set; }
+    }
+
     public class AdminDevice
     {
+        /// <summary>The cars it has been in; null for an OBD dongle.</summary>
+        public CanaryStaysViewModel? Stays { get; set; }
         public int VehicleId { get; set; }
         public string VehicleName { get; set; } = string.Empty;
+        /// <summary>It was unplugged and hasn't read a VIN since.</summary>
+        public bool Unsure { get; set; }
         public string DeviceName { get; set; } = string.Empty;
         /// <summary>An OBD dongle read by a phone app, rather than a CANary device.</summary>
         public bool OnPhone { get; set; }

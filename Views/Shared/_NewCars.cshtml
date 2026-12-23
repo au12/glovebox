@@ -1,0 +1,83 @@
+@using CarCareTracker.Canary
+@using CarCareTracker.External.Interfaces
+@using CarCareTracker.Helper
+@using CarCareTracker.Logic
+@using System.Text.Json
+@inject IConfigHelper config
+@inject ITranslationHelper translator
+@inject CanaryStore store
+@inject CanaryRouter router
+@inject IUserLogic userLogic
+@inject IVehicleDataAccess vehicleData
+@{
+    /* Glovebox: a car CANary is in that isn't in the garage yet. Shown to whoever's phone or key found it, and the owner. */
+    var userLanguage = config.GetUserConfig(User).UserLanguage;
+    string T(string s) => translator.Translate(userLanguage, s);
+    var caller = CanaryCaller.From(User);
+    var cars = store.Enabled ? router.NewCars(caller) : new List<CanaryNewCar>();
+}
+@if (cars.Count > 0)
+{
+    var mine = vehicleData.GetVehicles().Where(v => string.IsNullOrWhiteSpace(v.SoldDate) && (caller.Root || userLogic.UserCanEditVehicle(caller.UserId, v.Id, HouseholdPermission.Edit))).ToList();
+    foreach (var car in cars)
+    {
+        int id = -car.Id, drives = store.TripsSnapshot(car.Id).Count;
+        var near = car.Near > 0 ? mine.FirstOrDefault(v => v.Id == car.Near) : null;
+        var guess = car.Name.Length > 0 ? car.Name : car.Vin.Length > 0 ? T("A car whose maker isn't known") : T("A car that gives no VIN");
+        var prefill = JsonSerializer.Serialize(new { id, vin = car.Vin, year = car.Year, make = car.Make, model = car.Model, fuel = car.Fuel });
+        /* those it can be first: without a VIN, then the rest */
+        var others = mine.Where(v => v.Id != near?.Id).OrderBy(v => Vin.Of(v).Length == 0 ? 0 : 1).ThenByDescending(v => car.Year > 0 && Math.Abs(v.Year - car.Year) <= 1).ThenBy(v => v.Year).ToList();
+        <section class="gb-newcar" id="gbNewCar_@id" aria-label="@T("A new car")">
+            <span class="gb-newcar-icon" aria-hidden="true"><i class="bi bi-car-front-fill"></i></span>
+            <div class="gb-newcar-main">
+                <h2>@T("CANary is in a car that isn't in your garage")</h2>
+                <p class="gb-newcar-car"><strong>@guess</strong>@if (car.Details.Length > 0) {<span>@car.Details</span>}</p>
+                @if (car.Vin.Length > 0)
+                {
+                    <p class="gb-newcar-vin">@car.Vin</p>
+                }
+                <p>
+                    @if (near != null)
+                    {
+                        @T("Its VIN is nearly that of your") <strong>@CanaryRouter.NameOf(near)</strong>@T(", so it is probably that one, mistyped.")
+                    }
+                    else if (drives > 0)
+                    {
+                        @(drives == 1 ? T("1 drive is kept for it.") : $"{drives} {T("drives are kept for it.")}")
+                    }
+                    else
+                    {
+                        @T("Its drives are kept until you say what it is.")
+                    }
+                </p>
+                <div class="gb-newcar-actions">
+                    @if (near != null)
+                    {
+                        <button type="button" class="btn btn-primary" onclick="gbNewCarClaim(@id, @near.Id)">@T("Yes, correct the VIN")</button>
+                        <button type="button" class="btn btn-secondary" data-car="@prefill" onclick="gbNewCarAdd(this)">@T("No, add it")</button>
+                    }
+                    else
+                    {
+                        <button type="button" class="btn btn-primary" data-car="@prefill" onclick="gbNewCarAdd(this)"><i class="bi bi-plus-lg"></i>@T("Add it to the garage")</button>
+                    }
+                    @if (others.Count > 0)
+                    {
+                        <select class="form-select gb-newcar-pick" aria-label="@T("It's one of my cars")" onchange="gbNewCarPick(@id, this)">
+                            <option value="">@T("It's one of my cars")</option>
+                            @foreach (var v in others)
+                            {
+                                <option value="@v.Id">@CanaryRouter.NameOf(v)</option>
+                            }
+                        </select>
+                    }
+                    <button type="button" class="btn btn-ghost" onclick="gbNewCarAsk(@id, true)">@T("Not my car")</button>
+                </div>
+                <div class="gb-newcar-ask" hidden>
+                    <p>@(drives > 0 ? T("Its drives are deleted, and nothing more is kept while CANary is in this car.") : T("Nothing is kept while CANary is in this car."))</p>
+                    <button type="button" class="btn btn-danger" onclick="gbNewCarDismiss(@id)">@T("Not my car")</button>
+                    <button type="button" class="btn btn-secondary" onclick="gbNewCarAsk(@id, false)">@T("Keep it")</button>
+                </div>
+            </div>
+        </section>
+    }
+}

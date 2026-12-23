@@ -19,6 +19,14 @@ enum LinkCodec {
         return (name.isEmpty ? "Phone" : name) + " " + CourierStore.fnv(Data(key.utf8)).suffix(3)
     }
 
+    /// A phone's name towards CANary, for people: without the three characters that only tell two alike apart.
+    static func shownPhone(_ name: String) -> String {
+        let end = name.utf8.suffix(4)
+        let marked = end.count == 4 && end.first == UInt8(ascii: " ") && end.dropFirst().allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) }
+        let shown = (marked ? String(name.dropLast(4)) : name).trimmingCharacters(in: .whitespaces)
+        return shown.isEmpty ? "another phone" : shown
+    }
+
     /// Splits one message into pieces of at most `pieceSize` bytes, flags byte included.
     static func pieces(kind: Character, payload: Data, pieceSize: Int) -> [Data] {
         let body = min(max(pieceSize, 9), 510) - 1

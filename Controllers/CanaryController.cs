@@ -33,12 +33,14 @@ namespace CarCareTracker.Controllers
         private readonly ICollisionRecordDataAccess _repairs;
         private readonly CanaryRecalls _recalls;
         private readonly CanaryKeys _keys;
+        private readonly CanaryRouter _router;
 
         public CanaryController(CanaryStore store, CanaryReportBuilder reports, CanaryCodeBook codeBook, CanaryGuide guide, ICanaryLogic logic,
             IVehicleDataAccess vehicles, IUserLogic userLogic, IConfigHelper config, ILogger<CanaryController> logger,
-            IServiceRecordDataAccess service, ICollisionRecordDataAccess repairs, CanaryRecalls recalls, CanaryKeys keys)
+            IServiceRecordDataAccess service, ICollisionRecordDataAccess repairs, CanaryRecalls recalls, CanaryKeys keys, CanaryRouter router)
         {
             _keys = keys;
+            _router = router;
             _recalls = recalls;
             _service = service;
             _repairs = repairs;
@@ -69,11 +71,41 @@ namespace CarCareTracker.Controllers
 
         private static string CanaryJsonText(JsonElement e, string name) => e.TryGetProperty(name, out var v) ? CanaryJson.Str(v) ?? "?" : "?";
 
-        private bool VehicleExists(int vehicleId)
+        private string PlainKey()
         {
-            var vehicle = _vehicles.GetVehicleById(vehicleId);
-            return vehicle != null && vehicle.Id != default;
+            string key = Request.Headers["x-api-key"].ToString();
+            return string.IsNullOrWhiteSpace(key) ? Request.Query["apiKey"].ToString() : key;
         }
+
+        /// <summary>
+        /// What a phone app or a device is told about where its check-in or drive went. <c>vehicle_id</c> is a vehicle of the
+        /// garage; a car that isn't in it yet has <c>new_car</c> instead.
+        /// </summary>
+        private static void Tell(Dictionary<string, object> reply, CanaryRoute route)
+        {
+            reply["how"] = route.How;
+            if (route.VehicleId > 0)
+            {
+                reply["vehicle_id"] = route.VehicleId;
+                reply["vehicle"] = route.Car;
+            }
+            else if (route.NewCar is { } car)
+            {
+                reply["new_car"] = new Dictionary<string, object> { ["id"] = -car.Id, ["vin"] = car.Vin, ["name"] = car.Name };
+            }
+            if (route.Left is { } left)
+            {
+                reply["moved_from"] = new Dictionary<string, object> { ["vehicle_id"] = Math.Max(0, left.VehicleId), ["vehicle"] = left.Car };
+            }
+        }
+
+        private ContentResult NotYours(CanaryRoute route) => Reply(new Dictionary<string, object>
+        {
+            ["ok"] = false,
+            ["code"] = "not_yours",
+            ["vehicle"] = route.Car,
+            ["error"] = "This car is in Glovebox, but this sign-in may not add to it. Ask whoever keeps it to share it with you."
+        }, 403);
 
         /* ───────────── the server-wide switch ───────────── */
 
@@ -120,7 +152,7 @@ namespace CarCareTracker.Controllers
         [Route("/api/canary/hello")]
         public IActionResult Hello()
         {
-            return Reply(new Dictionary<string, object> { ["canary_api"] = 1, ["server"] = "Glovebox", ["version"] = StaticHelper.GloveboxVersion });
+            return Reply(new Dictionary<string, object> { ["canary_api"] = 1, ["server"] = "Glovebox", ["version"] = StaticHelper.GloveboxVersion, ["routes_by_vin"] = 1 });
         }
 
         /// <summary>
@@ -128,17 +160,16 @@ namespace CarCareTracker.Controllers
         /// went. The odometer is recorded here; the reply says whether the vehicle profile is needed.
         /// A phone that took the check-in over Bluetooth delivers it with its own token and
         /// <c>via=phone&amp;at=&lt;unix seconds&gt;</c>, the moment it took it; that says nothing about the device's own key.
+        ///
+        /// Which car it is for is decided by the VIN in it (<see cref="CanaryRouter"/>), so a CANary that was moved to another
+        /// car needs no new setup. <paramref name="vehicleId"/> is only what the sender believes, 0 when it doesn't know; the
+        /// reply says where it went.
         /// </summary>
         [TypeFilter(typeof(APIKeyFilter), Arguments = new object[] { HouseholdPermission.Edit })]
-        [TypeFilter(typeof(CollaboratorFilter), Arguments = new object[] { false, true, HouseholdPermission.Edit })]
         [HttpPost]
         [Route("/api/canary/checkin")]
-        public async Task<IActionResult> Checkin(int vehicleId, string? via = null, long at = 0, string? phone = null)
+        public async Task<IActionResult> Checkin(int vehicleId = 0, string? via = null, long at = 0, string? phone = null)
         {
-            if (!VehicleExists(vehicleId))
-            {
-                return Refuse("no such vehicle", 404);
-            }
             JsonDocument doc;
             try
             {
@@ -154,19 +185,52 @@ namespace CarCareTracker.Controllers
                 {
                     return Refuse("check-in is not valid JSON");
                 }
-                string key = Request.Headers["x-api-key"].ToString();
+                string key = PlainKey();
                 bool carried = via == "phone";
                 string through = carried ? _keys.PhoneName(key) ?? AppTokens.Clean(phone, "a phone", 40) : string.Empty;
-                var result = _logic.Checkin(vehicleId, doc.RootElement, User, GetUserID(), through, carried ? at : 0);
-                Middleware.RequestTrace.Note(HttpContext, $"device={CanaryJsonText(doc.RootElement, "device")} fw={CanaryJsonText(doc.RootElement, "fw")} through={(carried ? through : "itself")}"
+                var caller = CanaryCaller.From(User);
+                var root = doc.RootElement;
+                string Of(string name) => root.TryGetProperty(name, out var v) ? CanaryJson.Str(v) ?? string.Empty : string.Empty;
+                bool unsure = root.TryGetProperty("unsure", out var u) && u.ValueKind == JsonValueKind.True;
+                double? odometer = root.TryGetProperty("odometer_km", out var km) && km.ValueKind == JsonValueKind.Number && km.TryGetDouble(out double value) && value > 0 && double.IsFinite(value) ? value : null;
+                string device = Of("device");
+                if (carried)
+                {
+                    PhoneSeen(phone, through);
+                }
+                else if (CanaryDevice.IsPhone(device))
+                {
+                    /* CANary in a phone app, reading the car through a dongle: this phone is what its drives come with */
+                    PhoneSeen(Of("phone"), _keys.PhoneName(key) ?? string.Empty);
+                }
+                var route = _router.Find(caller, device, Of("vin"), unsure, Math.Max(0, vehicleId), odometer, drive: false);
+                if (route.How == CanaryRoute.Denied)
+                {
+                    Middleware.RequestTrace.Note(HttpContext, $"device={device} refused: someone else's vehicle");
+                    return NotYours(route);
+                }
+                long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds(), taken = carried && at > now - 31 * 86400 && at < now ? at : now;
+                _router.CheckedIn(route, device, Of("vin"), unsure, Of("name"), Of("fw"), caller, taken);
+                if (route.VehicleId == 0)
+                {
+                    /* nothing to file it under: a car someone said isn't theirs, or one that hasn't said its VIN yet */
+                    Middleware.RequestTrace.Note(HttpContext, $"device={device} car={route.How}");
+                    var idle = new Dictionary<string, object> { ["ok"] = true, ["have_profile"] = true, ["time"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(), ["packed_uploads"] = 1 };
+                    if (route.How == CanaryRoute.NotMine) idle["ignored"] = true;
+                    Tell(idle, route);
+                    return Reply(idle);
+                }
+                vehicleId = route.VehicleId;
+                var result = _logic.Checkin(vehicleId, root, User, GetUserID(), through, carried ? at : 0);
+                Middleware.RequestTrace.Note(HttpContext, $"device={device} fw={Of("fw")} car={vehicleId} by={route.How}{(unsure ? " unplugged" : "")}{(route.Left != null ? $" moved from {route.Left.VehicleId}" : "")} through={(carried ? through : "itself")}"
                     + $" age={(carried && at > 0 ? DateTimeOffset.UtcNow.ToUnixTimeSeconds() - at : 0)}s profile={(result.HaveProfile ? "here" : "wanted")} odometer={(result.OdometerRecorded ? "recorded" : "kept")}{(result.Older ? " older than what is known" : "")}");
                 /* an engine on a phone uses the phone's own token, which is no device key to keep track of, or to delete with the device */
-                if (!carried && !CanaryDevice.IsPhone(CanaryJsonText(doc.RootElement, "device")))
+                if (!carried && !CanaryDevice.IsPhone(device))
                 {
                     try
                     {
                         /* which key the device used: its older keys go once it has moved on to a new one */
-                        _keys.Used(vehicleId, string.IsNullOrWhiteSpace(key) ? Request.Query["apiKey"].ToString() : key);
+                        _keys.Used(vehicleId, key);
                     }
                     catch (Exception ex) when (!Middleware.DataStoreGuard.IsDataStoreFailure(ex))
                     {
@@ -182,6 +246,7 @@ namespace CarCareTracker.Controllers
                     /* drives may come packed (CANary 0.6): about a sixth of the bytes, see CanaryStore.Unpack */
                     ["packed_uploads"] = 1
                 };
+                Tell(reply, route);
                 /* A server with a real time zone (TZ set) tells the device today's offset, so the device
                    follows daylight saving time. A server on plain UTC says nothing and the device keeps its own. */
                 var zone = TimeZoneInfo.Local;
@@ -214,52 +279,139 @@ namespace CarCareTracker.Controllers
                 return Refuse(error);
             }
             /* drives that arrived before their profile can be analysed now */
-            foreach (int vehicleId in _store.Vehicles())
+            foreach (int vehicleId in _store.Vehicles().Concat(_store.NewCars()).ToList())
             {
                 _store.Reanalyze(vehicleId);
             }
             return Reply(new Dictionary<string, object> { ["ok"] = true });
         }
 
+        /// <summary>Remembers whose phone this is, by the name it gives itself towards CANary: a drive says which phone was along.</summary>
+        private void PhoneSeen(string? phone, string shown)
+        {
+            if (!string.IsNullOrWhiteSpace(phone))
+            {
+                _store.Cars.PhoneSeen(AppTokens.Clean(phone, string.Empty, 40), GetUserID(), User.Identity?.Name ?? string.Empty, shown);
+            }
+        }
+
+        /// <summary>
+        /// Who is sending a drive. Two of them must never send the same one at a time: two phones that both copied it, or a
+        /// phone and the device over its own Wi-Fi.
+        /// </summary>
+        private string Sender(string? phone, string? device)
+        {
+            if (!string.IsNullOrWhiteSpace(phone)) return AppTokens.Clean(phone, "a phone", 40);
+            string key = PlainKey();
+            return _keys.PhoneName(key) ?? (string.IsNullOrWhiteSpace(device) ? "another device" : "CANary itself");
+        }
+
+        private ContentResult Busy((string By, int RetryS) busy, long received) => Reply(new Dictionary<string, object>
+        {
+            ["ok"] = false,
+            ["code"] = "busy",
+            ["by"] = busy.By,
+            ["retry_s"] = busy.RetryS,
+            ["received"] = received,
+            ["error"] = $"{busy.By} is sending this drive right now."
+        }, 409);
+
+        /// <summary>
+        /// The car a drive belongs to: by the VIN it was recorded with (<c>vin=</c>, from 0.14), else the vehicle the sender
+        /// names, as before. "?" says the device had been unplugged and this car gives no VIN; "-" that the car never gave one.
+        /// </summary>
+        private CanaryRoute RouteOf(int vehicleId, string? device, string? vin)
+        {
+            var caller = CanaryCaller.From(User);
+            if (vin != null)
+            {
+                return _router.Find(caller, device ?? string.Empty, vin, vin == "?", Math.Max(0, vehicleId), null, drive: true);
+            }
+            var vehicle = vehicleId > 0 ? _vehicles.GetVehicleById(vehicleId) : null;
+            if (vehicle == null || vehicle.Id == default)
+            {
+                return new CanaryRoute();
+            }
+            return new CanaryRoute { VehicleId = CanEdit(vehicleId) ? vehicleId : 0, How = CanEdit(vehicleId) ? CanaryRoute.Stayed : CanaryRoute.Denied, Car = CanaryRouter.NameOf(vehicle) };
+        }
+
+        /// <summary>The answer for a drive that has no car to go to; null when it has one.</summary>
+        private IActionResult? NoCar(CanaryRoute route, string id)
+        {
+            if (route.How == CanaryRoute.Denied)
+            {
+                Middleware.RequestTrace.Note(HttpContext, "refused: someone else's vehicle");
+                return NotYours(route);
+            }
+            if (route.How == CanaryRoute.NotMine)
+            {
+                /* said not to be theirs: the sender may let go of it */
+                Middleware.RequestTrace.Note(HttpContext, $"drive {id} is of a car that isn't theirs: not kept");
+                return Reply(new Dictionary<string, object> { ["ok"] = true, ["received"] = 0, ["complete"] = true, ["kept"] = false, ["ignored"] = true, ["how"] = route.How });
+            }
+            return route.VehicleId == 0 ? Refuse("no such vehicle", 404) : null;
+        }
+
         /// <summary>How much of a drive's raw log the server already has, so an interrupted upload resumes.</summary>
         [TypeFilter(typeof(APIKeyFilter), Arguments = new object[] { HouseholdPermission.Edit })]
-        [TypeFilter(typeof(CollaboratorFilter), Arguments = new object[] { false, true, HouseholdPermission.Edit })]
         [HttpGet]
         [Route("/api/canary/trips/{id}/status")]
-        public IActionResult TripStatus(int vehicleId, string id, string? enc = null)
+        public IActionResult TripStatus(string id, int vehicleId = 0, string? enc = null, string? device = null, string? vin = null, string? phone = null)
         {
             if (!CanaryStore.ValidTripId(id))
             {
                 return Refuse("bad trip id");
             }
-            if (!VehicleExists(vehicleId))
+            var route = RouteOf(vehicleId, device, vin);
+            if (NoCar(route, id) is { } none)
             {
-                return Refuse("no such vehicle", 404);
+                return none;
             }
-            var (received, complete) = _store.UploadStatus(vehicleId, id, enc == "cnz");
-            Middleware.RequestTrace.Note(HttpContext, $"received={received} complete={complete}");
-            return Reply(new Dictionary<string, object> { ["ok"] = true, ["received"] = received, ["complete"] = complete });
+            /* here already, whichever car it was put on */
+            if (_store.CarOfTrip(id, route.VehicleId, vehicleId) is not 0 and int there)
+            {
+                Middleware.RequestTrace.Note(HttpContext, $"complete=True car={there}");
+                var done = new Dictionary<string, object> { ["ok"] = true, ["received"] = _store.UploadStatus(there, id).Received, ["complete"] = true };
+                Tell(done, there == route.VehicleId ? route : new CanaryRoute { VehicleId = Math.Max(0, there), How = route.How, NewCar = _store.Cars.NewCar(there), Car = there > 0 ? CanaryRouter.NameOf(_vehicles.GetVehicleById(there)) : string.Empty });
+                return Reply(done);
+            }
+            var (received, complete) = _store.UploadStatus(route.VehicleId, id, enc == "cnz");
+            if (_store.UploadBusy(id, Sender(phone, device), sending: false) is { } busy)
+            {
+                Middleware.RequestTrace.Note(HttpContext, $"received={received} busy: {busy.By} is sending it");
+                return Busy(busy, received);
+            }
+            Middleware.RequestTrace.Note(HttpContext, $"received={received} complete={complete} car={route.VehicleId} by={route.How}");
+            var reply = new Dictionary<string, object> { ["ok"] = true, ["received"] = received, ["complete"] = complete };
+            Tell(reply, route);
+            return Reply(reply);
         }
 
         /// <summary>Receives one piece of a drive's raw log. The last piece starts the analysis.</summary>
         [TypeFilter(typeof(APIKeyFilter), Arguments = new object[] { HouseholdPermission.Edit })]
-        [TypeFilter(typeof(CollaboratorFilter), Arguments = new object[] { false, true, HouseholdPermission.Edit })]
         [HttpPost]
         [Route("/api/canary/trips/{id}/chunk")]
-        public async Task<IActionResult> TripChunk(int vehicleId, string id, long offset, long total, string? crc, long start = 0,
-            string? enc = null, long rawsize = 0, string? rawcrc = null)
+        public async Task<IActionResult> TripChunk(string id, long offset, long total, string? crc, int vehicleId = 0, long start = 0,
+            string? enc = null, long rawsize = 0, string? rawcrc = null, string? device = null, string? vin = null, string? phone = null)
         {
             if (!CanaryStore.ValidTripId(id))
             {
                 return Refuse("bad trip id");
             }
-            if (!VehicleExists(vehicleId))
-            {
-                return Refuse("no such vehicle", 404);
-            }
             if (Request.ContentLength > CanaryStore.MaxChunkBytes)
             {
                 return Refuse("chunk too large", 413);
+            }
+            var route = RouteOf(vehicleId, device, vin);
+            if (NoCar(route, id) is { } none)
+            {
+                return none;
+            }
+            string sender = Sender(phone, device);
+            if (_store.UploadBusy(id, sender, sending: true) is { } busy)
+            {
+                Middleware.RequestTrace.Note(HttpContext, $"busy: {busy.By} is sending it");
+                return Busy(busy, _store.UploadStatus(route.VehicleId, id, enc == "cnz").Received);
             }
             using var buffer = new MemoryStream();
             await Request.Body.CopyToAsync(buffer);
@@ -273,18 +425,25 @@ namespace CarCareTracker.Controllers
             {
                 bool packed = enc == "cnz";
                 uint.TryParse(rawcrc, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out uint rawChecksum);
-                if (enc != null && !packed)
+                if (!string.IsNullOrEmpty(enc) && !packed)
                 {
                     return Refuse("unknown encoding", 400);
                 }
-                result = _store.AppendChunk(vehicleId, id, offset, total, checksum, buffer.ToArray(), start, packed, rawsize, rawChecksum);
+                if (_store.CarOfTrip(id, route.VehicleId, vehicleId) is not 0 and int there && there != route.VehicleId)
+                {
+                    result = new CanaryStore.ChunkResult { Received = total, Complete = true }; /* it was put on another car since */
+                }
+                else
+                {
+                    result = _store.AppendChunk(route.VehicleId, id, offset, total, checksum, buffer.ToArray(), start, packed, rawsize, rawChecksum);
+                }
             }
             catch (IOException ex)
             {
                 _logger.LogError($"CANary: could not store a chunk of {id}: {ex.Message}");
                 return Refuse("the server could not store the data", 500);
             }
-            Middleware.RequestTrace.Note(HttpContext, $"got={buffer.Length} received={result.Received} complete={result.Complete}{(result.Error != null ? $" error=\"{result.Error}\"" : "")}"
+            Middleware.RequestTrace.Note(HttpContext, $"got={buffer.Length} received={result.Received} complete={result.Complete} car={route.VehicleId}{(result.Error != null ? $" error=\"{result.Error}\"" : "")}"
                 + (result.Trip is { } done ? $" drive km={done.DistanceKm:0.0} checks={done.Checks.Count} worst={done.Worst}" : ""));
             if (result.Error != null)
             {
@@ -294,25 +453,45 @@ namespace CarCareTracker.Controllers
                 }
                 return Reply(new Dictionary<string, object> { ["ok"] = false, ["error"] = result.Error, ["received"] = result.Received }, result.Unpacked422 ? 422 : 400);
             }
+            if (result.Complete)
+            {
+                _store.UploadDone(id);
+            }
             if (result.Trip != null)
             {
-                _store.DriveArrived(vehicleId);
                 var trip = result.Trip;
                 if (_store.LastAnalysisError is string failed && failed.StartsWith(id + ":", StringComparison.Ordinal))
                 {
                     _logger.LogWarning($"CANary: drive {failed} (kept without analysis)");
                 }
-                /* a drive of another car (CANary plugged into a car being looked at): not this vehicle's */
-                var home = _store.GetDevice(vehicleId)?.HomeVin ?? string.Empty;
-                if (home.Length == 17 && trip.Vin.Length == 17 && !string.Equals(trip.Vin, home, StringComparison.OrdinalIgnoreCase))
+                if (!string.IsNullOrWhiteSpace(phone) || _keys.PhoneName(PlainKey()) != null)
                 {
-                    _store.DeleteTrip(vehicleId, trip.Id);
-                    _logger.LogInformation($"CANary: drive {trip.Id} was of another car (VIN {trip.Vin[..11]}…); not kept");
-                    return Reply(new Dictionary<string, object> { ["ok"] = true, ["received"] = result.Received, ["complete"] = true, ["kept"] = false });
+                    PhoneSeen(phone, sender);
                 }
-                _ = Task.Run(() => _logic.TripReceivedAsync(vehicleId, trip));
+                /* The recording itself has the last word on which car this was: a sender from before 0.14 names the car it
+                   believes in, and one CANary couldn't be sure of is told apart by its odometer. */
+                var settled = _router.Find(CanaryCaller.From(User), trip.Device.Length > 0 ? trip.Device : device ?? string.Empty, trip.Vin, trip.Unsure, Math.Max(0, vehicleId), trip.OdoStartKm, drive: true);
+                if (settled.How == CanaryRoute.NotMine)
+                {
+                    _store.DeleteTrip(route.VehicleId, trip.Id);
+                    _logger.LogInformation($"CANary: drive {trip.Id} was of a car someone said isn't theirs; not kept");
+                    return Reply(new Dictionary<string, object> { ["ok"] = true, ["received"] = result.Received, ["complete"] = true, ["kept"] = false, ["ignored"] = true, ["how"] = settled.How });
+                }
+                if (settled.VehicleId != 0 && settled.VehicleId != route.VehicleId && _store.MoveTrip(route.VehicleId, settled.VehicleId, trip.Id))
+                {
+                    _logger.LogInformation($"CANary: drive {trip.Id} came for vehicle {route.VehicleId} but belongs to {settled.VehicleId} ({settled.How})");
+                    route = settled;
+                }
+                _store.DriveArrived(route.VehicleId);
+                if (route.VehicleId > 0)
+                {
+                    int car = route.VehicleId;
+                    _ = Task.Run(() => _logic.TripReceivedAsync(car, trip));
+                }
             }
-            return Reply(new Dictionary<string, object> { ["ok"] = true, ["received"] = result.Received, ["complete"] = result.Complete });
+            var reply = new Dictionary<string, object> { ["ok"] = true, ["received"] = result.Received, ["complete"] = result.Complete };
+            Tell(reply, route);
+            return Reply(reply);
         }
 
         /* ───────────── pages ───────────── */
@@ -358,9 +537,15 @@ namespace CarCareTracker.Controllers
                 TripCount = trips.Count,
                 RawBytes = _store.RawBytesOnDisk(vehicleId),
                 UndatedTrips = trips.Count(x => x.Start <= 0),
-                Recalls = _recalls.Get(vehicleId)
+                Recalls = _recalls.Get(vehicleId),
+                Stays = CanEdit(vehicleId) && _store.Cars.DeviceIn(vehicleId) is { } here
+                    ? new CanaryStaysViewModel { Device = here.Key, Home = here.Value, Names = _vehicles.GetVehicles().ToDictionary(v => v.Id, CanaryRouter.NameOf) } : null
             };
         }
+
+        /// <summary>Who drove or rode along: what someone said for this drive, else whose phone had CANary for it.</summary>
+        private string DriverOf(CanaryTrip trip, Dictionary<string, string> said) => said.GetValueOrDefault(trip.Id) ?? _store.Cars.DriverOf(trip.Phone);
+        private Dictionary<string, string> DriversSaid(int vehicleId) => _store.ReadState<Dictionary<string, string>>(vehicleId, CanaryStore.DriversFile) ?? new();
 
         /// <summary>
         /// A one-page report to hand a mechanic: the car, its trouble codes with what they mean and the
@@ -402,7 +587,8 @@ namespace CarCareTracker.Controllers
             DateTime Parse(string? s, DateTime fallback) => DateTime.TryParseExact(s, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) && d.Year is >= 2000 and <= 2200 ? d : fallback;
             var end = Parse(to, clock.Now.Date);
             var start = Parse(from, new DateTime(end.Year, 1, 1));
-            var purposes = _store.ReadState<Dictionary<string, string>>(vehicleId, "purposes.json") ?? new();
+            var purposes = _store.ReadState<Dictionary<string, string>>(vehicleId, CanaryStore.PurposesFile) ?? new();
+            var drivers = DriversSaid(vehicleId);
             var unit = _logic.OdometerUnit(vehicleId, User);
             double Conv(double km) => unit == "km" ? km : km / 1.609344;
             var rows = _store.TripsSnapshot(vehicleId).Where(t => t.Start > 0)
@@ -417,15 +603,22 @@ namespace CarCareTracker.Controllers
                     OdoStart = x.Trip.OdoStartKm is > 0 ? Math.Round(Conv(x.Trip.OdoStartKm.Value)) : null,
                     OdoEnd = x.Trip.OdoEndKm is > 0 ? Math.Round(Conv(x.Trip.OdoEndKm.Value)) : null,
                     Distance = Math.Round(Conv(x.Trip.DistanceKm), 1),
-                    Purpose = purposes.GetValueOrDefault(x.Trip.Id, "")
+                    Purpose = purposes.GetValueOrDefault(x.Trip.Id, ""),
+                    Driver = DriverOf(x.Trip, drivers)
                 }).ToList();
             var model = new CanaryMileageViewModel { Shell = Shell(vehicleId), From = start, To = end, Rows = rows, Unit = unit };
+            var phones = _store.Cars.Phones();
+            model.Phones = _store.TripsSnapshot(vehicleId).Select(t => t.Phone).Where(p => p.Length > 0 && phones.ContainsKey(p)).Distinct()
+                .Select(p => (p, phones[p].Phone.Length > 0 ? phones[p].Phone : p, _store.Cars.DriverOf(p))).ToList();
+            model.Drivers = model.Phones.Select(p => p.Driver).Concat(drivers.Values).Where(d => d.Length > 0).Distinct().Order().ToList();
             if (format == "csv")
             {
-                var sb = new System.Text.StringBuilder("Date,Start,Minutes,Odometer start,Odometer end,Distance (" + unit + "),Purpose\n");
+                var sb = new System.Text.StringBuilder("Date,Start,Minutes,Odometer start,Odometer end,Distance (" + unit + "),Purpose,Driver\n");
+                /* a name with a comma or a quote; one that starts like a formula is no formula */
+                static string Cell(string s) => s.IndexOfAny(new[] { ',', '"', '\n', '\r' }) < 0 && !(s.Length > 0 && "=+-@".Contains(s[0])) ? s : $"\"{(s.Length > 0 && "=+-@".Contains(s[0]) ? "'" : "")}{s.Replace("\"", "\"\"")}\"";
                 foreach (var r in rows)
                 {
-                    sb.Append(CultureInfo.InvariantCulture, $"{r.When:yyyy-MM-dd},{r.When:HH:mm},{r.Minutes},{r.OdoStart},{r.OdoEnd},{r.Distance},{r.Purpose}\n");
+                    sb.Append(CultureInfo.InvariantCulture, $"{r.When:yyyy-MM-dd},{r.When:HH:mm},{r.Minutes},{r.OdoStart},{r.OdoEnd},{r.Distance},{r.Purpose},{Cell(r.Driver)}\n");
                 }
                 return File(System.Text.Encoding.UTF8.GetBytes(sb.ToString()), "text/csv", $"mileage-{vehicleId}-{start:yyyyMMdd}-{end:yyyyMMdd}.csv");
             }
@@ -446,9 +639,9 @@ namespace CarCareTracker.Controllers
             {
                 return Reply(new Dictionary<string, object> { ["ok"] = false, ["error"] = "No such drive" }, 404);
             }
-            var purposes = _store.ReadState<Dictionary<string, string>>(vehicleId, "purposes.json") ?? new();
+            var purposes = _store.ReadState<Dictionary<string, string>>(vehicleId, CanaryStore.PurposesFile) ?? new();
             if (purpose.Length == 0) purposes.Remove(tripId); else purposes[tripId] = purpose;
-            _store.WriteState(vehicleId, "purposes.json", purposes);
+            _store.WriteState(vehicleId, CanaryStore.PurposesFile, purposes);
             return Reply(new Dictionary<string, object> { ["ok"] = true });
         }
 
@@ -458,7 +651,7 @@ namespace CarCareTracker.Controllers
         public async Task<IActionResult> CheckRecalls(int vehicleId)
         {
             var v = _vehicles.GetVehicleById(vehicleId);
-            var check = await _recalls.CheckAsync(vehicleId, v.Year, v.Make, v.Model, _store.GetDevice(vehicleId)?.Vin);
+            var check = await _recalls.CheckAsync(vehicleId, v.Year, v.Make, v.Model, Vin.Of(v) is { Length: > 0 } vin ? vin : _store.GetDevice(vehicleId)?.Vin);
             _recalls.TakeNew(vehicleId); /* seen here: no ntfy alert for these later */
             return Reply(new Dictionary<string, object> { ["ok"] = check.Error == null, ["error"] = check.Error ?? "", ["count"] = check.Recalls.Count });
         }
@@ -506,6 +699,7 @@ namespace CarCareTracker.Controllers
                 When = _reports.ClockFor(vehicleId).TripTime(trip),
                 ServiceResets = CanaryServiceResets.Find(_store.TripsSnapshot(vehicleId)).Where(r => r.TripId == trip.Id).ToList(),
                 HasRaw = _store.HasRaw(vehicleId, tripId),
+                Driver = DriverOf(trip, DriversSaid(vehicleId)),
                 CanEdit = CanEdit(vehicleId)
             };
             return PartialView("_Trip", model);

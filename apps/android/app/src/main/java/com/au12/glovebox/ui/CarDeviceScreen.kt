@@ -54,6 +54,7 @@ import com.au12.glovebox.data.TripPhase
 import com.au12.glovebox.data.TripState
 import com.au12.glovebox.data.TripStore
 import com.au12.glovebox.dongle.Nearby
+import com.au12.glovebox.service.CanaryLinkService
 import com.au12.glovebox.service.TripService
 import com.au12.glovebox.sync.SyncWorker
 import kotlinx.coroutines.launch
@@ -80,7 +81,7 @@ fun carDeviceRow(s: SettingsSnapshot, data: GarageData, live: Status, facts: Fac
     val canary = canaryLine(facts)
     val showDongle = s.dongleMac != null && (s.canaryMac == null || dongle.second == Tone.BAD || live.serviceRunning)
     val (text, tone) = if (showDongle) dongle else canary
-    val name = if (showDongle) s.dongleName ?: "OBD dongle" else s.canaryName ?: "CANary"
+    val name = if (showDongle) s.dongleName ?: "OBD dongle" else facts.carName.ifBlank { s.canaryName ?: "CANary" }
     return Triple("$name: ${text.replaceFirstChar { it.lowercase() }}".replace(": cANary", ": CANary"), tone, true)
 }
 
@@ -90,7 +91,7 @@ fun carDeviceRow(s: SettingsSnapshot, data: GarageData, live: Status, facts: Fac
  */
 @Composable
 fun CarDevicePage(activity: MainActivity?, onOpenDevice: () -> Unit, onOpenPhone: () -> Unit, onAdd: () -> Unit, onSetUp: () -> Unit, onCheck: () -> Unit, onAccount: () -> Unit, onOdometer: () -> Unit,
-    onDriving: () -> Unit, onTest: () -> Unit) {
+    onDriving: () -> Unit, onTest: () -> Unit, onAddCar: (Int) -> Unit) {
     val ctx = LocalContext.current
     val s by Settings.get(ctx).flow.collectAsStateWithLifecycle()
     val data by Garage.get(ctx).flow.collectAsStateWithLifecycle()
@@ -102,20 +103,21 @@ fun CarDevicePage(activity: MainActivity?, onOpenDevice: () -> Unit, onOpenPhone
     val dongle = s.dongleMac
     val showDongle = dongle != null && (picked == DONGLE || (picked == null && (s.canaries.isEmpty() || phoneCarCanary(s, data) == null)) || s.canaries.isEmpty())
 
-    if (s.canaries.size + (if (dongle != null) 1 else 0) > 1) SettingsGroup("Your cars' devices") {
-        val rows = s.canaries.map { c -> Triple(c.mac, carried.firstOrNull { it.device == c.device }?.vehicleName?.ifBlank { null } ?: c.name, "CANary device") } +
-            listOfNotNull(dongle?.let { Triple(DONGLE, s.vehicleName.ifBlank { s.dongleName ?: "OBD dongle" }, s.dongleName ?: "OBD dongle") })
-        rows.forEachIndexed { i, (key, name, what) ->
-            if (i > 0) RowLine()
-            val on = if (key == DONGLE) showDongle else !showDongle && key == s.canaryMac
-            Row(Modifier.fillMaxWidth().clickable { picked = key; if (key != DONGLE) Settings.get(ctx).showCanary(key) }.heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(name, style = MaterialTheme.typography.bodyLarge)
-                    Text(what, style = MaterialTheme.typography.bodySmall, color = gb.text2)
-                }
-                if (on) Icon(Icons.Outlined.Check, "Shown", tint = gb.green)
+    val states by CanaryLinkService.states.collectAsStateWithLifecycle()
+    val devices = carDevices(s, data, carried, states) + listOfNotNull(dongle?.let {
+        val (what, tone) = dongleLine(live, s, PhoneCanary.enabled(ctx))
+        CarDevice(DONGLE, "", s.vehicleName.ifBlank { s.dongleName ?: "OBD dongle" }, "${s.dongleName ?: "OBD dongle"} · ${goingOn(what)}", tone)
+    })
+    // every car's device in one list: this phone goes with whichever car you are in
+    if (devices.size > 1 || devices.any { it.key.isEmpty() }) {
+        SettingsGroup("Your cars' devices") {
+            devices.forEachIndexed { i, d ->
+                if (i > 0) RowLine()
+                CarDeviceListRow(d, on = if (d.key == DONGLE) showDongle else !showDongle && d.key.isNotEmpty() && d.key == s.canaryMac,
+                    onPick = { picked = d.key; if (d.key != DONGLE) Settings.get(ctx).showCanary(d.key) }, onConnect = { activity?.connectCanary(d.device) })
             }
         }
+        if (devices.any { it.key.isEmpty() }) Hint("To connect this phone, sit in that car with the ignition on. Once is enough: from then on it collects the drives whenever it is along.")
     }
     if (showDongle) {
         DongleBody(s, data, live, trip, PhoneCanary.enabled(ctx), rememberNow(), associated = remember(dongle) { s.dongleKind == "classic" || DonglePairing.isAssociated(ctx, dongle) },
@@ -130,7 +132,7 @@ fun CarDevicePage(activity: MainActivity?, onOpenDevice: () -> Unit, onOpenPhone
             dismissButton = { TextButton(onClick = { confirm = false }) { Text("Keep") } },
         )
     } else if (s.canaryMac != null) {
-        CanaryPage(activity, onOpenDevice, onSetUp, onForgotten = { picked = null }, onCheck, onAccount)
+        CanaryPage(activity, onOpenDevice, onSetUp, onForgotten = { picked = null }, onCheck, onAccount, onAddCar)
     } else {
         AddCard(onAdd)
         return
