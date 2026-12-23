@@ -29,7 +29,6 @@ Where Glovebox is headed. Nothing here has a date. The device side has its own r
 
 - A used-car report to share (the Check a car page as a document), and the mileage stored in different control units compared, where a car exposes them.
 - Start and end places in the mileage log, from the phone.
-- Screenshots of the apps and the new pages in the README.
 - Whole drives through real OBD dongles on both phones, and more dongles in the list from the reports people send.
 - Trying the 0.12 apps with a CANary in a real car, and the fixes that brings.
 - Native screens in the apps for what still opens a web page: reports, the vehicle's own settings, inspections' forms.

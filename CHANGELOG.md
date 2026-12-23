@@ -1,5 +1,49 @@
 # Changelog
 
+## v0.14.0 — 2026-12-23
+
+A CANary belongs to its car, the phone to whoever is along. Glovebox now goes by the VIN: every drive lands on the car it was made
+in, a car it doesn't know is offered to your garage, and two phones in one car no longer compete. And every car has its VIN, one
+tap away. With CANary 0.10. Update the server, the apps and CANary in any order.
+
+### Added
+- **View VIN,** under every car's name, on the web and in both apps. It opens the label from the car's door frame: a barcode a
+  scanner at the parts counter can read, and the number to select or copy with a tap on the clipboard. Every car has a VIN
+  now, the ones you added by hand too.
+- **A new car is offered to the garage.** When CANary is in a car Glovebox doesn't know, its drives are kept and the garage asks: add
+  it (year, make, model and fuel are filled in from the VIN), it's one of mine, or not my car.
+- **Fill in a car from its VIN,** when you add one on the web or in the apps, where **Add a car** is new. The lookup asks NHTSA and only
+  sends the first eleven characters, which say what kind of car it is, not whose.
+- **Scan the VIN** with the phone's camera: the sticker in the driver's door frame or the registration.
+- **A CANary that is moved needs no new setup.** It reads the VIN at every start, its drives and odometer go to that car from the
+  first drive on, drives still waiting from the car before go to the right one, and you get a notice.
+- **Where it has been:** every car a CANary was in, since when, and how Glovebox knows. **It's in another car** corrects it.
+- **One phone per drive.** The first phone to connect has CANary, the other one says who has it and keeps off. When the first has
+  been gone for a minute the other steps in, and **Use this phone instead** takes over at once. Needs CANary 0.10.
+- **Who drove,** in the mileage log and on each drive: the owner of the phone that was along. Phones that share a sign-in can each
+  get a name, and any drive can be changed.
+- **Your cars' devices** in the apps, for every car you share. One this phone doesn't know yet has **Connect**; Glovebox has its code.
+
+### Changed
+- **Phones are no longer tied to a car.** They go with whichever one you're in: the garage says **You're in it**, and Android's Drive tab
+  shows that car. "This phone's car" is only asked for with an OBD dongle, or by a server before 0.14.
+- **A dongle follows its VIN too.** Plugged into another of your cars it becomes that car's, and an odometer read in one car never
+  goes to another.
+- **Two can't send the same drive at the same time.** The server lets one through and tells the other to wait, whether that is a
+  second phone or CANary over its own Wi-Fi.
+- On the web and in the apps, setting up a CANary no longer asks for the car when the VIN says it.
+- iPhone: a critical finding also shows while the app is open.
+
+### Fixed
+- **Drives made in a car that wasn't in the garage were thrown away.** They are kept now until you say what the car is.
+- A CANary moved from one of your cars to another put a week of drives nowhere before Glovebox accepted that it had moved.
+- iPhone: the year and the name of a car without a photo were white on nearly white, and so was CANary's mark in the garage.
+- A library Glovebox is built on had a known security hole (GHSA-jhxf-6qff-p2jg); the fixed version is in.
+
+### Not tried on a real car yet
+Two phones in one car, and moving a CANary. Both were tested with both apps' own code, CANary's engine and this server, over a
+simulated radio, and each of them against the release before of the others.
+
 ## v0.13.0 — 2026-12-22
 
 Any car, with whatever is in its OBD port. The apps now read a car through an ordinary Bluetooth OBD dongle with the same checks and

@@ -26,6 +26,14 @@
   </tr>
 </table>
 
+<table>
+  <tr>
+    <td width="33%"><img src="docs/screenshots/android-vehicle-vin.png" alt="Android app: a car with its VIN label open"></td>
+    <td width="33%"><img src="docs/screenshots/iphone-garage.jpg" alt="iPhone app: the garage, with a car CANary found"></td>
+    <td width="33%"><img src="docs/screenshots/iphone-add-car.jpg" alt="iPhone app: adding a car, filled in from its VIN"></td>
+  </tr>
+</table>
+
 ## What's different from LubeLogger
 
 Glovebox runs on the same code base and reads and writes exactly the same data, so an existing LubeLogger install can switch to it (and back) without migrating anything.

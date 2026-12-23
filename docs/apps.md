@@ -236,6 +236,14 @@ an XcodeGen `project.yml`. It has the same native core as the Android app:
 - **An OBD dongle** in place of a CANary device ([The car's device](#the-cars-device)), with CANary's engine built from the
   same copy as the Android app's (`phone_engine.c`). While it talks to the dongle, iOS keeps the app running with the phone locked.
 
+<table>
+  <tr>
+    <td width="33%"><img src="screenshots/iphone-garage.jpg" alt="The garage, with a car CANary found"></td>
+    <td width="33%"><img src="screenshots/iphone-vehicle.jpg" alt="A car's page"></td>
+    <td width="33%"><img src="screenshots/iphone-add-car.jpg" alt="Adding a car, filled in from its VIN"></td>
+  </tr>
+</table>
+
 CI builds it on every release and every run started by hand: the unit tests run on a simulator, an
 unsigned `Glovebox-X.Y.Z-unsigned.ipa` goes on the release, and a signed build goes to TestFlight when
 the `APPLE_*` secrets are set (the same as Tidepool's). On a computer without a Mac,
