@@ -21,7 +21,7 @@ What it checks:
     leaves out, reports from phones, the one file to download
   - service goals: starters, nesting, logging a goal, inspections, changing and deleting goals, the
     service type list and suggestions, and both in the backup
-  - the Unraid template's two copies are identical
+  - there is one Unraid template, and the icon's two copies are identical
 
 Needs Python 3.9+ and nothing else. Exit code 0 means every check passed.
 """
@@ -996,8 +996,8 @@ def main():
         srv.stop()
 
     print("Repository")
-    unraid, legacy = REPO / "unraid" / "glovebox.xml", REPO / "templates" / "glovebox.xml"
-    check("unraid/glovebox.xml and templates/glovebox.xml are identical", unraid.exists() and legacy.exists() and unraid.read_bytes() == legacy.read_bytes())
+    # Community Apps drops every copy when one repository has two templates with the same name.
+    check("unraid/glovebox.xml is the only Unraid template", (REPO / "unraid" / "glovebox.xml").exists() and not (REPO / "templates" / "glovebox.xml").exists())
     check("icon.png and glovebox-icon.png are identical", (REPO / "icon.png").exists() and (REPO / "icon.png").read_bytes() == (REPO / "glovebox-icon.png").read_bytes())
     changelog = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
     check(f"CHANGELOG.md has a section for v{version}", f"\n## v{version} " in changelog)
