@@ -8,7 +8,7 @@ The plan for the phone apps and everything around them, with every decision Adam
 
 - **Same data as LubeLogger.** Glovebox reads and writes what upstream does. Anything Glovebox adds is an extra field LubeLogger ignores, or a file outside the database. `StaticHelper.VersionNumber` names the upstream version this is based on. Upstream security fixes are merged as their own release.
 - **Deliberate differences from the playbook's container rules,** all so that an existing LubeLogger install keeps working when only the image name changes: the container runs as root like upstream, listens on 8080, has two volumes (`/App/data` and the sign-in keys) and keeps upstream's `LUBELOGGER_*` variables. Don't "fix" these.
-- **Old addresses stay.** `glovebox-icon.png` and `templates/glovebox.xml` are copies of `icon.png` and `unraid/glovebox.xml`, kept because installed Unraid templates point at them. Edit the `unraid/` file and copy it over; the smoke test fails if they differ.
+- **The old icon address stays.** `glovebox-icon.png` is a copy of `icon.png`, kept because installed Unraid templates point at it; the smoke test fails if they differ. The template has one address, `unraid/glovebox.xml`: Community Apps lists neither copy when one repository has two templates with the same name.
 - **Settings save on their own.** No Save button. Use `gbShowSaved()` after a setting is stored.
 - **No search.** It was removed on purpose; tag filters remain.
 - **Text goes through the translator:** `translator.Translate(userLanguage, "...")`.

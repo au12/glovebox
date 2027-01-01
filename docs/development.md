@@ -108,7 +108,7 @@ A release is one commit on `main` that:
 
 1. changes `VERSION`,
 2. adds a `## vX.Y.Z — YYYY-MM-DD` section at the top of `CHANGELOG.md`,
-3. updates the docs, and `<Date>` and `<Changes>` in `unraid/glovebox.xml` (then copy that file over `templates/glovebox.xml`).
+3. updates the docs, and `<Date>` and `<Changes>` in `unraid/glovebox.xml`.
 
 Nobody pushes a tag. The workflow below sees a version that has no tag yet and does the rest.
 
@@ -135,5 +135,5 @@ If a release fails part-way, fix the cause and start the workflow by hand on `ma
 | `apps/android/.../canary/`, `apps/ios/Glovebox/Sources/` (`LinkSession`, `CourierStore`, `Courier`, `Deliverer`, `Checkup`, `VinGuess`, `Vin`, `CarNow`) | The phone as a courier for CANary; the same code twice, in Kotlin and Swift |
 | `wwwroot/css/glovebox.css`, `wwwroot/js/glovebox.js` | Glovebox's redesign on top of LubeLogger's pages |
 | `unraid/glovebox.xml`, `icon.png` | The Unraid template and its icon |
-| `templates/glovebox.xml`, `glovebox-icon.png` | The same two files at their old addresses, which installed Unraid templates still point at. Keep them identical; the smoke test checks. |
+| `glovebox-icon.png` | The same icon at its old address, which installed Unraid templates still point at. Keep them identical; the smoke test checks. |
 | `tools/brand/` | Scripts that draw the logo and icons from `wwwroot/defaults/glovebox_icon.svg` and `glovebox_mark.svg` |
